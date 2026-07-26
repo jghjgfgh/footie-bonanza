@@ -1,0 +1,149 @@
+// The game client.
+//
+// Wires the three layers together and owns the frame loop described in
+// DESIGN.md 3.1: accumulate real time, run whole simulation ticks, render with
+// an interpolation alpha. This file is the only place where wall-clock time and
+// simulation time meet.
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string_view>
+
+#include <raylib.h>
+
+#include "footie/core/fixed_timestep.h"
+#include "footie/core/log.h"
+#include "footie/render/input_devices.h"
+#include "footie/render/renderer.h"
+#include "footie/sim/scenario.h"
+#include "footie/sim/simulation.h"
+
+namespace {
+
+constexpr int kWindowWidth = 1600;
+constexpr int kWindowHeight = 900;
+
+// Non-interactive options, used by the CI render smoke test and for capturing
+// reference frames when comparing feel changes between builds.
+struct Options {
+    int exitAfterFrames = 0;         // 0 = run until the window closes
+    const char* screenshotPath = nullptr;
+    int screenshotFrame = 60;        // capture once the scene has settled
+};
+
+Options parseArgs(int argc, char** argv) {
+    Options opts;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if (arg == "--frames" && i + 1 < argc) {
+            opts.exitAfterFrames = std::atoi(argv[++i]);
+        } else if (arg == "--screenshot" && i + 1 < argc) {
+            opts.screenshotPath = argv[++i];
+        } else if (arg == "--screenshot-frame" && i + 1 < argc) {
+            opts.screenshotFrame = std::atoi(argv[++i]);
+        } else if (arg == "--help" || arg == "-h") {
+            std::puts(
+                "footie — the game client\n"
+                "  --frames N            run N frames then exit (smoke test)\n"
+                "  --screenshot PATH     write a PNG and continue\n"
+                "  --screenshot-frame N  which frame to capture (default 60)\n");
+            std::exit(0);
+        }
+    }
+    return opts;
+}
+
+// Phase 1 stands in for the press-to-join flow (DESIGN.md 3.6) by claiming every
+// connected device at startup. Phase 4 replaces this with the real join UI;
+// the assignment model underneath is already the final one.
+void autoAssignDevices(fb::InputDevices& devices) {
+    devices.refresh();
+    int slot = 0;
+    for (const fb::DeviceInfo& device : devices.devices()) {
+        if (slot >= fb::kMaxHumanSlots) break;
+        devices.assign(device.id, slot, static_cast<fb::TeamId>(slot % 2));
+        ++slot;
+    }
+    fb::logInfo("{} device(s) assigned to human slots", slot);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const Options opts = parseArgs(argc, argv);
+    fb::setLogLevel(fb::LogLevel::Info);
+
+    fb::Renderer renderer;
+    if (!renderer.init(kWindowWidth, kWindowHeight, "Footie Bonanza — Phase 1")) {
+        return 1;
+    }
+
+    fb::InputDevices devices;
+    autoAssignDevices(devices);
+
+    fb::Simulation sim(0x5052494b45525321ULL);
+    const int humanSlots = static_cast<int>(devices.assignments().size());
+    fb::spawnDebugScene(sim.world(), humanSlots, /*driftingCapsules=*/4);
+
+    // A presentation-lane subscriber, wired now so the two-lane split is
+    // exercised from Phase 1 rather than being taken on faith until Phase 5.
+    sim.world().bus.subscribePresentation<fb::OnPossessionChange>(
+        [](const fb::OnPossessionChange& e) {
+            fb::logDebug("possession -> {}", e.newCarrier);
+        });
+
+    fb::FixedTimestep timestep;
+    double lastTime = GetTime();
+    int frame = 0;
+
+    while (!renderer.shouldClose()) {
+        const double now = GetTime();
+        const double realDt = now - lastTime;
+        lastTime = now;
+
+        // Hot-plug is checked once per second rather than per frame: enumerating
+        // devices is not free and a controller cannot be plugged in faster than
+        // a human can react to it anyway.
+        static double nextDeviceScan = 0.0;
+        if (now >= nextDeviceScan) {
+            devices.refresh();
+            nextDeviceScan = now + 1.0;
+        }
+
+        devices.poll(sim.world().humanInput);
+
+        const fb::FixedTimestep::Step step = timestep.advance(realDt);
+        for (int i = 0; i < step.ticks; ++i) {
+            sim.tick();
+        }
+
+        if (step.clamped) {
+            fb::logWarn("tick backlog clamped at tick {}", sim.currentTick());
+        }
+
+        // Presentation drains what the tick(s) emitted. Juice systems subscribe
+        // on this lane and can never write back into the simulation.
+        sim.world().bus.dispatchPresentation();
+
+        fb::RenderStats stats;
+        stats.alpha = step.alpha;
+        stats.simTicksThisFrame = step.ticks;
+        stats.clamped = step.clamped;
+
+        renderer.drawFrame(sim.world(), step.alpha, stats);
+
+        ++frame;
+        if (opts.screenshotPath && frame == opts.screenshotFrame) {
+            TakeScreenshot(opts.screenshotPath);
+            fb::logInfo("screenshot written to {}", opts.screenshotPath);
+        }
+        if (opts.exitAfterFrames > 0 && frame >= opts.exitAfterFrames) {
+            fb::logInfo("frame limit reached ({} frames, tick {})", frame, sim.currentTick());
+            break;
+        }
+    }
+
+    renderer.shutdown();
+    return 0;
+}

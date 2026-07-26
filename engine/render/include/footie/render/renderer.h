@@ -1,0 +1,58 @@
+#pragma once
+
+// The presentation layer.
+//
+// Reads a SimSnapshot and the drained event queue; writes nothing back. That
+// one-way flow (DESIGN.md 3.2) is why simulation and rendering can run at
+// different rates, why the simulation builds headless, and why juice can never
+// alter a match outcome.
+
+#include <vector>
+
+#include "footie/core/event_bus.h"
+#include "footie/core/snapshot.h"
+#include "footie/sim/world.h"
+
+namespace fb {
+
+// Fixed angled side-on view (DESIGN.md 5.1). Phase 1 holds a static framing;
+// Phase 5 adds ball-weighted framing, spring-damped zoom and look-ahead.
+struct MatchCamera {
+    float pitchDegrees = 36.0f;   // downward tilt
+    float distance = 34.0f;       // metres from the framing target
+    float height = 19.0f;
+    Vec3 target{0.0f, 0.0f, 0.0f};
+    float fovY = 45.0f;
+};
+
+struct RenderStats {
+    int entitiesDrawn = 0;
+    float alpha = 0.0f;
+    int simTicksThisFrame = 0;
+    bool clamped = false;
+};
+
+class Renderer {
+public:
+    bool init(int width, int height, const char* title);
+    void shutdown();
+
+    bool shouldClose() const;
+
+    // `alpha` is the interpolation factor from the fixed-timestep loop.
+    void drawFrame(const World& world, float alpha, const RenderStats& stats);
+
+    MatchCamera& camera() { return camera_; }
+
+private:
+    void drawArena(const ArenaDesc& arena);
+    void drawEntities(const World& world, float alpha);
+    void drawDebugOverlay(const World& world, const RenderStats& stats);
+
+    MatchCamera camera_;
+    std::vector<EntitySnapshot> interpolated_;
+    bool initialised_ = false;
+    bool showNearFence_ = false;  // hidden by default; it occludes the pitch
+};
+
+}  // namespace fb

@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The headless job is the layering guard: it builds engine/sim with no GL
+  # stack and no raylib available at all. If simulation code ever acquires a
+  # dependency on the presentation layer, this job stops linking (DESIGN.md 7.2).
+  #
+  # It also runs the determinism suite on both platforms and compares the
+  # resulting state hashes across them — cross-platform determinism is tracked
+  # from Phase 1 so that Phase 8 cross-play is a decision made on data rather
+  # than a discovery made late (DESIGN.md assumption 7).
+  headless:
+    name: headless sim (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        uses: seanmiddleditch/gha-setup-ninja@v5
+
+      - name: Cache fetched dependencies
+        uses: actions/cache@v4
+        with:
+          path: .deps-cache
+          key: deps-${{ matrix.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'vcpkg.json') }}
+
+      - name: Configure
+        run: cmake --preset headless -DFOOTIE_WERROR=ON
+
+      - name: Build
+        run: cmake --build build/headless
+
+      - name: Unit tests
+        run: ctest --test-dir build/headless -R unit --output-on-failure
+
+      - name: Determinism tests
+        run: ctest --test-dir build/headless -R determinism --output-on-failure
+
+      # A fixed seed and tick count, so the printed hash is comparable between
+      # the two runners.
+      - name: Record cross-platform state hash
+        shell: bash
+        run: |
+          ./build/headless/headless/footie-headless* \
+            --ticks 3600 --seed 123456789 --hash-interval 0 --quiet \
+            | tee hash-${{ matrix.os }}.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: state-hash-${{ matrix.os }}
+          path: hash-${{ matrix.os }}.txt
+
+  # Reports whether Windows and Linux agree bit-for-bit. Deliberately
+  # non-blocking: same-platform determinism is a hard requirement, cross-platform
+  # determinism is a goal whose failure costs cross-play, not online play.
+  cross-platform-hash:
+    name: cross-platform determinism (report only)
+    runs-on: ubuntu-latest
+    needs: headless
+    continue-on-error: true
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: state-hash-*
+          merge-multiple: false
+
+      - name: Compare
+        run: |
+          linux=$(grep -o 'hash [0-9a-f]*' state-hash-ubuntu-latest/hash-ubuntu-latest.txt | awk '{print $2}')
+          windows=$(grep -o 'hash [0-9a-f]*' state-hash-windows-latest/hash-windows-latest.txt | awk '{print $2}')
+          echo "linux:   $linux"
+          echo "windows: $windows"
+          if [ "$linux" = "$windows" ]; then
+            echo "::notice::cross-platform determinism holds — cross-play remains viable"
+          else
+            echo "::warning::cross-platform hashes differ; cross-play would need same-platform matchmaking"
+            exit 1
+          fi
+
+  # The full client build. Separate from the headless job so a raylib or GL
+  # problem on a runner can never be mistaken for a simulation failure.
+  client:
+    name: client (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        uses: seanmiddleditch/gha-setup-ninja@v5
+
+      - name: Install X11/GL development packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q \
+            libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxi-dev libasound2-dev
+
+      - name: Cache fetched dependencies
+        uses: actions/cache@v4
+        with:
+          path: .deps-cache
+          key: deps-client-${{ matrix.os }}-${{ hashFiles('cmake/Dependencies.cmake', 'vcpkg.json') }}
+
+      - name: Configure
+        run: cmake --preset default
+
+      - name: Build
+        run: cmake --build build/default

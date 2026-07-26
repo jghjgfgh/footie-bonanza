@@ -1,0 +1,49 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "footie-bonanza",
+  "version": "0.1.0",
+  "description": "3D arcade soccer with a Lua modding framework",
+  "homepage": "https://github.com/ldg/footie-bonanza",
+  "builtin-baseline": "f7423ee180c4b7f40d43402c2feb3859161ef625",
+  "dependencies": [
+    "entt",
+    "xxhash",
+    {
+      "name": "doctest",
+      "platform": "!android"
+    }
+  ],
+  "features": {
+    "client": {
+      "description": "Graphical client (rendering, audio, input) — everything the headless sim does not need",
+      "dependencies": [
+        "raylib"
+      ]
+    },
+    "physics": {
+      "description": "Jolt Physics — added in Phase 2",
+      "dependencies": [
+        "joltphysics"
+      ]
+    },
+    "scripting": {
+      "description": "Lua 5.4 + sol2 — added in Phase 6",
+      "dependencies": [
+        "lua",
+        "sol2"
+      ]
+    },
+    "animation": {
+      "description": "ozz-animation runtime — added in Phase 5",
+      "dependencies": [
+        "ozz-animation"
+      ]
+    },
+    "netcode": {
+      "description": "ENet transport — added in Phase 8",
+      "dependencies": [
+        "enet"
+      ]
+    }
+  }
+}

@@ -1,0 +1,183 @@
+// The replay-hash suite (DESIGN.md 7.4).
+//
+// This is the test that makes the determinism charter enforceable rather than
+// aspirational. Everything downstream depends on it: replays, and in Phase 8
+// rollback netplay, are only possible if identical inputs from an identical seed
+// produce a bit-identical simulation.
+//
+// If this suite fails, the correct response is never to relax the assertion.
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "footie/core/rng.h"
+#include "footie/sim/scenario.h"
+#include "footie/sim/simulation.h"
+
+using namespace fb;
+
+namespace {
+
+// Deterministic pseudo-input, standing in for a recorded human replay until
+// there is a real input recorder. Depends only on (slot, tick).
+InputFrame scriptedInput(int slot, Tick tick) {
+    Pcg32 rng(static_cast<std::uint64_t>(slot) * 7919u + tick / 12u);
+
+    InputFrame frame;
+    frame.move = Vec2{rng.rangeFloat(-1.0f, 1.0f), rng.rangeFloat(-1.0f, 1.0f)};
+    if (lengthSq(frame.move) > 1.0f) frame.move = normalized(frame.move);
+
+    if (rng.chance(0.10f)) frame.held |= bit(Button::Sprint);
+    if (rng.chance(0.04f)) frame.held |= bit(Button::Pass);
+    if (rng.chance(0.03f)) frame.held |= bit(Button::Shoot);
+    if (rng.chance(0.02f)) frame.held |= bit(Button::Tackle);
+    return frame;
+}
+
+struct RunResult {
+    std::uint64_t finalHash = 0;
+    std::vector<std::uint64_t> checkpoints;  // hash every 60 ticks
+};
+
+RunResult runMatch(std::uint64_t seed, TickCount ticks, int humanSlots = 2) {
+    Simulation sim(seed);
+    spawnDebugScene(sim.world(), humanSlots, /*driftingCapsules=*/6);
+
+    RunResult result;
+    for (TickCount i = 0; i < ticks; ++i) {
+        for (int slot = 0; slot < humanSlots; ++slot) {
+            sim.world().humanInput[static_cast<std::size_t>(slot)] =
+                scriptedInput(slot, sim.currentTick());
+        }
+
+        sim.tick();
+        sim.world().bus.clearFrameEvents();
+
+        if ((i + 1) % 60 == 0) result.checkpoints.push_back(sim.world().stateHash());
+    }
+
+    result.finalHash = sim.world().stateHash();
+    return result;
+}
+
+}  // namespace
+
+TEST_CASE("two runs of the same seed and inputs are bit-identical") {
+    constexpr TickCount kTicks = 1800;  // 30 seconds
+
+    const RunResult a = runMatch(0xF007BA11ULL, kTicks);
+    const RunResult b = runMatch(0xF007BA11ULL, kTicks);
+
+    REQUIRE(a.checkpoints.size() == b.checkpoints.size());
+    for (std::size_t i = 0; i < a.checkpoints.size(); ++i) {
+        CAPTURE(i);  // reports the first second at which the runs diverged
+        REQUIRE(a.checkpoints[i] == b.checkpoints[i]);
+    }
+    CHECK(a.finalHash == b.finalHash);
+}
+
+TEST_CASE("a full three-minute match stays identical") {
+    // The length of a real match half, per DESIGN.md assumption 3. Drift that
+    // only shows up over time (accumulating float error, a counter wrapping)
+    // would hide in a shorter run.
+    constexpr TickCount kTicks = 10800;
+
+    const RunResult a = runMatch(0x5EED1234ULL, kTicks);
+    const RunResult b = runMatch(0x5EED1234ULL, kTicks);
+
+    REQUIRE(a.checkpoints.size() == b.checkpoints.size());
+    for (std::size_t i = 0; i < a.checkpoints.size(); ++i) {
+        CAPTURE(i);
+        REQUIRE(a.checkpoints[i] == b.checkpoints[i]);
+    }
+    CHECK(a.finalHash == b.finalHash);
+}
+
+TEST_CASE("different seeds produce different simulations") {
+    // Guards the opposite failure: a hash that is stable because it is not
+    // actually reading simulation state would pass every test above.
+    const RunResult a = runMatch(1, 600);
+    const RunResult b = runMatch(2, 600);
+    CHECK(a.finalHash != b.finalHash);
+}
+
+TEST_CASE("different inputs produce different simulations") {
+    const RunResult oneHuman = runMatch(42, 600, /*humanSlots=*/1);
+    const RunResult twoHumans = runMatch(42, 600, /*humanSlots=*/2);
+    CHECK(oneHuman.finalHash != twoHumans.finalHash);
+}
+
+TEST_CASE("the state hash actually moves as the simulation runs") {
+    const RunResult run = runMatch(7, 600);
+    REQUIRE(run.checkpoints.size() >= 2);
+    CHECK(run.checkpoints.front() != run.checkpoints.back());
+}
+
+TEST_CASE("running in unequal tick batches does not change the outcome") {
+    // Ticks must be independent of how the host loop groups them: a frame that
+    // catches up three ticks must equal three frames of one tick. Without this,
+    // frame rate would leak into gameplay.
+    constexpr TickCount kTicks = 900;
+    const int humanSlots = 2;
+
+    Simulation single(0xABCDEFULL);
+    spawnDebugScene(single.world(), humanSlots, 6);
+
+    Simulation batched(0xABCDEFULL);
+    spawnDebugScene(batched.world(), humanSlots, 6);
+
+    const auto feed = [&](Simulation& sim) {
+        for (int slot = 0; slot < humanSlots; ++slot) {
+            sim.world().humanInput[static_cast<std::size_t>(slot)] =
+                scriptedInput(slot, sim.currentTick());
+        }
+    };
+
+    for (TickCount i = 0; i < kTicks; ++i) {
+        feed(single);
+        single.tick();
+        single.world().bus.clearFrameEvents();
+    }
+
+    TickCount done = 0;
+    int batchSize = 1;
+    while (done < kTicks) {
+        const TickCount thisBatch =
+            std::min<TickCount>(static_cast<TickCount>(batchSize), kTicks - done);
+        for (TickCount i = 0; i < thisBatch; ++i) {
+            feed(batched);
+            batched.tick();
+        }
+        batched.world().bus.clearFrameEvents();
+        done += thisBatch;
+        batchSize = (batchSize % 5) + 1;  // 1,2,3,4,5,1,... mimicking frame hitches
+    }
+
+    CHECK(single.world().stateHash() == batched.world().stateHash());
+}
+
+TEST_CASE("no NaN or infinity reaches an entity transform") {
+    // A NaN transform is the classic silent determinism killer: it propagates,
+    // compares unequal to itself, and desyncs a session without ever crashing.
+    Simulation sim(0x0BADF00DULL);
+    spawnDebugScene(sim.world(), 2, 6);
+
+    for (TickCount i = 0; i < 1200; ++i) {
+        for (int slot = 0; slot < 2; ++slot) {
+            sim.world().humanInput[static_cast<std::size_t>(slot)] =
+                scriptedInput(slot, sim.currentTick());
+        }
+        sim.tick();
+        sim.world().bus.clearFrameEvents();
+    }
+
+    for (auto [entity, transform] : sim.world().registry.view<CTransform>().each()) {
+        REQUIRE(std::isfinite(transform.pos.x));
+        REQUIRE(std::isfinite(transform.pos.y));
+        REQUIRE(std::isfinite(transform.pos.z));
+        REQUIRE(std::isfinite(transform.rot.w));
+    }
+}
