@@ -93,6 +93,36 @@ Vec3 separation(const World& w, entt::entity self, const CTeam& team, Vec3 pos) 
     return push;
 }
 
+// Where the ball is heading: its current position, or where a pass or shot is
+// going to land. Chasing where the ball *was* during a two-second lob is how a
+// team ends up jogging after it.
+Vec3 ballDestination(const CBall& ball, Vec3 ballPos) {
+    if (ball.mode == BallMode::PassInFlight || ball.mode == BallMode::ShotInFlight) {
+        return ball.trajectory.end;
+    }
+    return ballPos;
+}
+
+// This player's rank among teammates by distance to the ball, 0 being nearest.
+//
+// Chasing has to be decided by who is *closest*, not by absolute distance.
+// Scoring it on distance alone meant a loose ball 12m away scored below simply
+// holding position, so nobody went for it and the whole team stood still while
+// the ball sat there.
+int chaseRank(const World& w, entt::entity self, const CTeam& team, Vec3 target) {
+    const float mine = distance(w.registry.get<CTransform>(self).pos, target);
+    int rank = 0;
+    for (auto [other, transform, otherTeam] : w.registry.view<CTransform, CTeam>().each()) {
+        if (other == self || otherTeam.team != team.team) continue;
+        if (otherTeam.role == Role::Keeper) continue;
+        const float theirs = distance(transform.pos, target);
+        // Ties broken by id so the ranking is stable rather than flickering
+        // between two equidistant players.
+        if (theirs < mine || (theirs == mine && World::toId(other) < World::toId(self))) ++rank;
+    }
+    return rank;
+}
+
 // How close this position is to the keeper the team is attacking. The AI has to
 // know about the smother zone, or it dribbles straight into it and hands the
 // keeper the ball every single attack.
@@ -187,30 +217,63 @@ void scoreActions(World& w, entt::entity self, const CTeam& team, const CAIBrain
         options.push_back({AIAction::Dribble, kNoEntity, dribbleFit * jitter()});
         (void)dangerBand;
     } else {
-        // Off the ball. Challenge the carrier if they are an opponent and near.
+        // Off the ball. Press an opposing carrier.
+        //
+        // Scored by who is *nearest*, not by absolute distance. Scoring on
+        // distance alone meant the utility hit zero beyond about six metres, so
+        // nobody left their zone and the defending team just watched the carrier
+        // from across the pitch — which is what "all the AI stopped moving"
+        // actually looked like.
         if (ball.mode == BallMode::Carried) {
             const entt::entity carrier = World::fromId(ball.carrier);
             if (w.registry.valid(carrier)) {
                 const auto* carrierTeam = w.registry.try_get<CTeam>(carrier);
                 if (carrierTeam && carrierTeam->team != team.team) {
-                    const float range = distance(pos, w.registry.get<CTransform>(carrier).pos);
-                    const float closeness = 1.0f - clampf(range / 6.0f, 0.0f, 1.0f);
+                    const Vec3 carrierPos = w.registry.get<CTransform>(carrier).pos;
+                    const int rank = chaseRank(w, self, team, carrierPos);
 
-                    // Interrupting a charge scores very highly — that is the read
-                    // that makes charging risky (DESIGN.md 4.3).
-                    float score = closeness * closeness * 1.1f;
+                    // Nearest commits, second covers loosely, the rest hold
+                    // shape. Pitched so pressing is visible without being
+                    // overwhelming: at 1.25/0.65 the whole team converged and a
+                    // match produced 200 tackles and four shots, because no
+                    // attack ever survived long enough to reach a shooting
+                    // position.
+                    float score = rank == 0 ? 0.95f : (rank == 1 ? 0.35f : 0.1f);
+
+                    // Interrupting a charge is worth breaking shape for: that
+                    // read is what makes charging risky (DESIGN.md 4.3).
                     if (const auto* charge = w.registry.try_get<CChargeMeter>(carrier)) {
                         if (charge->charging) score += 0.8f;
                     }
+                    // Defending your own goal matters more than pressing in the
+                    // opposition half.
+                    const float ownGoalX = attackingGoalX(w, team.team == 0 ? 1 : 0);
+                    const float threat =
+                        1.0f - clampf(std::abs(carrierPos.x - ownGoalX) / (halfX * 2.0f), 0.0f,
+                                      1.0f);
+                    score *= 0.75f + threat * 0.5f;
+
                     options.push_back({AIAction::Tackle, World::toId(carrier), score * jitter()});
                 }
             }
         }
 
-        // Chase a loose ball.
-        if (ball.mode == BallMode::Free) {
-            const float range = 1.0f - clampf(distance(pos, ballPos) / (halfX * 1.2f), 0.0f, 1.0f);
-            options.push_back({AIAction::ChaseBall, kNoEntity, range * range * 1.2f * jitter()});
+        // Go for a ball nobody owns — loose, or in flight to nobody in
+        // particular. Previously there was no chase option at all while the ball
+        // was travelling, so every pass sent the entire field passive for the
+        // duration of its flight.
+        const bool contestable =
+            ball.mode == BallMode::Free ||
+            ((ball.mode == BallMode::PassInFlight || ball.mode == BallMode::ShotInFlight) &&
+             ball.intendedReceiver == kNoEntity);
+
+        if (contestable) {
+            const Vec3 target = ballDestination(ball, ballPos);
+            const int rank = chaseRank(w, self, team, target);
+            // The nearest player commits; the second hedges; the rest hold shape,
+            // or the whole team abandons its positions to chase one ball.
+            const float commitment = rank == 0 ? 1.35f : (rank == 1 ? 0.55f : 0.1f);
+            options.push_back({AIAction::ChaseBall, kNoEntity, commitment * jitter()});
         }
 
         // Make a run when our team has the ball and we are a forward.
@@ -221,6 +284,7 @@ void scoreActions(World& w, entt::entity self, const CTeam& team, const CAIBrain
         }
 
         options.push_back({AIAction::ReturnToZone, kNoEntity, 0.4f * jitter()});
+        (void)selfId;
     }
 
     // Deterministic ordering, so an exact score tie cannot depend on iteration
@@ -314,7 +378,8 @@ void sysAI(World& w) {
 
         switch (brain.action) {
             case AIAction::ChaseBall:
-                moveTarget = ballPos;
+                // Head for where the ball is going, not where it is.
+                moveTarget = ballDestination(*ball, ballPos);
                 break;
 
             case AIAction::Tackle: {
@@ -323,12 +388,15 @@ void sysAI(World& w) {
                     const Vec3 targetPos = w.registry.get<CTransform>(target).pos;
                     moveTarget = targetPos;
                     const float range = distance(transform.pos, targetPos);
-                    if (range < 2.0f && brain.actionCooldown == 0) {
+                    // Close down first, challenge second. A longer cooldown than
+                    // the tackle's own recovery keeps a presser from simply
+                    // mashing challenges until one lands.
+                    if (range < 1.7f && brain.actionCooldown == 0) {
                         frame.held |= bit(Button::Tackle);
                         // Sprinting into a challenge slides; only commit to that
                         // from a distance, since a whiffed slide is expensive.
                         if (range > 1.3f) frame.held |= bit(Button::Sprint);
-                        brain.actionCooldown = 40;
+                        brain.actionCooldown = 75;
                     }
                 }
                 break;
