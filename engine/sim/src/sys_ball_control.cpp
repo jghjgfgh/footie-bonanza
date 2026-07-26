@@ -145,15 +145,14 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
     const float goalX = (team->team == 0) ? w.arena.halfExtents.x : -w.arena.halfExtents.x;
 
     // --- lob shot (chip) ---------------------------------------------------
-    // Lob with no teammate to aim at, or lob while charging, chips the ball at
-    // goal instead of dumping it into space. Without this there is no way to
-    // loft a shot over a keeper at all, and "lob into empty space" is a far
-    // less useful thing for the button to do.
-    if (wantsLob) {
-        const EntityId lobTarget = resolvePassTarget(w, carrierEntity, origin, aimDir, team->team);
-        const bool chipping = (lobTarget == kNoEntity) || (charge && charge->charging);
-
-        if (chipping) {
+    // Only ever fires as an explicit chord: hold shoot to charge, then press
+    // lob. A pass button must never produce a shot, so "lob with nobody to aim
+    // at" deliberately does NOT chip — it plays the ball into space like any
+    // other pass. Overloading the button on target availability made the same
+    // press mean two different things depending on where teammates happened to
+    // be standing, which is exactly the ambiguity a core action cannot have.
+    if (wantsLob && charge && charge->charging) {
+        {
             input->buffer.consume(Button::Lob);
 
             // Charge, if any, buys distance and pace on the chip rather than
@@ -334,13 +333,12 @@ bool tryOneTimer(World& w, CBall& ball, CTransform& ballTransform) {
     const auto* team = w.registry.try_get<CTeam>(shooter);
     if (!input || !state || !stats || !team) return false;
 
-    // Either a fresh press or the button already held. Requiring a press edge
-    // would make this close to frame-perfect: control only arrives at the
-    // receiver when the pass is played, and players hold shoot in anticipation
-    // rather than tapping on the exact tick of arrival.
-    const bool wantsShot = input->buffer.hasBufferedPress(Button::Shoot) ||
-                           input->frame.isHeld(Button::Shoot);
-    if (!wantsShot) return false;
+    // A deliberate press, not merely holding the button. Accepting a hold meant
+    // that charging a shot and then passing instead produced a one-timer from
+    // the receiver on arrival — the player pressed pass and the ball went at
+    // goal. The window is forgiving without it: the flight and post-trap windows
+    // plus the input buffer's lookback total roughly half a second to tap in.
+    if (!input->buffer.hasBufferedPress(Button::Shoot)) return false;
 
     input->buffer.consume(Button::Shoot);
 

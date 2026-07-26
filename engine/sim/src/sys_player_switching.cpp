@@ -63,11 +63,20 @@ void giveControl(World& w, int slot, entt::entity target) {
     if (w.registry.valid(target)) {
         w.registry.emplace_or_replace<CHumanControlled>(
             target, CHumanControlled{static_cast<std::int8_t>(slot)});
-        // Start clean on the new character too, so a press meant for the passer
-        // does not immediately fire on the receiver.
+
         if (auto* input = w.registry.try_get<CPlayerInput>(target)) {
-            input->frame = InputFrame{};
+            // Drop buffered intent — a press meant for the passer must not fire
+            // on the receiver — but seed the held mask with what the player is
+            // physically holding right now.
+            //
+            // Zeroing it instead manufactures phantom presses: next tick,
+            // SysInputCollect derives edges against this frame, sees held going
+            // 0 -> pressed, and reports a fresh press for every button the
+            // player merely had down. That is how holding shoot while passing
+            // ended up firing a shot from the receiver.
             input->buffer.clear();
+            input->frame = InputFrame{};
+            input->frame.held = w.humanInput[static_cast<std::size_t>(slot)].held;
         }
     }
 }

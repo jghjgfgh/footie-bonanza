@@ -383,6 +383,11 @@ Local multiplayer is first-class: 1–4 humans, any split across the two teams.
   - Releasing a character clears its input frame and buffer. Otherwise the
     character keeps acting on the last input the human gave it — a player who was
     sprinting when they passed would sprint away forever.
+  - The receiving character's held-button mask is **seeded with what the player
+    is physically holding**, not zeroed. Zeroing it makes the next tick's edge
+    detection read every held button as a fresh press, so handover manufactures
+    phantom input — which is how charging a shot and then passing ended up firing
+    a shot from the receiver.
 
   **Determinism:** switching moves `CHumanControlled` between entities, so it is
   simulation state, not a UI convenience. It is driven off `OnPass` in the sim lane
@@ -519,9 +524,10 @@ provides collide-and-slide vs arena geometry and other characters.
 | `Receiving` | a pass is played to this player | `Trapping` / `Idle` | Holds position for the whole flight. A pass is solved to where the receiver stood at release, so a receiver who runs moves out of their own pass; movement is scaled by `receiving_move_scale` (0 by default). Turns to face the incoming ball, and may still fire a one-timer. |
 | `Trapping` | capture check passed | `Run` (carrying) | 6 ticks, magnetizes ball in |
 | `Pass` | pass tap (carrier) | `Run` | 8-tick anim-synced release; direction = stick w/ target snapping (§4.8 pass targeting) |
-| `Lob` | lob input (carrier) | `Run` | As `Pass`, ballistic solve. With no teammate in the aim cone — or when pressed while charging — it becomes a **lob shot**: a chip at the goal, `ShotInFlight` rather than `PassInFlight`. Trajectory arc and ball mode are orthogonal, which is what lets one button serve both. |
+| `Lob` | lob input (carrier) | `Run` | As `Pass`, ballistic solve. **Always a pass** — never a shot. |
 | `Charge` | hold shoot (carrier) | `Shoot` (release), interrupted by hit | Movement slows to 40%; meter per §4.4 |
 | `Shoot` | release in `Charge` / tap shoot | `Run` | 10-tick release; ball → `ShotInFlight` |
+| `Lob` (chip) | **lob pressed while charging** | `Run` | Lofted shot at goal: a `Lob` trajectory in `ShotInFlight`, since arc shape and ball mode are orthogonal. Only reachable as this explicit chord — the pass buttons must never produce a shot, so lob does not chip merely because no teammate is in range. |
 | `SuperWindup` | full charge as captain | `SuperMeter` | Cinematic lock, hitstop world (§4.4) |
 | `SuperMeter` | — | `Shoot` (resolved) or `Stunned` (fail) | Timing minigame |
 | `Recover` | after tackle states | `Run` | Vulnerable (no i-frames) |

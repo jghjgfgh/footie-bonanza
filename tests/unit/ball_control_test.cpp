@@ -518,9 +518,10 @@ TEST_CASE("a receiver whose pass is intercepted is freed to move") {
           CharState::Receiving);
 }
 
-TEST_CASE("lob with no teammate to aim at chips the ball at goal") {
-    // Otherwise there is no way to loft a shot over a keeper at all, and the
-    // button just dumps the ball into empty space.
+TEST_CASE("lob never shoots, even with no teammate to aim at") {
+    // A pass button must never produce a shot. Overloading lob on whether a
+    // teammate happened to be in the cone made one press mean two different
+    // things depending on where people were standing.
     Harness h;
     REQUIRE(h.giveBallToPlayer());
     EventCounter<OnShot> shots(h.world());
@@ -529,17 +530,63 @@ TEST_CASE("lob with no teammate to aim at chips the ball at goal") {
     h.setInput(Vec2{0.0f, 1.0f}, bit(Button::Lob));
     h.run(2);
 
-    CHECK(shots.count == 1);
-    CHECK(h.ball().mode == BallMode::ShotInFlight);
-    CHECK(h.state().state == CharState::Lob);
+    CHECK(shots.count == 0);
+    CHECK(h.ball().mode == BallMode::PassInFlight);
 }
 
-TEST_CASE("a lob shot actually arcs, and travels toward the goal") {
+TEST_CASE("pass never shoots") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    EventCounter<OnShot> shots(h.world());
+
+    h.setInput(Vec2{0.0f, 1.0f}, bit(Button::Pass));
+    h.run(2);
+
+    CHECK(shots.count == 0);
+    CHECK(h.ball().mode == BallMode::PassInFlight);
+}
+
+TEST_CASE("passing while charging does not put the ball at goal") {
+    // The regression the player hit: holding shoot to charge, then deciding to
+    // pass, and the ball ending up shot at goal from the receiver. Control
+    // handover used to zero the held mask, which made the next tick report every
+    // held button as a fresh press.
     Harness h;
     REQUIRE(h.giveBallToPlayer());
 
-    h.setInput(Vec2{0.0f, 1.0f}, bit(Button::Lob));
+    h.setInput(Vec2{}, bit(Button::Shoot));
+    h.run(25);  // build a charge
+    REQUIRE(h.world().registry.get<CChargeMeter>(h.scene.player).charging);
+
+    EventCounter<OnShot> shots(h.world());
+
+    // Pass while still holding shoot, then keep holding it through the flight.
+    h.setInput(Vec2{0.4f, -0.9f}, bit(Button::Shoot) | bit(Button::Pass));
     h.run(2);
+    REQUIRE(h.ball().mode == BallMode::PassInFlight);
+
+    for (int i = 0; i < 200 && h.ball().mode == BallMode::PassInFlight; ++i) {
+        h.setInput(Vec2{}, bit(Button::Shoot));
+        h.run(1);
+    }
+
+    CHECK(shots.count == 0);
+    CHECK(h.ball().mode == BallMode::Carried);
+}
+
+TEST_CASE("charge then lob chips the ball at goal") {
+    // The lob shot is an explicit chord: you are already committed to shooting,
+    // so there is no ambiguity about what the press means.
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    EventCounter<OnShot> shots(h.world());
+
+    h.setInput(Vec2{}, bit(Button::Shoot));
+    h.run(30);
+    h.setInput(Vec2{}, bit(Button::Shoot) | bit(Button::Lob));
+    h.run(2);
+
+    CHECK(shots.count == 1);
     REQUIRE(h.ball().mode == BallMode::ShotInFlight);
 
     float peak = 0.0f;
@@ -557,15 +604,11 @@ TEST_CASE("chipping while charged lofts it higher") {
     const auto peakOf = [](bool charged) {
         Harness h;
         REQUIRE(h.giveBallToPlayer());
-        if (charged) {
-            h.setInput(Vec2{}, bit(Button::Shoot));
-            h.run(40);
-            h.setInput(Vec2{}, bit(Button::Shoot) | bit(Button::Lob));
-            h.run(1);
-        } else {
-            h.setInput(Vec2{0.0f, 1.0f}, bit(Button::Lob));
-            h.run(2);
-        }
+        // Both are charge+lob chips; only the charge amount differs.
+        h.setInput(Vec2{}, bit(Button::Shoot));
+        h.run(charged ? 45 : 4);
+        h.setInput(Vec2{}, bit(Button::Shoot) | bit(Button::Lob));
+        h.run(2);
         float peak = 0.0f;
         h.setInput(Vec2{});
         for (int i = 0; i < 200 && h.ball().mode == BallMode::ShotInFlight; ++i) {
@@ -608,11 +651,11 @@ TEST_CASE("a one-timer fires without trapping or charging") {
 
     EventCounter<OnShot> shots(h.world());
 
-    // Auto-switch has handed control to the receiver; hold shoot so the
-    // buffered press is waiting when the ball arrives.
-    h.setInput(Vec2{});
+    // Auto-switch has handed control to the receiver. Mash shoot: a one-timer
+    // needs a deliberate press, not a held button, so that charging and then
+    // passing cannot silently turn into a shot.
     for (int i = 0; i < 200 && h.ball().mode == BallMode::PassInFlight; ++i) {
-        h.setInput(Vec2{}, bit(Button::Shoot));
+        h.setInput(Vec2{}, (i % 2 == 0) ? bit(Button::Shoot) : 0u);
         h.run(1);
     }
 
@@ -635,7 +678,7 @@ TEST_CASE("a one-timer reports the pass as completed") {
     REQUIRE(h.ball().mode == BallMode::PassInFlight);
 
     for (int i = 0; i < 200 && h.ball().mode == BallMode::PassInFlight; ++i) {
-        h.setInput(Vec2{}, bit(Button::Shoot));
+        h.setInput(Vec2{}, (i % 2 == 0) ? bit(Button::Shoot) : 0u);
         h.run(1);
     }
 
