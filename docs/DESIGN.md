@@ -340,6 +340,41 @@ Local multiplayer is first-class: 1–4 humans, any split across the two teams.
   (scored ball-relative, ties by entity id — deterministic). Two humans can never
   own the same character; keepers are never claimable (assumption 2).
 
+- **Auto-switch (per-human setting, three modes).** Manual switching alone makes
+  the game's central team-play mechanic unreachable for a solo player: pass to an
+  AI teammate and you are not controlling the receiver, so you cannot hit the
+  one-timer, so Perfect Passes (§4.5) only ever pay off in couch co-op. Auto-switch
+  is what connects the passing game to the finishing game for one player.
+
+  | Mode | Behaviour |
+  |---|---|
+  | `Off` | Manual switch button only. |
+  | `OnPass` (default) | Control follows a pass to its intended receiver. |
+  | `Full` | As `OnPass`, plus switching to the best defensive candidate on losing possession. |
+
+  **Switch at release, not at reception.** The handover happens when the pass is
+  launched, not when the ball arrives. Flight time is exactly when the receiver
+  needs to be moved — adjusting the run, squaring up for a first touch, choosing
+  the near or far post. Switching on arrival would hand over a character who is
+  already committed and make one-timers a reflex test instead of a positioning
+  one. The passer's character reverts to AI for the flight.
+
+  Rules that keep it from being annoying:
+  - Only the *passer's own* cursor follows the ball. A teammate already claimed by
+    another human is never taken from them, and in that case no switch happens —
+    couch play must never yank a character out from under someone.
+  - A pass into space (no resolved receiver, §4.8 pass targeting) does not switch.
+  - On interception, `OnPass` reverts control to the passer; `Full` switches to the
+    best defensive candidate instead.
+  - Auto-switch never fires while the human is mid-action in a committed state; the
+    switch is deferred to the first legal tick, reusing the input buffer's rule.
+
+  **Determinism:** switching moves `CHumanControlled` between entities, so it is
+  simulation state, not a UI convenience. It is driven off `OnPass` in the sim lane
+  and resolves deterministically (claimed-cursor checks, then entity id), which
+  keeps it replay- and rollback-safe. The mode itself is per-human match setup,
+  hashed into the Phase 8 parity handshake alongside tuning.
+
 ### 3.7 Online multiplayer: rollback over the deterministic sim
 
 GGPO-style rollback. Every client runs the full deterministic sim; **only inputs
@@ -590,6 +625,10 @@ entirely. Keeper interaction (§4.6 save model, `f_finish`):
 
 If the receiver traps and holds instead, `perfect` decays after 30 ticks and it's
 ordinary possession. The flag also clears on any turnover or keeper touch.
+
+**Control handover:** hitting a one-timer means controlling the receiver, so a
+solo player depends on auto-switch (§3.6) handing them over at pass release.
+With auto-switch off, Perfect Passes are a co-op-only mechanic.
 
 **Design intent:** one-timers can't be charged (no time), so Perfect Passes and
 charged/Super shots are *parallel* scoring paths — team positioning play vs.
@@ -1252,4 +1291,5 @@ status. This is the primary mitigation for "ball feel is wrong" risk.
 | 20 | ENet for transport | Small, proven, vcpkg port; encryption/relay-class features deferred with matchmaking |
 | 21 | Online capped at 4 humans (2v2), couch+online mixing allowed | Bounds rollback CPU/bandwidth; matches the original's competitive format; input slots were already device-agnostic |
 | 22 | Mod rollback contract = host-owned `strikers.state`, never Lua VM snapshots | The only tractable way to make Lua mods rollback-safe; doubles as hot-reload state survival |
-| 23 | Perfect Pass = positional window + voice telegraph + one-timer finish (original SMS style), not the Wii sequel's ball-charge meter | Faithful to the GameCube original; a pass-count meter would double-count with the charge-shot system |
+| 23 | Auto-switch hands control over at pass *release*, not arrival | Flight time is when the receiver needs positioning; switching on arrival makes one-timers a reflex test rather than a positioning one, and leaves solo players unable to use Perfect Passes at all |
+| 24 | Perfect Pass = positional window + voice telegraph + one-timer finish (original SMS style), not the Wii sequel's ball-charge meter | Faithful to the GameCube original; a pass-count meter would double-count with the charge-shot system |

@@ -194,7 +194,10 @@ role-based AI. Ugly but *complete*.
   team select stub; **local multiplayer join flow** (§3.6): press-to-join binds up
   to 4 controllers/keyboard to human slots on either team (co-op and head-to-head),
   controller disconnect auto-pauses with reassign prompt; human player switching
-  with per-human claim cursors (nearest unclaimed teammate on button).
+  with per-human claim cursors (nearest unclaimed teammate on button), plus
+  **auto-switch** (§3.6) in its three modes — control following a pass to its
+  receiver at release is what makes Perfect Pass one-timers reachable for a solo
+  player, so it ships with the AI rather than after it.
 - Events: `OnMatchStart/End`, `OnKickoff`, `OnGoal`, `OnShotResolved`, `OnSave`,
   `OnParry`, `OnPassComplete/Intercepted`, `OnClockExpired`, `OnGoldenGoalStart`.
 - Headless soak test: 50 AI-vs-AI matches nightly, crash/NaN/score-sanity gates.
@@ -208,7 +211,8 @@ their own controllers in any team split (2v2 with AI filling the rest works), an
 human can win 3–2 against medium AI and it resembles a sport.
 
 **Files:** `engine/sim/{rules_fsm,sys_rules,sys_keeper,keeper_model,sys_ai,
-ai_utility,ai_positioning,pass_targeting,perfect_pass,player_switching}.{h,cpp}`,
+ai_utility,ai_positioning,pass_targeting,perfect_pass,player_switching,
+auto_switch}.{h,cpp}`,
 `engine/ui/join_flow.{h,cpp}`, `tuning/{keeper,ai}.lua`, `tests/unit/{rules_fsm_test,keeper_model_test,
 utility_test}.cpp`, `tests/soak/`.
 
@@ -527,13 +531,18 @@ clock_sync,desync,rejoin}.{h,cpp}`, `engine/ui/{online_menu,connection_hud}.{h,c
 12. **All-captain robot squad:** with four super-capable carriers, is charge-state
     vulnerability enough of a governor, or does the per-team super cooldown knob
     (default 0) need a real value — or a meter/cost system — to prevent super spam?
-13. **Multi-human switching etiquette:** with 3–4 humans on one team, does
+13. **Auto-switch defaults and feel:** is `OnPass` the right default, or does
+    losing control of the passer mid-run frustrate more than it helps? Does
+    `Full` (switching on possession loss too) read as helpful or as the game
+    grabbing the stick? And is release-time handover enough flight time to line
+    up a one-timer, or does it need a brief control-assist on the receiver?
+14. **Multi-human switching etiquette:** with 3–4 humans on one team, does
     nearest-unclaimed switching cause claim-stealing frustration (does it need
     Strikers-style pass-follows-switch per human)?
-14. **Perfect Pass tuning:** window length (45 ticks?), `f_finish` 0.25 — should a
+15. **Perfect Pass tuning:** window length (45 ticks?), `f_finish` 0.25 — should a
     perfect one-timer feel *near*-unsavable, and if so does it eclipse Super
     Strikes as the dominant scoring path (the original balanced them as parallel
     threats)?
-15. **Online feel:** best default input delay (0–3 ticks) vs rollback artifacts for
+16. **Online feel:** best default input delay (0–3 ticks) vs rollback artifacts for
     tackle/one-timer timing at typical 60–120 ms ping; and which juice must be
     confirmation-gated vs speculative (goal horn definitely gated — what else)?
