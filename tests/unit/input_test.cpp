@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include <initializer_list>
+
 #include "footie/sim/input.h"
 
 using namespace fb;
@@ -71,19 +73,64 @@ TEST_CASE("consuming a buffered press prevents it firing twice") {
     CHECK_FALSE(buffer.hasBufferedPress(Button::Tackle));
 }
 
-TEST_CASE("a buffered press expires rather than firing arbitrarily late") {
+TEST_CASE("a buffered press expires exactly at the window edge") {
+    // The precise boundary matters: this window is a large part of how
+    // responsive the game feels, and a press that lingers longer than
+    // advertised produces actions the player did not ask for.
     InputBuffer buffer;
 
     InputFrame press;
     press.held = bit(Button::Dodge);
     press.deriveEdges(0);
     buffer.update(press);
+    REQUIRE(buffer.hasBufferedPress(Button::Dodge));  // age 0, the press tick
 
-    for (int i = 0; i < static_cast<int>(InputBuffer::kBufferTicks) * 3; ++i) {
+    // Ages 1..kBufferTicks-1 are still inside the window, so the press remains
+    // actionable for kBufferTicks ticks in total.
+    for (int age = 1; age < static_cast<int>(InputBuffer::kBufferTicks); ++age) {
         buffer.update(InputFrame{});
+        CAPTURE(age);
+        REQUIRE(buffer.hasBufferedPress(Button::Dodge));
     }
 
+    buffer.update(InputFrame{});  // age reaches kBufferTicks
     CHECK_FALSE(buffer.hasBufferedPress(Button::Dodge));
+}
+
+TEST_CASE("a fresh buffer holds no phantom presses") {
+    InputBuffer buffer;
+    for (const Button b : {Button::Pass, Button::Shoot, Button::Tackle, Button::Dodge,
+                           Button::Sprint, Button::Lob, Button::UseItem, Button::Switch,
+                           Button::CallKeeper}) {
+        CHECK_FALSE(buffer.hasBufferedPress(b));
+    }
+}
+
+TEST_CASE("buttons are indexed distinctly") {
+    // buttonIndex drives per-button storage; a collision would make two actions
+    // share a buffer slot.
+    constexpr Button all[] = {Button::Sprint, Button::Pass, Button::Lob,
+                              Button::Shoot, Button::Tackle, Button::Dodge,
+                              Button::UseItem, Button::Switch, Button::CallKeeper};
+    for (int i = 0; i < kButtonCount; ++i) {
+        CHECK(buttonIndex(all[i]) == i);
+    }
+}
+
+TEST_CASE("re-pressing refreshes the window") {
+    InputBuffer buffer;
+
+    InputFrame press;
+    press.held = bit(Button::Pass);
+    press.deriveEdges(0);
+    buffer.update(press);
+
+    for (int i = 0; i < 4; ++i) buffer.update(InputFrame{});
+    REQUIRE(buffer.hasBufferedPress(Button::Pass));
+
+    buffer.update(press);  // pressed again
+    for (int i = 0; i < 4; ++i) buffer.update(InputFrame{});
+    CHECK(buffer.hasBufferedPress(Button::Pass));
 }
 
 TEST_CASE("clear wipes buffered intent") {

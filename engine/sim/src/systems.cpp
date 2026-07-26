@@ -9,6 +9,7 @@
 #include "footie/sim/systems.h"
 
 #include <algorithm>
+#include <vector>
 
 #include "footie/sim/world.h"
 
@@ -65,8 +66,11 @@ void sysStatus(World& w) {
     // Tick down lifetimes. Stuns, i-frames and status effects join this system
     // in Phase 3; collecting-then-destroying is the pattern they will all use,
     // since destroying during iteration invalidates the view.
-    static thread_local std::vector<entt::entity> expired;
-    expired.clear();
+    //
+    // A local vector rather than a reused static: the common case is that
+    // nothing expires, so it never allocates, and simulation state stays
+    // reachable only through World.
+    std::vector<entt::entity> expired;
 
     for (auto [entity, life] : w.registry.view<CLifetime>().each()) {
         if (w.tick >= life.despawnTick) expired.push_back(entity);

@@ -31,7 +31,17 @@ enum class Button : std::uint32_t {
     CallKeeper = 1u << 8,
 };
 
+inline constexpr int kButtonCount = 9;
+
 constexpr std::uint32_t bit(Button b) { return static_cast<std::uint32_t>(b); }
+
+// Bit position, for indexing per-button arrays.
+constexpr int buttonIndex(Button b) {
+    const auto mask = static_cast<std::uint32_t>(b);
+    int index = 0;
+    for (std::uint32_t probe = 1u; probe != mask; probe <<= 1u) ++index;
+    return index;
+}
 
 // One tick of intent. Trivially copyable so it can be recorded into replays and
 // (Phase 8) shipped over the wire and snapshotted for rollback.
@@ -60,52 +70,43 @@ static_assert(std::is_trivially_copyable_v<InputFrame>);
 
 // Rolling buffer of recent intent so a press during a locked state (recovery,
 // get-up) still fires on the first legal tick. Six ticks is a large fraction of
-// how responsive the game feels (DESIGN.md 4.2).
+// how responsive the game feels (DESIGN.md 4.2), so the window is tracked
+// exactly: each button records how many ticks ago it was last pressed rather
+// than being expired in batches, which would let a press live for anywhere
+// between 6 and 12 ticks depending on when it arrived.
 class InputBuffer {
 public:
-    static constexpr TickCount kBufferTicks = 6;
-
-    void push(const InputFrame& frame) {
-        frames_[head_] = frame;
-        head_ = (head_ + 1u) % kBufferTicks;
-        if (count_ < kBufferTicks) ++count_;
-    }
-
-    // True if the button was pressed within the buffer window and has not been
-    // consumed. State machines consume a buffered press when they act on it so
-    // one press never triggers two actions.
-    bool hasBufferedPress(Button b) const {
-        return (bufferedMask_ & bit(b)) != 0;
-    }
-
-    void consume(Button b) { bufferedMask_ &= ~bit(b); }
+    static constexpr std::uint8_t kBufferTicks = 6;
 
     void update(const InputFrame& frame) {
-        push(frame);
-        bufferedMask_ |= frame.pressed;
-        // Expire: a press older than the window stops counting.
-        if (++sinceExpiry_ >= kBufferTicks) {
-            sinceExpiry_ = 0;
-            std::uint32_t recent = 0;
-            for (std::uint32_t i = 0; i < count_; ++i) recent |= frames_[i].pressed;
-            bufferedMask_ &= recent;
+        for (int i = 0; i < kButtonCount; ++i) {
+            const bool pressedNow = (frame.pressed & (1u << i)) != 0u;
+            if (pressedNow) {
+                age_[i] = 0;
+            } else if (age_[i] < kExpired) {
+                ++age_[i];
+            }
         }
     }
 
+    // True if the button was pressed within the window and has not been
+    // consumed. State machines consume a buffered press when they act on it so
+    // one press never triggers two actions.
+    bool hasBufferedPress(Button b) const { return age_[buttonIndex(b)] < kBufferTicks; }
+
+    void consume(Button b) { age_[buttonIndex(b)] = kExpired; }
+
     void clear() {
-        head_ = 0;
-        count_ = 0;
-        bufferedMask_ = 0;
-        sinceExpiry_ = 0;
-        for (auto& f : frames_) f = InputFrame{};
+        for (auto& a : age_) a = kExpired;
     }
 
 private:
-    InputFrame frames_[kBufferTicks]{};
-    std::uint32_t head_ = 0;
-    std::uint32_t count_ = 0;
-    std::uint32_t bufferedMask_ = 0;
-    std::uint32_t sinceExpiry_ = 0;
+    static constexpr std::uint8_t kExpired = 0xFF;
+
+    // Default-constructed as expired: a fresh character must not act on a press
+    // that never happened.
+    std::uint8_t age_[kButtonCount]{kExpired, kExpired, kExpired, kExpired, kExpired,
+                                    kExpired, kExpired, kExpired, kExpired};
 };
 
 static_assert(std::is_trivially_copyable_v<InputBuffer>);
