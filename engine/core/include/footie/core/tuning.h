@@ -186,11 +186,65 @@ struct RulesTuning {
     // same geometry is how a goal ends up drawn where it cannot be scored.
 };
 
+// The goalkeeper (DESIGN.md 4.6). A scripted agent with a save-probability
+// model, not a physics contest: the outcome is decided by a single roll at the
+// moment of the shot and then played out.
+//
+// Deciding early is what lets the animation commit fully — a keeper who has
+// already "decided" to be beaten dives and misses convincingly, where a
+// per-tick physical contest produces flailing. It also makes the outcome
+// deterministic and gives items a clean place to interfere (status effects scale
+// the roll's inputs before the shot).
+struct KeeperTuning {
+    float baseSaveChance = 0.72f;
+    // Standing reach, and how far a committed dive extends it.
+    float reach = 1.6f;
+    float diveReach = 3.6f;
+
+    // Shots into the corners are harder than shots at the keeper.
+    float cornerPenalty = 0.55f;   // multiplier at full stretch
+    // Pace matters: this is the multiplier at shotSpeedReference and it scales
+    // inversely with speed.
+    float speedReference = 30.0f;
+    float speedPenalty = 0.75f;
+    float chargePenalty = 0.5f;    // multiplier applied as (1 - charge * this)
+
+    // Finish quality (DESIGN.md 4.5). A first-time strike gives the keeper far
+    // less to work with, and one off a Perfect Pass less still.
+    float oneTimerPenalty = 0.6f;
+    float perfectOneTimerPenalty = 0.25f;
+
+    // Sustained pressure tells. Each save inside the window stacks a penalty, so
+    // camping a lead behind a keeper does not work.
+    float fatiguePerSave = 0.12f;
+    TickCount fatigueWindowTicks = 300;
+    float fatigueFloor = 0.45f;    // never worse than this from fatigue alone
+
+    float minSaveChance = 0.02f;
+    float maxSaveChance = 0.98f;
+
+    // Positioning: the keeper holds a point on an arc in front of goal, biased
+    // toward the ball rather than mirroring it, so shots always have some angle.
+    float arcRadius = 3.2f;
+    float ballBias = 0.55f;
+    float speed = 7.0f;
+
+    // A parry pushes the ball out toward a wing rather than straight back at the
+    // shooter, because a rebound to the striker's feet is not a save.
+    float parrySpeed = 9.0f;
+    float parryWideBias = 0.75f;
+
+    TickCount diveTicks = 24;
+    TickCount holdTicks = 90;      // must distribute within this
+    TickCount distributeCooldown = 30;
+};
+
 struct TuningTables {
     MovementTuning movement;
     BallTuning ball;
     CombatTuning combat;
     RulesTuning rules;
+    KeeperTuning keeper;
 };
 
 // Loads and watches tuning/*.lua. One instance is owned by the host; the

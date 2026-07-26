@@ -149,6 +149,31 @@ void readRules(lua_State* L, RulesTuning& t) {
     readTicks(L, "match_intro_ticks", t.matchIntroTicks);
 }
 
+void readKeeper(lua_State* L, KeeperTuning& t) {
+    readFloat(L, "base_save_chance", t.baseSaveChance);
+    readFloat(L, "reach", t.reach);
+    readFloat(L, "dive_reach", t.diveReach);
+    readFloat(L, "corner_penalty", t.cornerPenalty);
+    readFloat(L, "speed_reference", t.speedReference);
+    readFloat(L, "speed_penalty", t.speedPenalty);
+    readFloat(L, "charge_penalty", t.chargePenalty);
+    readFloat(L, "one_timer_penalty", t.oneTimerPenalty);
+    readFloat(L, "perfect_one_timer_penalty", t.perfectOneTimerPenalty);
+    readFloat(L, "fatigue_per_save", t.fatiguePerSave);
+    readTicks(L, "fatigue_window_ticks", t.fatigueWindowTicks);
+    readFloat(L, "fatigue_floor", t.fatigueFloor);
+    readFloat(L, "min_save_chance", t.minSaveChance);
+    readFloat(L, "max_save_chance", t.maxSaveChance);
+    readFloat(L, "arc_radius", t.arcRadius);
+    readFloat(L, "ball_bias", t.ballBias);
+    readFloat(L, "speed", t.speed);
+    readFloat(L, "parry_speed", t.parrySpeed);
+    readFloat(L, "parry_wide_bias", t.parryWideBias);
+    readTicks(L, "dive_ticks", t.diveTicks);
+    readTicks(L, "hold_ticks", t.holdTicks);
+    readTicks(L, "distribute_cooldown", t.distributeCooldown);
+}
+
 std::int64_t fileWriteTime(const std::string& path) {
     std::error_code ec;
     const auto time = fs::last_write_time(path, ec);
@@ -203,6 +228,8 @@ bool TuningStore::loadFile(const std::string& path) {
         readCombat(L, staged.combat);
     } else if (filename == "rules.lua") {
         readRules(L, staged.rules);
+    } else if (filename == "keeper.lua") {
+        readKeeper(L, staged.keeper);
     } else {
         lastError_ = path + ": no parser registered for this tuning file";
         return false;
@@ -279,6 +306,7 @@ std::uint64_t TuningStore::contentHash() const {
     h.bytes(&tables_.ball, sizeof(tables_.ball));
     h.bytes(&tables_.combat, sizeof(tables_.combat));
     h.bytes(&tables_.rules, sizeof(tables_.rules));
+    h.bytes(&tables_.keeper, sizeof(tables_.keeper));
     return h.digest();
 }
 

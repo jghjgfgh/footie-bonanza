@@ -22,6 +22,7 @@ add_executable(footie_tests
     unit/player_switching_test.cpp
     unit/combat_test.cpp
     unit/rules_test.cpp
+    unit/keeper_ai_test.cpp
 )
 
 target_link_libraries(footie_tests

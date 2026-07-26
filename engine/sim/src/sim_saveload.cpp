@@ -26,7 +26,8 @@ struct ComponentList {};
 using SimComponents = ComponentList<
     CTransform, CVelocity, CRenderable, CTeam, CStats, CCharState, CPlayerInput,
     CHumanControlled, CLifetime, CModOwned, CCharController, CBall, CPossession,
-    CChargeMeter, CPerfectWindow, CStun, CIFrames, CHitstop, CKnockback, CTackle>;
+    CChargeMeter, CPerfectWindow, CStun, CIFrames, CHitstop, CKnockback, CTackle,
+    CChaseBrain, CKeeper, CAIBrain>;
 
 // Binary archives. Everything written is trivially copyable by construction —
 // that constraint is exactly why components are required to be memcpy-able.

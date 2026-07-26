@@ -43,6 +43,10 @@ BallScene spawnBallScene(World& w, int humanSlots);
 // against before the real AI arrives in Phase 4.
 BallScene spawnContactScene(World& w, int humanSlots, int opponents = 2);
 
+// A full 5v5 match: four field players and a keeper per side, AI on every slot a
+// human is not using, rules running. This is the Phase 4 milestone scene.
+BallScene spawnMatchScene(World& w, int humanSlots);
+
 // Puts the ball back on the centre spot, loose and stationary, without touching
 // anything else. The practice affordance: recovering from a ball that has ended
 // up somewhere useless should not mean restarting the game.

@@ -267,6 +267,9 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
         state->ticksInState = 0;
 
         const ShotKind kind = chargeAmount > 0.15f ? ShotKind::Charged : ShotKind::Normal;
+        ball.shotKind = kind;
+        ball.shotCharge = chargeAmount;
+        ball.shotWasPerfect = ball.perfect;
         w.bus.emit(OnChargeRelease{World::toId(carrierEntity), chargeAmount});
         w.bus.emit(OnShot{World::toId(carrierEntity), kind, chargeAmount, aimPos, ball.perfect});
 
@@ -363,6 +366,9 @@ void strikeOneTimer(World& w, CBall& ball, CTransform& ballTransform, entt::enti
 
     state->state = lofted ? CharState::Lob : CharState::Shoot;
     state->ticksInState = 0;
+    ball.shotKind = ShotKind::OneTimer;
+    ball.shotCharge = 0.0f;
+    ball.shotWasPerfect = wasPerfect;
 
     // The pass reached its man, even though he never controlled it.
     if (passer != kNoEntity && passer != World::toId(shooter)) {

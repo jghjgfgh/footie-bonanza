@@ -1,0 +1,310 @@
+// Goalkeeper (DESIGN.md 4.6) and field AI (DESIGN.md 4.8).
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <map>
+
+#include "footie/sim/ball_trajectory.h"
+#include "footie/sim/rules.h"
+#include "footie/sim/scenario.h"
+#include "footie/sim/simulation.h"
+
+using namespace fb;
+
+namespace {
+
+// A full match, with the clock shortened so a whole one fits in a test.
+struct Match {
+    Simulation sim{0x4A11ULL};
+    BallScene scene;
+
+    explicit Match(int humans = 0) {
+        World& w = sim.world();
+        w.tuning.rules.halfLengthTicks = 1200;
+        w.tuning.rules.matchIntroTicks = 5;
+        w.tuning.rules.kickoffCountdownTicks = 5;
+        w.tuning.rules.goalCelebrationTicks = 10;
+        w.tuning.rules.halfTimeTicks = 5;
+        scene = spawnMatchScene(w, humans);
+        // spawnMatchScene starts the match, so re-apply the shortened clock.
+        w.match.clockRemaining = w.tuning.rules.halfLengthTicks;
+    }
+
+    World& world() { return sim.world(); }
+
+    void run(TickCount ticks) {
+        for (TickCount i = 0; i < ticks; ++i) {
+            sim.tick();
+            world().bus.clearFrameEvents();
+        }
+    }
+
+    entt::entity keeperOf(TeamId team) {
+        for (auto [entity, keeper, teamComponent] :
+             world().registry.view<CKeeper, CTeam>().each()) {
+            if (teamComponent.team == team) return entity;
+        }
+        return entt::null;
+    }
+};
+
+template <typename T>
+struct EventCounter {
+    int count = 0;
+    T last{};
+    explicit EventCounter(World& w) {
+        w.bus.subscribeSim<T>([this](const T& e) { ++count; last = e; });
+    }
+};
+
+// Drives a shot at the given team's goal from `from`, and reports the outcome.
+ShotOutcome shootAtGoal(Match& m, TeamId defendingTeam, Vec3 from, float speed,
+                        ShotKind kind = ShotKind::Normal, float charge = 0.0f) {
+    World& w = m.world();
+    ShotOutcome outcome = ShotOutcome::Miss;
+    bool resolved = false;
+    w.bus.subscribeSim<OnShotResolved>([&](const OnShotResolved& e) {
+        outcome = e.outcome;
+        resolved = true;
+    });
+
+    const float goalX = (defendingTeam == 0) ? -w.arena.halfExtents.x : w.arena.halfExtents.x;
+    auto& ball = w.registry.get<CBall>(w.ball);
+    ball.mode = BallMode::ShotInFlight;
+    ball.carrier = kNoEntity;
+    ball.shotKind = kind;
+    ball.shotCharge = charge;
+    ball.shotWasPerfect = false;
+    ball.trajectory = solveShot(from, Vec3{goalX, 1.0f, 0.0f}, speed, 0.0f, w.tuning.ball.radius);
+    ball.trajTick = 0;
+    w.registry.get<CTransform>(w.ball).pos = from;
+    w.ballPreviousPos = from;
+    if (w.physics) w.physics->setBallSimulated(ball.body, false);
+
+    for (int i = 0; i < 200 && !resolved; ++i) m.run(1);
+    return outcome;
+}
+
+}  // namespace
+
+TEST_CASE("a match has five players a side, one of them a keeper") {
+    Match m;
+    std::map<int, int> perTeam;
+    int keepers = 0;
+    for (const entt::entity entity : m.world().registry.view<CTeam, CCharController>()) {
+        ++perTeam[m.world().registry.get<CTeam>(entity).team];
+        if (m.world().registry.all_of<CKeeper>(entity)) ++keepers;
+    }
+    CHECK(perTeam[0] == 5);
+    CHECK(perTeam[1] == 5);
+    CHECK(keepers == 2);
+}
+
+TEST_CASE("keepers are never handed to a human") {
+    // DESIGN.md assumption 2: the keeper is AI-only.
+    Match m(/*humans=*/4);
+    for (const entt::entity entity : m.world().registry.view<CKeeper>()) {
+        CHECK_FALSE(m.world().registry.all_of<CHumanControlled>(entity));
+    }
+}
+
+TEST_CASE("the keeper holds a position in front of its own goal") {
+    Match m;
+    m.run(300);
+
+    World& w = m.world();
+    const entt::entity keeper = m.keeperOf(0);
+    REQUIRE((keeper != entt::null));
+    const Vec3 pos = w.registry.get<CTransform>(keeper).pos;
+
+    // Team 0 defends -x.
+    CHECK(pos.x < -w.arena.halfExtents.x * 0.6f);
+    CHECK(std::abs(pos.z) < w.arena.goalHalfWidth + 2.0f);
+}
+
+TEST_CASE("a shot at goal is always resolved one way or the other") {
+    Match m;
+    m.run(60);
+    const Vec3 from{-m.world().arena.halfExtents.x + 6.0f, 0.5f, 0.0f};
+    const ShotOutcome outcome = shootAtGoal(m, 0, from, 24.0f);
+
+    // Whatever happens, the keeper reached a decision rather than ignoring it.
+    CHECK((outcome == ShotOutcome::Save || outcome == ShotOutcome::Parry ||
+           outcome == ShotOutcome::Goal));
+}
+
+TEST_CASE("the save decision is taken once, at shot time") {
+    // The design's central keeper choice: one roll when the shot is struck, then
+    // the outcome is played out (DESIGN.md 4.6). Re-rolling per tick would make
+    // the same shot resolve differently depending on frame timing.
+    Match m;
+    m.run(60);
+
+    World& w = m.world();
+    const entt::entity keeper = m.keeperOf(0);
+    auto& ball = w.registry.get<CBall>(w.ball);
+
+    const Vec3 from{-w.arena.halfExtents.x + 8.0f, 0.5f, 0.0f};
+    ball.mode = BallMode::ShotInFlight;
+    ball.carrier = kNoEntity;
+    ball.trajectory = solveShot(from, Vec3{-w.arena.halfExtents.x, 1.0f, 0.0f}, 20.0f, 0.0f,
+                                w.tuning.ball.radius);
+    ball.trajTick = 0;
+    w.registry.get<CTransform>(w.ball).pos = from;
+
+    m.run(1);
+    auto& keeperState = w.registry.get<CKeeper>(keeper);
+    REQUIRE(keeperState.hasDecision);
+    const ShotOutcome decided = keeperState.decided;
+
+    // The decision must not change while the ball is still travelling.
+    for (int i = 0; i < 10 && w.registry.get<CKeeper>(keeper).hasDecision; ++i) {
+        m.run(1);
+        CHECK(w.registry.get<CKeeper>(keeper).decided == decided);
+    }
+}
+
+TEST_CASE("a one-timer is harder to save than an ordinary shot") {
+    // The payoff for the whole passing game: the keeper has less to work with.
+    const auto saveRate = [](ShotKind kind, bool perfect) {
+        int saves = 0;
+        constexpr int kTrials = 40;
+        for (int trial = 0; trial < kTrials; ++trial) {
+            Simulation sim(0x5000ULL + static_cast<std::uint64_t>(trial));
+            World& w = sim.world();
+            w.tuning.rules.matchIntroTicks = 1;
+            w.tuning.rules.kickoffCountdownTicks = 1;
+            spawnMatchScene(w, 0);
+            for (int i = 0; i < 30; ++i) {
+                sim.tick();
+                w.bus.clearFrameEvents();
+            }
+
+            bool saved = false;
+            w.bus.subscribeSim<OnShotResolved>([&](const OnShotResolved& e) {
+                saved = e.outcome == ShotOutcome::Save || e.outcome == ShotOutcome::Parry;
+            });
+
+            const Vec3 from{-w.arena.halfExtents.x + 7.0f, 0.5f, 0.0f};
+            auto& ball = w.registry.get<CBall>(w.ball);
+            ball.mode = BallMode::ShotInFlight;
+            ball.carrier = kNoEntity;
+            ball.shotKind = kind;
+            ball.shotWasPerfect = perfect;
+            ball.trajectory = solveShot(from, Vec3{-w.arena.halfExtents.x, 1.0f, 0.0f}, 26.0f,
+                                        0.0f, w.tuning.ball.radius);
+            ball.trajTick = 0;
+            w.registry.get<CTransform>(w.ball).pos = from;
+            if (w.physics) w.physics->setBallSimulated(ball.body, false);
+
+            for (int i = 0; i < 120; ++i) {
+                sim.tick();
+                w.bus.clearFrameEvents();
+            }
+            if (saved) ++saves;
+        }
+        return saves;
+    };
+
+    const int ordinary = saveRate(ShotKind::Normal, false);
+    const int oneTimer = saveRate(ShotKind::OneTimer, false);
+    const int perfect = saveRate(ShotKind::OneTimer, true);
+
+    CAPTURE(ordinary);
+    CAPTURE(oneTimer);
+    CAPTURE(perfect);
+    CHECK(oneTimer <= ordinary);
+    CHECK(perfect <= oneTimer);
+}
+
+TEST_CASE("a keeper who catches the ball distributes it rather than holding it") {
+    Match m;
+    m.run(60);
+    World& w = m.world();
+    const entt::entity keeper = m.keeperOf(0);
+
+    // Hand the keeper the ball directly.
+    auto& ball = w.registry.get<CBall>(w.ball);
+    auto& keeperState = w.registry.get<CKeeper>(keeper);
+    ball.mode = BallMode::Carried;
+    ball.carrier = World::toId(keeper);
+    keeperState.state = KeeperState::HoldingBall;
+    keeperState.ticksInState = 0;
+    if (w.physics) w.physics->setBallSimulated(ball.body, false);
+
+    m.run(w.tuning.keeper.holdTicks + 30);
+
+    // No longer holding it.
+    CHECK(w.registry.get<CBall>(w.ball).carrier != World::toId(keeper));
+}
+
+TEST_CASE("an AI match produces football rather than milling about") {
+    // A blunt shape check. The precise numbers are a tuning question, but zero
+    // shots or zero passes over several minutes means the AI is broken, which is
+    // exactly what a stale-score bug in the action selector produced.
+    Match m;
+    EventCounter<OnShot> shots(m.world());
+    EventCounter<OnPass> passes(m.world());
+    EventCounter<OnPossessionChange> possession(m.world());
+
+    m.run(3600);  // one simulated minute
+
+    CAPTURE(shots.count);
+    CAPTURE(passes.count);
+    CAPTURE(possession.count);
+    CHECK(shots.count > 0);
+    CHECK(passes.count > 0);
+    CHECK(possession.count > 5);
+}
+
+TEST_CASE("the AI keeps a shape instead of all chasing the ball") {
+    Match m;
+    m.run(600);
+
+    // Mean pairwise distance between team 0's field players. Everyone converging
+    // on the ball is the classic failure, and zones exist to prevent it.
+    std::vector<Vec3> positions;
+    for (auto [entity, transform, team] : m.world().registry.view<CTransform, CTeam>().each()) {
+        if (team.team != 0 || team.role == Role::Keeper) continue;
+        positions.push_back(transform.pos);
+    }
+    REQUIRE(positions.size() >= 3);
+
+    float total = 0.0f;
+    int pairs = 0;
+    for (std::size_t i = 0; i < positions.size(); ++i) {
+        for (std::size_t j = i + 1; j < positions.size(); ++j) {
+            total += distance(positions[i], positions[j]);
+            ++pairs;
+        }
+    }
+    const float mean = total / static_cast<float>(pairs);
+    CAPTURE(mean);
+    CHECK(mean > 4.0f);
+}
+
+TEST_CASE("an AI match reaches a conclusion") {
+    // Golden goal with an AI too passive to score would never end.
+    Match m;
+    for (int i = 0; i < 40000 && m.world().match.phase != MatchPhase::MatchEnd; ++i) m.run(1);
+    CHECK(m.world().match.phase == MatchPhase::MatchEnd);
+}
+
+TEST_CASE("a full AI match stays deterministic") {
+    const auto runOnce = [](std::uint64_t seed) {
+        Simulation sim(seed);
+        World& w = sim.world();
+        w.tuning.rules.halfLengthTicks = 900;
+        w.tuning.rules.matchIntroTicks = 2;
+        w.tuning.rules.kickoffCountdownTicks = 2;
+        spawnMatchScene(w, 0);
+        for (TickCount i = 0; i < 3000; ++i) {
+            sim.tick();
+            w.bus.clearFrameEvents();
+        }
+        return w.stateHash();
+    };
+    CHECK(runOnce(0xA11DE7ULL) == runOnce(0xA11DE7ULL));
+    CHECK(runOnce(1) != runOnce(2));
+}

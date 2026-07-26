@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "footie/core/log.h"
+#include "footie/sim/rules.h"
 
 namespace fb {
 
@@ -121,6 +122,67 @@ BallScene spawnBallScene(World& w, int humanSlots) {
     scene.ball = spawnBall(w, Vec3{0.0f, w.tuning.ball.radius, 0.0f});
 
     logInfo("ball scene: {} human(s), ball + 2 teammates", humans);
+    return scene;
+}
+
+BallScene spawnMatchScene(World& w, int humanSlots) {
+    if (!w.physics) w.initPhysics();
+
+    BallScene scene;
+    const int humans = std::clamp(humanSlots, 0, kMaxHumanSlots);
+
+    // Four field players and a keeper per side. Positions here barely matter:
+    // the rules layer runs a formation reset on kickoff, which is the single
+    // place that decides where everyone stands.
+    struct Slot {
+        Role role;
+        float depth;
+        float across;
+    };
+    static constexpr Slot kSquad[] = {
+        {Role::Keeper,   0.04f,  0.0f},
+        {Role::Defender, 0.28f, -0.42f},
+        {Role::Defender, 0.28f,  0.42f},
+        {Role::Mid,      0.52f,  0.0f},
+        {Role::Striker,  0.74f, -0.28f},
+    };
+
+    int humansPlaced = 0;
+    for (const TeamId team : {TeamId{0}, TeamId{1}}) {
+        for (std::size_t i = 0; i < std::size(kSquad); ++i) {
+            const Slot& slot = kSquad[i];
+            const float sign = (team == 0) ? 1.0f : -1.0f;
+            const Vec3 pos{-sign * w.arena.halfExtents.x + sign * slot.depth *
+                                                               w.arena.halfExtents.x * 2.0f,
+                           0.0f, slot.across * w.arena.halfExtents.z};
+
+            // Humans take field slots on team 0 first; keepers are never
+            // directly controlled (DESIGN.md assumption 2).
+            const bool giveToHuman =
+                team == 0 && slot.role != Role::Keeper && humansPlaced < humans;
+            const int humanSlot = giveToHuman ? humansPlaced : kNoHumanSlot;
+            if (giveToHuman) ++humansPlaced;
+
+            const entt::entity e = spawnCharacter(w, humanSlot, pos, team, slot.role);
+            if (giveToHuman && scene.player == entt::null) scene.player = e;
+
+            if (slot.role == Role::Keeper) {
+                w.registry.emplace<CKeeper>(e);
+            } else {
+                // Every field player gets a brain. It only drives them while no
+                // human holds the character, so switching between them needs no
+                // bookkeeping at all.
+                CAIBrain brain;
+                brain.wideSide = slot.across >= 0.0f ? 1 : -1;
+                w.registry.emplace<CAIBrain>(e, brain);
+            }
+        }
+    }
+
+    scene.ball = spawnBall(w, Vec3{0.0f, w.tuning.ball.radius, 0.0f});
+    startMatch(w, 0);
+
+    logInfo("match scene: 5v5, {} human(s) on team 0", humansPlaced);
     return scene;
 }
 

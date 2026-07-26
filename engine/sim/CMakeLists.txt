@@ -21,6 +21,8 @@ add_library(footie_sim STATIC
     src/sys_player_switching.cpp
     src/sys_combat.cpp
     src/sys_rules.cpp
+    src/sys_keeper.cpp
+    src/sys_ai.cpp
 )
 
 target_include_directories(footie_sim PUBLIC include)

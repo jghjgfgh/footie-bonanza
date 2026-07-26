@@ -8,6 +8,7 @@
 
 #include "footie/core/log.h"
 #include "footie/sim/ball_trajectory.h"
+#include "footie/sim/rules.h"
 
 namespace fb {
 namespace {
@@ -64,9 +65,12 @@ void Renderer::subscribeJuice(World& world) {
 }
 
 bool Renderer::init(int width, int height, const char* title) {
-    // On a short window the controls list covers most of the playfield, so it
-    // starts hidden there and F2 brings it up.
-    showControls_ = height >= 800;
+    // Hidden by default: the list is long enough to cover a third of the pitch,
+    // and once there is a real match to watch that matters more than
+    // discoverability. The stats overlay carries an "F2 controls" hint, and the
+    // README has the full table.
+    showControls_ = false;
+    (void)height;
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE);
     InitWindow(width, height, title);
     if (!IsWindowReady()) {
@@ -188,6 +192,68 @@ void Renderer::drawEntities(const World& world, float alpha) {
     }
 }
 
+void Renderer::drawMatchHud(const World& world) {
+    // Score, clock and phase. Immediate-mode, laid out from the viewport so it
+    // scales with the window like the rest of the UI (DESIGN.md 5.4).
+    const MatchState& match = world.match;
+    if (match.phase == MatchPhase::Boot) return;  // practice scene: nothing to show
+
+    const Font font = GetFontDefault();
+    const int viewport = GetScreenHeight();
+    const float scale = viewport >= 1300 ? 4.0f : (viewport >= 760 ? 3.0f : 2.0f);
+    const float size = 10.0f * scale;
+    const float spacing = scale;
+    const float width = static_cast<float>(GetScreenWidth());
+
+    const TickCount seconds = match.clockRemaining / 60u;
+    const char* scoreText = TextFormat("%u  -  %u", match.score[0], match.score[1]);
+    const char* clockText = TextFormat("%u:%02u", seconds / 60u, seconds % 60u);
+
+    const Vector2 scoreSize = MeasureTextEx(font, scoreText, size, spacing);
+    const Vector2 clockSize = MeasureTextEx(font, clockText, size * 0.7f, spacing);
+
+    const float plateWidth = std::max(scoreSize.x, clockSize.x) + size * 1.6f;
+    const float plateHeight = scoreSize.y + clockSize.y + size * 0.8f;
+    const float plateX = (width - plateWidth) * 0.5f;
+
+    DrawRectangle(static_cast<int>(plateX), 0, static_cast<int>(plateWidth),
+                  static_cast<int>(plateHeight), Color{10, 12, 16, 210});
+    DrawRectangleLines(static_cast<int>(plateX), 0, static_cast<int>(plateWidth),
+                       static_cast<int>(plateHeight), Color{90, 110, 140, 180});
+
+    DrawTextEx(font, scoreText, Vector2{(width - scoreSize.x) * 0.5f, size * 0.25f}, size,
+               spacing, RAYWHITE);
+    DrawTextEx(font, clockText,
+               Vector2{(width - clockSize.x) * 0.5f, size * 0.25f + scoreSize.y},
+               size * 0.7f, spacing, Color{170, 200, 230, 255});
+
+    // Anything that is not live play gets said out loud, since the player is
+    // otherwise left wondering why their input does nothing.
+    const char* banner = nullptr;
+    switch (match.phase) {
+        case MatchPhase::MatchIntro:        banner = "GET READY"; break;
+        case MatchPhase::Kickoff:
+        case MatchPhase::GoldenGoalKickoff: banner = "KICKOFF"; break;
+        case MatchPhase::GoalScored:
+        case MatchPhase::GoalCelebration:   banner = "GOAL!"; break;
+        case MatchPhase::HalfTime:          banner = "HALF TIME"; break;
+        case MatchPhase::MatchEnd:          banner = "FULL TIME  -  F6 to restart"; break;
+        default:
+            if (match.period == MatchPeriod::Overtime) banner = "GOLDEN GOAL";
+            break;
+    }
+    if (!banner) return;
+
+    const float bannerSize = size * 1.2f;
+    const Vector2 bannerExtent = MeasureTextEx(font, banner, bannerSize, spacing);
+    const float bannerY = static_cast<float>(GetScreenHeight()) * 0.32f;
+    DrawRectangle(0, static_cast<int>(bannerY) - static_cast<int>(size * 0.4f),
+                  GetScreenWidth(), static_cast<int>(bannerExtent.y + size * 0.8f),
+                  Color{10, 12, 16, 190});
+    DrawTextEx(font, banner, Vector2{(width - bannerExtent.x) * 0.5f, bannerY}, bannerSize,
+               spacing, Color{255, 230, 150, 255});
+}
+
 void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
     // The feel-iteration instrument (DESIGN.md 7.3). Ball mode, character state
     // and the live tuning reload count are exactly what you stare at while
@@ -284,6 +350,8 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         break;
     }
 
+    line(TextFormat("match %s  clock %u", matchPhaseName(world.match.phase),
+                    world.match.clockRemaining / 60u));
     line(TextFormat("items owed  team0 %u  team1 %u",
                     world.pendingItemAwards[0], world.pendingItemAwards[1]));
     line(TextFormat("tuning reloads %d", stats.tuningReloads));
@@ -508,6 +576,8 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
     drawEntities(world, alpha);
     drawBallDebug(world);
     EndMode3D();
+
+    drawMatchHud(world);
 
     RenderStats withCount = stats;
     withCount.entitiesDrawn = static_cast<int>(interpolated_.size());

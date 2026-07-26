@@ -7,15 +7,17 @@ around a Lua modding framework that the base game's own content is implemented o
 - [`docs/DESIGN.md`](docs/DESIGN.md) — technical design
 - [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) — phased plan
 
-**Current status: Phase 2 (ball + one character) — in progress.** On top of the Phase 1
+**Current status: Phase 4 (full match).** On top of the Phase 1
 skeleton: Jolt physics, a kinematic character controller, the hybrid ball model
 (free/carried/pass-in-flight/shot-in-flight with analytic trajectories), charge shots,
-one-timers and Perfect Passes, Lua-backed tuning that hot-reloads while the game runs,
-and simulation snapshot/restore (the Phase 8 rollback prerequisite, front-loaded so CI
-exercises it throughout development).
+one-timers and Perfect Passes, tackling with knockback and fence slams, goals and the
+rules state machine, a goalkeeper with a save-probability model, and 5v5 with role-based
+utility AI. Lua-backed tuning hot-reloads while the game runs, and simulation
+snapshot/restore is in place as the Phase 8 rollback prerequisite.
 
-Phase 2 is the project's go/no-go milestone: if the ball does not feel right here,
-nothing later saves it.
+Phase 2's go/no-go milestone passed: the ball feels right. Next up is Phase 5 (juice:
+camera, hitstop, slow-mo, animation, audio) and the ozz spike still outstanding from
+Phase 1.
 
 ## Building
 

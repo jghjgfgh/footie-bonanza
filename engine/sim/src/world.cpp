@@ -34,6 +34,19 @@ const char* charStateName(CharState state) {
     return "?";
 }
 
+const char* aiActionName(AIAction action) {
+    switch (action) {
+        case AIAction::ReturnToZone: return "ReturnToZone";
+        case AIAction::ChaseBall:    return "ChaseBall";
+        case AIAction::Tackle:       return "Tackle";
+        case AIAction::Shoot:        return "Shoot";
+        case AIAction::Pass:         return "Pass";
+        case AIAction::Dribble:      return "Dribble";
+        case AIAction::MakeRun:      return "MakeRun";
+    }
+    return "?";
+}
+
 std::uint64_t World::stateHash() const {
     StateHasher h;
 

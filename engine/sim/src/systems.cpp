@@ -30,66 +30,12 @@ void sysInputCollect(World& w) {
 }
 
 
-void sysAI(World& w) {
-    // Placeholder opponent behaviour, not the AI (DESIGN.md 4.8 lands in Phase
-    // 4). It exists so that contact has something to happen against, and it
-    // writes CPlayerInput exactly like a human's device would — which is the
-    // point of the input layer being device-agnostic: nothing downstream can
-    // tell the difference, so tackles behave identically either way.
-    if (!w.registry.valid(w.ball)) return;
-    const auto* ball = w.registry.try_get<CBall>(w.ball);
-    const auto* ballTransform = w.registry.try_get<CTransform>(w.ball);
-    if (!ball || !ballTransform) return;
-
-    for (auto [entity, brain, transform, input, team] :
-         w.registry.view<CChaseBrain, CTransform, CPlayerInput, CTeam>().each()) {
-        if (brain.cooldown > 0) --brain.cooldown;
-
-        const std::uint32_t previousHeld = input.frame.held;
-        InputFrame frame;
-
-        // Chase the carrier if an opponent has it, otherwise chase the ball.
-        Vec3 target = ballTransform->pos;
-        bool opponentCarrying = false;
-        if (ball->mode == BallMode::Carried) {
-            const entt::entity carrier = World::fromId(ball->carrier);
-            if (w.registry.valid(carrier)) {
-                const auto* carrierTeam = w.registry.try_get<CTeam>(carrier);
-                if (carrierTeam && carrierTeam->team != team.team) {
-                    opponentCarrying = true;
-                    target = w.registry.get<CTransform>(carrier).pos;
-                }
-            }
-        }
-
-        const Vec3 toTarget = target - transform.pos;
-        const float distance = length(Vec3{toTarget.x, 0.0f, toTarget.z});
-        if (distance > 0.2f) {
-            const Vec3 dir = normalized(Vec3{toTarget.x, 0.0f, toTarget.z});
-            // stickToWorld negates z, so invert to express a world direction.
-            frame.move = Vec2{dir.x, -dir.z};
-            if (distance > 4.0f) frame.held |= bit(Button::Sprint);
-        }
-
-        if (opponentCarrying && distance < brain.tackleRange && brain.cooldown == 0) {
-            frame.held |= bit(Button::Tackle);
-            // Long enough that a whiff is not immediately retried, which would
-            // read as spasming rather than challenging.
-            brain.cooldown = 45;
-        }
-
-        frame.deriveEdges(previousHeld);
-        input.frame = frame;
-        input.buffer.update(frame);
-    }
-}
 void sysJoltStep(World& w) {
     // Steps the physics world. Only the free ball and any loose dynamic bodies
     // are integrated here; characters were already moved by sysMovement through
     // their kinematic controllers.
     if (w.physics) w.physics->step();
 }
-void sysKeeper(World&) {}           // Phase 4
 void sysItemsHazards(World&) {}     // Phase 6
 void sysScriptTick(World&) {}       // Phase 6
 

@@ -87,6 +87,10 @@ void sysCharState(World& w) {
         const EntityId id = World::toId(entity);
         const bool carrying = ball && ball->mode == BallMode::Carried && ball->carrier == id;
 
+        // The keeper has its own brain and owns its own velocity (DESIGN.md 4.6);
+        // the field state machine must not also be steering it.
+        if (w.registry.all_of<CKeeper>(entity)) continue;
+
         // --- hitstop -------------------------------------------------------------
         // Frozen entities do nothing at all. This is sim-side because it changes
         // when actions resolve, not merely how they look (DESIGN.md 4.3.4).

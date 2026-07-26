@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
     sim.world().tuning = tuning.tables();
 
     const int humanSlots = static_cast<int>(devices.assignments().size());
-    fb::spawnContactScene(sim.world(), humanSlots);
+    fb::spawnMatchScene(sim.world(), humanSlots);
 
     // Juice subscribes on the presentation lane and can never write simulation
     // state — the split that makes it safe to add feel freely (DESIGN.md 5.2).

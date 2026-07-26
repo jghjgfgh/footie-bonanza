@@ -110,11 +110,48 @@ struct CPlayerInput {
     TickCount chargeHeldTicks = 0;
 };
 
+// What the AI has decided to do. Discrete, so the choice is inspectable — when
+// the AI does something baffling, the first question is which action it picked.
+enum class AIAction : std::uint8_t {
+    ReturnToZone,
+    ChaseBall,
+    Tackle,
+    Shoot,
+    Pass,
+    Dribble,
+    MakeRun,
+};
+
+const char* aiActionName(AIAction action);
+
+// Field AI state (DESIGN.md 4.8). The brain writes CPlayerInput and nothing
+// else, so the AI is bound by exactly the same state machine and frame data as a
+// human — difficulty cannot smuggle in stat cheats.
+struct CAIBrain {
+    AIAction action = AIAction::ReturnToZone;
+    EntityId actionTarget = kNoEntity;
+    float actionScore = 0.0f;
+
+    // Re-decide on a stagger keyed to entity id, so cost spreads across ticks and
+    // the schedule is identical run to run.
+    TickCount decideIntervalTicks = 10;
+    TickCount actionCooldown = 0;
+    TickCount shotHeldTicks = 0;
+
+    bool makingRun = false;
+    std::int8_t wideSide = 1;  // which flank this player holds
+
+    // Difficulty: decision quality only, never the rules (DESIGN.md 4.8).
+    float difficultyNoise = 0.15f;  // added to utility scores
+    float aimError = 0.6f;          // metres of pass-lead error
+    TickCount reactionDelay = 0;    // ticks before acting on a new situation
+};
+
 // A deliberately minimal opponent: run at the ball, challenge when close.
 //
-// Not the AI. The real thing — role zones, ball-relative offsets, utility action
-// selection — is Phase 4 (DESIGN.md 4.8). This exists only so contact has
-// something to happen against before then, and is replaced wholesale.
+// Superseded by CAIBrain. Kept only because the Phase 3 contact scene is a useful
+// isolated fixture for tackling, where a full AI would make what happens harder
+// to read.
 struct CChaseBrain {
     float tackleRange = 2.0f;
     TickCount cooldown = 0;
@@ -154,6 +191,13 @@ struct CBall {
     // is treated as a Perfect Shot (DESIGN.md 4.5).
     bool perfect = false;
     TickCount perfectDecay = 0;
+
+    // What kind of shot is in flight, for the keeper's save model. Recorded on
+    // the ball rather than passed through an event so the keeper can read it at
+    // any point during the flight.
+    ShotKind shotKind = ShotKind::Normal;
+    float shotCharge = 0.0f;
+    bool shotWasPerfect = false;
 
     // Blocks immediate re-capture, so a passer cannot instantly reclaim their
     // own pass and a trap cannot re-fire on the tick it completes.
@@ -209,6 +253,34 @@ struct CPerfectWindow {
     bool active = false;
     Tick expiresTick = 0;
     Tick rearmTick = 0;
+};
+
+// --- goalkeeper (DESIGN.md 4.6) ------------------------------------------------------
+
+enum class KeeperState : std::uint8_t {
+    Positioning,   // holding the arc
+    Tracking,      // a shot is incoming; the outcome is already decided
+    Diving,        // playing out the decided outcome
+    HoldingBall,
+    Beaten,
+};
+
+struct CKeeper {
+    KeeperState state = KeeperState::Positioning;
+    TickCount ticksInState = 0;
+
+    // The outcome of the shot currently incoming, decided once when it was struck
+    // rather than contested per tick (DESIGN.md 4.6). Playing out a known result
+    // is what lets the animation commit.
+    ShotOutcome decided = ShotOutcome::Miss;
+    bool hasDecision = false;
+    EntityId shooter = kNoEntity;
+    // Where the keeper expects to meet the ball, so the dive commits to a spot.
+    Vec3 interceptPoint{};
+
+    // Consecutive saves stack a penalty, so sustained pressure tells.
+    std::uint8_t recentSaves = 0;
+    Tick lastSaveTick = 0;
 };
 
 // --- contact & combat (DESIGN.md 4.3) ------------------------------------------------
@@ -300,5 +372,7 @@ FOOTIE_ASSERT_COMPONENT(CHitstop);
 FOOTIE_ASSERT_COMPONENT(CKnockback);
 FOOTIE_ASSERT_COMPONENT(CTackle);
 FOOTIE_ASSERT_COMPONENT(CChaseBrain);
+FOOTIE_ASSERT_COMPONENT(CKeeper);
+FOOTIE_ASSERT_COMPONENT(CAIBrain);
 
 }  // namespace fb

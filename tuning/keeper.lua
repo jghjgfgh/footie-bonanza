@@ -1,0 +1,51 @@
+-- The goalkeeper (DESIGN.md 4.6).
+--
+-- Not a physics contest: the outcome of a shot is decided by a single roll at the
+-- moment it is struck, and then played out. That is what lets the dive animation
+-- commit — a keeper who has already lost dives and misses convincingly, where a
+-- per-tick physical contest just flails.
+--
+-- These numbers decide how much of scoring is placement and pace versus luck.
+-- Turn base_save_chance down and the game gets loose; turn it up and only
+-- one-timers and charged shots go in.
+
+return {
+    base_save_chance = 0.72,
+    reach = 1.6,
+    dive_reach = 3.6,
+
+    -- Shots into the corners are harder than shots at the keeper: this is the
+    -- multiplier at full stretch.
+    corner_penalty = 0.55,
+    speed_reference = 30.0,
+    speed_penalty = 0.75,
+    charge_penalty = 0.5,
+
+    -- A first-time strike gives the keeper much less to work with, and one off a
+    -- Perfect Pass less still. This is the payoff for the whole passing game.
+    one_timer_penalty = 0.6,
+    perfect_one_timer_penalty = 0.25,
+
+    -- Sustained pressure tells, so parking behind a keeper does not hold a lead.
+    fatigue_per_save = 0.12,
+    fatigue_window_ticks = 300,
+    fatigue_floor = 0.45,
+
+    min_save_chance = 0.02,
+    max_save_chance = 0.98,
+
+    -- Positioning: hold an arc in front of goal, biased toward the ball rather
+    -- than mirroring it, so a shot always has some angle available.
+    arc_radius = 3.2,
+    ball_bias = 0.55,
+    speed = 7.0,
+
+    -- Parries go wide, not back to the shooter's feet: a rebound straight to the
+    -- striker is not really a save.
+    parry_speed = 9.0,
+    parry_wide_bias = 0.75,
+
+    dive_ticks = 24,
+    hold_ticks = 90,
+    distribute_cooldown = 30,
+}
