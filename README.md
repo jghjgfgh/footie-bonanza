@@ -77,6 +77,10 @@ player slot; the press-to-join flow lands in Phase 4):
 The controls panel is shown in-game by default (F2 to hide). Actions marked with a
 phase are bound but not implemented yet.
 
+Both shot buttons charge: hold to build power, release to strike. They differ only in
+trajectory — `space` drives the ball along the ground, `I` chips it over the keeper. The
+pass buttons (`J`, `K`) never shoot.
+
 **Tuning while it runs.** Edit `tuning/ball.lua` or `tuning/movement.lua` and save; the
 values reload live and the overlay's reload counter ticks up. This is the intended way
 to work on ball feel — a syntax error keeps the previous values rather than breaking the

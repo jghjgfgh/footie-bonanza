@@ -574,16 +574,16 @@ TEST_CASE("passing while charging does not put the ball at goal") {
     CHECK(h.ball().mode == BallMode::Carried);
 }
 
-TEST_CASE("charge then lob chips the ball at goal") {
-    // The lob shot is an explicit chord: you are already committed to shooting,
-    // so there is no ambiguity about what the press means.
+TEST_CASE("the lofted shot button chips at goal") {
+    // Its own action, charged and released exactly like the ground shot. The two
+    // shot buttons differ only in trajectory.
     Harness h;
     REQUIRE(h.giveBallToPlayer());
     EventCounter<OnShot> shots(h.world());
 
-    h.setInput(Vec2{}, bit(Button::Shoot));
+    h.setInput(Vec2{}, bit(Button::LobShot));
     h.run(30);
-    h.setInput(Vec2{}, bit(Button::Shoot) | bit(Button::Lob));
+    h.setInput(Vec2{});  // release fires it
     h.run(2);
 
     CHECK(shots.count == 1);
@@ -600,14 +600,14 @@ TEST_CASE("charge then lob chips the ball at goal") {
     CHECK(h.ballTransform().pos.x > 12.0f);  // ends up at the attacking end
 }
 
-TEST_CASE("chipping while charged lofts it higher") {
+TEST_CASE("a fully charged chip lofts higher than a tapped one") {
     const auto peakOf = [](bool charged) {
         Harness h;
         REQUIRE(h.giveBallToPlayer());
-        // Both are charge+lob chips; only the charge amount differs.
-        h.setInput(Vec2{}, bit(Button::Shoot));
-        h.run(charged ? 45 : 4);
-        h.setInput(Vec2{}, bit(Button::Shoot) | bit(Button::Lob));
+        // Both are lofted shots; only the charge amount differs.
+        h.setInput(Vec2{}, bit(Button::LobShot));
+        h.run(charged ? 45 : 3);
+        h.setInput(Vec2{});
         h.run(2);
         float peak = 0.0f;
         h.setInput(Vec2{});
@@ -634,6 +634,35 @@ TEST_CASE("a lob still passes to a teammate who is in the aim cone") {
     CHECK(passes.count == 1);
     CHECK(h.ball().mode == BallMode::PassInFlight);
     CHECK(h.ball().intendedReceiver != kNoEntity);
+}
+
+TEST_CASE("the two shot buttons differ only in trajectory") {
+    const auto peakAndReach = [](Button shotButton) {
+        Harness h;
+        REQUIRE(h.giveBallToPlayer());
+        h.setInput(Vec2{}, bit(shotButton));
+        h.run(30);
+        h.setInput(Vec2{});
+        h.run(2);
+        REQUIRE(h.ball().mode == BallMode::ShotInFlight);
+
+        float peak = 0.0f;
+        for (int i = 0; i < 220 && h.ball().mode == BallMode::ShotInFlight; ++i) {
+            h.run(1);
+            peak = std::max(peak, h.ballTransform().pos.y);
+        }
+        return std::pair<float, float>{peak, h.ballTransform().pos.x};
+    };
+
+    const auto flat = peakAndReach(Button::Shoot);
+    const auto lofted = peakAndReach(Button::LobShot);
+
+    // The chip clears a standing keeper; the ground shot stays low.
+    CHECK(lofted.first > 2.0f);
+    CHECK(flat.first < 2.0f);
+    // Both head for the goal.
+    CHECK(flat.second > 12.0f);
+    CHECK(lofted.second > 12.0f);
 }
 
 TEST_CASE("a one-timer fires without trapping or charging") {

@@ -18,7 +18,8 @@ struct GamepadBinding {
 };
 
 constexpr GamepadBinding kGamepadBindings[] = {
-    {Button::Sprint,     GAMEPAD_BUTTON_RIGHT_TRIGGER_1},
+    {Button::Sprint,     GAMEPAD_BUTTON_RIGHT_TRIGGER_1},   // RB
+    {Button::LobShot,    GAMEPAD_BUTTON_RIGHT_TRIGGER_2},   // RT — lofted shot
     {Button::Pass,       GAMEPAD_BUTTON_RIGHT_FACE_LEFT},   // X / Square
     {Button::Lob,        GAMEPAD_BUTTON_RIGHT_FACE_UP},     // Y / Triangle
     {Button::Shoot,      GAMEPAD_BUTTON_RIGHT_FACE_DOWN},   // A / Cross
@@ -39,6 +40,7 @@ constexpr KeyBinding kKeyBindings[] = {
     {Button::Pass,       KEY_J},
     {Button::Lob,        KEY_K},
     {Button::Shoot,      KEY_SPACE},
+    {Button::LobShot,    KEY_I},
     {Button::Tackle,     KEY_L},
     {Button::Dodge,      KEY_LEFT_CONTROL},
     {Button::UseItem,    KEY_E},
@@ -152,10 +154,11 @@ InputFrame InputDevices::readDevice(int deviceId) const {
         if (IsGamepadButtonDown(deviceId, binding.button)) frame.held |= bit(binding.action);
     }
 
-    // Analogue triggers double as digital sprint/dodge on pads that report them
-    // as axes rather than buttons.
+    // Pads that report the right trigger only as an axis still need to reach the
+    // lofted shot. Sprint is RB, deliberately not the trigger, so the two cannot
+    // fire together.
     if (GetGamepadAxisMovement(deviceId, GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.5f) {
-        frame.held |= bit(Button::Sprint);
+        frame.held |= bit(Button::LobShot);
     }
     return frame;
 }

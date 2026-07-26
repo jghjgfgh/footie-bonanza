@@ -527,7 +527,7 @@ provides collide-and-slide vs arena geometry and other characters.
 | `Lob` | lob input (carrier) | `Run` | As `Pass`, ballistic solve. **Always a pass** — never a shot. |
 | `Charge` | hold shoot (carrier) | `Shoot` (release), interrupted by hit | Movement slows to 40%; meter per §4.4 |
 | `Shoot` | release in `Charge` / tap shoot | `Run` | 10-tick release; ball → `ShotInFlight` |
-| `Lob` (chip) | **lob pressed while charging** | `Run` | Lofted shot at goal: a `Lob` trajectory in `ShotInFlight`, since arc shape and ball mode are orthogonal. Only reachable as this explicit chord — the pass buttons must never produce a shot, so lob does not chip merely because no teammate is in range. |
+| `Lob` (chip) | release of the **lofted shot** button | `Run` | Lofted shot at goal: a `Lob` trajectory in `ShotInFlight`, since arc shape and ball mode are orthogonal. Its own action rather than a chord on Lob — the pass buttons must never shoot, and a chord was undiscoverable. Charges identically to `Shoot`; the two shot buttons differ only in trajectory. |
 | `SuperWindup` | full charge as captain | `SuperMeter` | Cinematic lock, hitstop world (§4.4) |
 | `SuperMeter` | — | `Shoot` (resolved) or `Stunned` (fail) | Timing minigame |
 | `Recover` | after tackle states | `Run` | Vulnerable (no i-frames) |
@@ -759,9 +759,12 @@ timing error, one-timer timing error, perfect-pass window reaction delay, and
 super-meter click error for AI captains. Difficulty never changes
 *rules* (no stat cheats), only decision quality — keeps it fair-feeling.
 
-**Pass targeting (shared with humans):** a pass tap resolves its receiver by scoring
-teammates in a 60° cone of the stick direction (openness × distance fit); the AI uses
-the same resolver, so AI and human passes obey identical rules.
+**Pass targeting (shared with humans):** a pass resolves its receiver by scoring every
+teammate on stick alignment × distance fit, and **always returns a teammate**. Alignment
+is a strong preference, not a gate: rejecting everyone outside a cone and then playing
+the ball into space made the pass button look like it was randomly booting the ball
+downfield. Aim chooses *who* to pass to, never *whether* to pass. The AI uses the same
+resolver, so AI and human passes obey identical rules.
 
 ---
 

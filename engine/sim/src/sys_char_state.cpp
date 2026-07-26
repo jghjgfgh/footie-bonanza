@@ -94,14 +94,19 @@ void sysCharState(World& w) {
         if (charge) {
             charge->releasedThisTick = false;
 
-            // A press that lands and lifts inside one tick still counts: the
-            // buffered press starts the charge, and the following tick sees the
-            // button already up and releases it as a tap.
-            const bool shootWanted =
+            // Either shot button charges. A press that lands and lifts inside
+            // one tick still counts: the buffered press starts the charge, and
+            // the following tick sees the button already up and releases it.
+            const bool flatWanted =
                 input.frame.isHeld(Button::Shoot) || input.buffer.hasBufferedPress(Button::Shoot);
+            const bool loftWanted = input.frame.isHeld(Button::LobShot) ||
+                                    input.buffer.hasBufferedPress(Button::LobShot);
 
-            if (carrying && shootWanted && !charge->charging) {
-                input.buffer.consume(Button::Shoot);
+            if (carrying && (flatWanted || loftWanted) && !charge->charging) {
+                // A lofted press wins a tie, since it is the more specific
+                // intent of the two.
+                charge->lofted = loftWanted;
+                input.buffer.consume(loftWanted ? Button::LobShot : Button::Shoot);
                 charge->charging = true;
                 charge->heldTicks = 0;
                 charge->charge = 0.0f;
@@ -122,13 +127,16 @@ void sysCharState(World& w) {
                     charge->charge = tuning.ball.overchargeReleaseCharge;
                 }
 
-                if (!input.frame.isHeld(Button::Shoot) || overcharged || !carrying) {
+                const Button chargedButton =
+                    charge->lofted ? Button::LobShot : Button::Shoot;
+                if (!input.frame.isHeld(chargedButton) || overcharged || !carrying) {
                     charge->charging = false;
                     // Only a release while still holding the ball is a shot;
                     // losing possession mid-charge just cancels it.
                     if (carrying) {
                         charge->releasedThisTick = true;
                         charge->releasedCharge = charge->charge;
+                        charge->releasedLofted = charge->lofted;
                     }
                     charge->charge = 0.0f;
                     charge->heldTicks = 0;

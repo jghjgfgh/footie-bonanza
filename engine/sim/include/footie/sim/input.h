@@ -8,6 +8,7 @@
 // why recorded inputs replay identically and why AI and humans obey the same
 // rules.
 
+#include <array>
 #include <cstdint>
 
 #include "footie/core/math.h"
@@ -29,9 +30,14 @@ enum class Button : std::uint32_t {
     UseItem    = 1u << 6,
     Switch     = 1u << 7,
     CallKeeper = 1u << 8,
+    // Lofted shot at goal. A separate action rather than a chord on Lob: the
+    // pass buttons must never shoot, and "hold shoot and press lob" was
+    // undiscoverable. Charges exactly like Shoot, so the two shot types differ
+    // only in trajectory.
+    LobShot    = 1u << 9,
 };
 
-inline constexpr int kButtonCount = 9;
+inline constexpr int kButtonCount = 10;
 
 constexpr std::uint32_t bit(Button b) { return static_cast<std::uint32_t>(b); }
 
@@ -93,7 +99,7 @@ public:
     static constexpr std::uint8_t kBufferTicks = 6;
 
     void update(const InputFrame& frame) {
-        for (int i = 0; i < kButtonCount; ++i) {
+        for (std::size_t i = 0; i < static_cast<std::size_t>(kButtonCount); ++i) {
             const bool pressedNow = (frame.pressed & (1u << i)) != 0u;
             if (pressedNow) {
                 age_[i] = 0;
@@ -106,9 +112,11 @@ public:
     // True if the button was pressed within the window and has not been
     // consumed. State machines consume a buffered press when they act on it so
     // one press never triggers two actions.
-    bool hasBufferedPress(Button b) const { return age_[buttonIndex(b)] < kBufferTicks; }
+    bool hasBufferedPress(Button b) const {
+        return age_[static_cast<std::size_t>(buttonIndex(b))] < kBufferTicks;
+    }
 
-    void consume(Button b) { age_[buttonIndex(b)] = kExpired; }
+    void consume(Button b) { age_[static_cast<std::size_t>(buttonIndex(b))] = kExpired; }
 
     void clear() {
         for (auto& a : age_) a = kExpired;
@@ -117,10 +125,17 @@ public:
 private:
     static constexpr std::uint8_t kExpired = 0xFF;
 
-    // Default-constructed as expired: a fresh character must not act on a press
-    // that never happened.
-    std::uint8_t age_[kButtonCount]{kExpired, kExpired, kExpired, kExpired, kExpired,
-                                    kExpired, kExpired, kExpired, kExpired};
+    // Filled programmatically rather than with a brace list. A hand-written list
+    // that falls short of kButtonCount leaves the trailing buttons at 0, which
+    // reads as "pressed this very tick" — a phantom press on every fresh
+    // character for whichever action was added last.
+    static constexpr std::array<std::uint8_t, kButtonCount> allExpired() {
+        std::array<std::uint8_t, kButtonCount> ages{};
+        for (auto& age : ages) age = kExpired;
+        return ages;
+    }
+
+    std::array<std::uint8_t, kButtonCount> age_ = allExpired();
 };
 
 static_assert(std::is_trivially_copyable_v<InputBuffer>);

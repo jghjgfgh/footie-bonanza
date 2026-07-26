@@ -101,7 +101,7 @@ TEST_CASE("a fresh buffer holds no phantom presses") {
     InputBuffer buffer;
     for (const Button b : {Button::Pass, Button::Shoot, Button::Tackle, Button::Dodge,
                            Button::Sprint, Button::Lob, Button::UseItem, Button::Switch,
-                           Button::CallKeeper}) {
+                           Button::CallKeeper, Button::LobShot}) {
         CHECK_FALSE(buffer.hasBufferedPress(b));
     }
 }
@@ -139,7 +139,11 @@ TEST_CASE("buttons are indexed distinctly") {
     // share a buffer slot.
     constexpr Button all[] = {Button::Sprint, Button::Pass, Button::Lob,
                               Button::Shoot, Button::Tackle, Button::Dodge,
-                              Button::UseItem, Button::Switch, Button::CallKeeper};
+                              Button::UseItem, Button::Switch, Button::CallKeeper,
+                              Button::LobShot};
+    static_assert(std::size(all) == static_cast<std::size_t>(kButtonCount),
+                  "every button needs an index, or its buffer slot defaults to "
+                  "'pressed this tick'");
     for (int i = 0; i < kButtonCount; ++i) {
         CHECK(buttonIndex(all[i]) == i);
     }

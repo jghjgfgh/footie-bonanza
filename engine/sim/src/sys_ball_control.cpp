@@ -75,13 +75,18 @@ void giveToCarrier(World& w, CBall& ball, EntityId carrier, PossessionReason rea
     w.bus.emit(OnPossessionChange{carrier, previous, reason});
 }
 
-// Scores a teammate as a pass target: inside a cone of the stick direction,
-// weighted by how well it fits. Shared by humans and (from Phase 4) the AI, so
+// Picks the teammate to pass to. Shared by humans and (from Phase 4) the AI, so
 // both obey identical rules.
+//
+// This ALWAYS returns a teammate when the passer has one. It used to reject
+// anyone outside a 60 degree cone and the caller then kicked the ball into
+// space, which from the player's side looked like the pass button randomly
+// booting the ball in the direction they were facing. A pass button should pass;
+// aim decides who to, not whether.
 EntityId resolvePassTarget(World& w, entt::entity passer, Vec3 origin, Vec3 direction,
                            TeamId team) {
-    if (lengthSq(direction) < 1e-4f) return kNoEntity;
-    const Vec3 aim = normalized(direction);
+    const bool hasAim = lengthSq(direction) > 1e-4f;
+    const Vec3 aim = hasAim ? normalized(direction) : Vec3{};
 
     EntityId best = kNoEntity;
     float bestScore = 0.0f;
@@ -102,13 +107,14 @@ EntityId resolvePassTarget(World& w, entt::entity passer, Vec3 origin, Vec3 dire
         const Vec3 toTarget = transform.pos - origin;
         if (lengthSq(toTarget) < 1e-4f) continue;
 
-        const float alignment = dot(normalized(toTarget), aim);
-        if (alignment < 0.5f) continue;  // outside a ~60 degree cone
+        // Alignment is a preference, not a gate. Remapped to 0..1 and squared so
+        // the teammate the player is aiming at wins comfortably, while someone
+        // behind them is still a legal option rather than no option at all.
+        const float alignment = hasAim ? dot(normalized(toTarget), aim) : 0.0f;
+        const float aimScore = (alignment + 1.0f) * 0.5f;
+        const float distanceScore = 1.0f / (1.0f + candidate.distance * 0.05f);
+        const float score = aimScore * aimScore * distanceScore;
 
-        // Prefer well-aligned and reasonably close targets. Distance falls off
-        // gently so a long but perfectly aimed pass still wins over a near one
-        // that is off to the side.
-        const float score = alignment * (1.0f / (1.0f + candidate.distance * 0.05f));
         if (score > bestScore) {
             bestScore = score;
             best = candidate.id;
@@ -144,67 +150,15 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
     // The attacking goal. Team 0 attacks +x.
     const float goalX = (team->team == 0) ? w.arena.halfExtents.x : -w.arena.halfExtents.x;
 
-    // --- lob shot (chip) ---------------------------------------------------
-    // Only ever fires as an explicit chord: hold shoot to charge, then press
-    // lob. A pass button must never produce a shot, so "lob with nobody to aim
-    // at" deliberately does NOT chip — it plays the ball into space like any
-    // other pass. Overloading the button on target availability made the same
-    // press mean two different things depending on where teammates happened to
-    // be standing, which is exactly the ambiguity a core action cannot have.
-    if (wantsLob && charge && charge->charging) {
-        {
-            input->buffer.consume(Button::Lob);
-
-            // Charge, if any, buys distance and pace on the chip rather than
-            // a flatter trajectory: a lob is defined by its arc.
-            const float chargeAmount = charge && charge->charging ? charge->charge : 0.0f;
-            if (charge) {
-                charge->charging = false;
-                charge->charge = 0.0f;
-                charge->heldTicks = 0;
-                charge->releasedThisTick = false;
-            }
-
-            Vec3 aimPos{goalX, 0.0f, 0.0f};
-            if (lengthSq(stick) > 0.01f) aimPos.z += stickToWorld(stick).x * 4.0f;
-
-            const float apex = t.lobApexHeight * (1.0f + chargeAmount * 0.5f);
-            const float flight = t.lobFlightSeconds * (1.0f - chargeAmount * 0.25f);
-
-            ball.trajectory = solveLob(origin, aimPos, apex, flight, t.radius);
-            ball.trajTick = 0;
-            ball.intendedReceiver = kNoEntity;
-            ball.carrier = kNoEntity;
-            ball.lastToucher = World::toId(carrierEntity);
-            ball.lastTouchTeam = team->team;
-            ball.captureCooldown = t.possessionCooldownTicks;
-            // A lob shot is a shot: the arc comes from the trajectory, the
-            // "this is aimed at the goal" comes from the ball mode. Keeping the
-            // two orthogonal is what lets a chip exist at all.
-            setBallMode(w, ball, BallMode::ShotInFlight);
-            ballTransform.pos = origin;
-
-            state->state = CharState::Lob;
-            state->ticksInState = 0;
-
-            const ShotKind kind = chargeAmount > 0.15f ? ShotKind::Charged : ShotKind::Normal;
-            if (chargeAmount > 0.0f) {
-                w.bus.emit(OnChargeRelease{World::toId(carrierEntity), chargeAmount});
-            }
-            w.bus.emit(OnShot{World::toId(carrierEntity), kind, chargeAmount, aimPos, ball.perfect});
-            ball.perfect = false;
-            return;
-        }
-    }
-
     if (wantsPass || wantsLob) {
         input->buffer.consume(wantsPass ? Button::Pass : Button::Lob);
 
         const EntityId target = resolvePassTarget(w, carrierEntity, origin, aimDir, team->team);
 
-        // With no teammate in the cone, pass into space along the aim so the
-        // action always does something predictable.
-        Vec3 targetPos = origin + normalized(aimDir) * 12.0f;
+        // resolvePassTarget only fails when the passer has no teammates at all
+        // (a test scene, or the last player standing). Nudge it a short way
+        // rather than hoofing it downfield.
+        Vec3 targetPos = origin + normalized(aimDir) * 4.0f;
         if (target != kNoEntity) {
             targetPos = w.registry.get<CTransform>(World::fromId(target)).pos;
         }
@@ -252,6 +206,7 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
     if (charge && charge->releasedThisTick) {
         charge->releasedThisTick = false;
         const float chargeAmount = charge->releasedCharge;
+        const bool lofted = charge->releasedLofted;
 
         float speed = lerpf(t.shotSpeedMin, t.shotSpeedMax, chargeAmount) +
                       stats->power * t.shotSpeedPerPower;
@@ -271,7 +226,18 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
             aimPos = goalCentre + Vec3{0.0f, 0.0f, stickToWorld(stick).x * 3.0f};
         }
 
-        ball.trajectory = solveShot(origin, aimPos, speed, 0.0f, t.radius);
+        // The only difference between the two shot buttons: a chip arcs over
+        // the keeper, a normal shot is driven along the ground. Trajectory shape
+        // and ball mode are independent, so a lofted shot is simply a Lob curve
+        // in ShotInFlight.
+        if (lofted) {
+            const float apex = t.lobApexHeight * (1.0f + chargeAmount * 0.5f);
+            const float flight = t.lobFlightSeconds * (1.0f - chargeAmount * 0.25f);
+            ball.trajectory = solveLob(origin, Vec3{aimPos.x, 0.0f, aimPos.z}, apex, flight,
+                                       t.radius);
+        } else {
+            ball.trajectory = solveShot(origin, aimPos, speed, 0.0f, t.radius);
+        }
         ball.trajTick = 0;
         ball.intendedReceiver = kNoEntity;
         ball.carrier = kNoEntity;
@@ -281,7 +247,7 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
         setBallMode(w, ball, BallMode::ShotInFlight);
         ballTransform.pos = origin;
 
-        state->state = CharState::Shoot;
+        state->state = lofted ? CharState::Lob : CharState::Shoot;
         state->ticksInState = 0;
 
         const ShotKind kind = chargeAmount > 0.15f ? ShotKind::Charged : ShotKind::Normal;

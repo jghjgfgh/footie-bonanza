@@ -175,10 +175,15 @@ struct CChargeMeter {
     TickCount heldTicks = 0;
     bool charging = false;
 
+    // Which of the two shot buttons is being charged. Both charge identically;
+    // only the resulting trajectory differs.
+    bool lofted = false;
+
     // Set for exactly one tick by sysCharState and consumed by sysBallControl,
     // which owns the ball and therefore owns actually launching the shot.
     bool releasedThisTick = false;
     float releasedCharge = 0.0f;
+    bool releasedLofted = false;
 };
 
 // Tracks a player's eligibility to receive a Perfect Pass (DESIGN.md 4.5).
