@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "footie/core/hash.h"
+
 #include "footie/core/log.h"
 #include "footie/sim/world.h"
 
@@ -13,6 +15,11 @@ namespace {
 // FOOTIE_ASSERT_COMPONENT block in components.h must stay in step. The
 // save/restore invariance test is what catches a component added to one and not
 // the other: a missed component shows up as a hash mismatch after a restore.
+// Identifies the format and catches a buffer that is not a snapshot at all.
+// Bump when the layout changes so an old snapshot is refused rather than
+// misread.
+inline constexpr std::uint64_t kSnapshotMagic = 0x464F4F5449455F31ULL;  // "FOOTIE_1"
+
 template <typename... Ts>
 struct ComponentList {};
 
@@ -44,6 +51,8 @@ struct InputArchive {
     const std::vector<std::uint8_t>& in;
     std::size_t offset = 0;
     bool failed = false;
+
+    std::size_t remaining() const { return offset <= in.size() ? in.size() - offset : 0; }
 
     template <typename T>
     void operator()(T& value) {
@@ -96,20 +105,69 @@ void saveSimState(const World& world, SimSnapshotState& out) {
     OutputArchive archive{out.bytes};
 
     // Scalars first, in a fixed order matched exactly by the loader.
+    archive(kSnapshotMagic);
     archive(world.tick);
     archive(world.rng);
     archive(world.humanSlots);
     const EntityId ballId = World::toId(world.ball);
     archive(ballId);
 
-    snapshotComponents(world.registry, archive, SimComponents{});
+    // Components are serialised into their own buffer, then written with a
+    // length and a checksum.
+    //
+    // This framing is not bookkeeping for its own sake. EnTT's loader reads
+    // element counts straight out of the stream, so a truncated or corrupted
+    // snapshot can hand it a count taken from the middle of some float — a
+    // request to allocate a billion components. Restoring a deliberately
+    // truncated snapshot really did try to take three gigabytes. Phase 8
+    // receives snapshots over a network, so a bad one has to be rejected before
+    // the parser ever sees it, not survived afterwards.
+    std::vector<std::uint8_t> componentBytes;
+    componentBytes.reserve(48 * 1024);
+    OutputArchive componentArchive{componentBytes};
+    snapshotComponents(world.registry, componentArchive, SimComponents{});
 
-    // Physics last, length-prefixed so the loader knows how much to consume.
+    const std::uint64_t componentSize = componentBytes.size();
+    archive(componentSize);
+    archive(hashBytes(componentBytes.data(), componentBytes.size()));
+    if (componentSize > 0) archive.write(componentBytes.data(), componentBytes.size());
+
+    // Physics likewise, length-prefixed and checksummed.
     std::vector<std::uint8_t> physicsBytes;
     if (world.physics) world.physics->saveState(physicsBytes);
     const std::uint64_t physicsSize = physicsBytes.size();
     archive(physicsSize);
+    archive(hashBytes(physicsBytes.data(), physicsBytes.size()));
     if (physicsSize > 0) archive.write(physicsBytes.data(), physicsBytes.size());
+}
+
+// Reads a length-and-checksum framed section into `out`. Everything is
+// validated against the buffer we actually hold before any of it is parsed.
+bool readSection(InputArchive& archive, const char* what, std::vector<std::uint8_t>& out) {
+    std::uint64_t size = 0;
+    std::uint64_t expectedHash = 0;
+    archive(size);
+    archive(expectedHash);
+    if (archive.failed) {
+        logError("sim restore: {} header is truncated", what);
+        return false;
+    }
+    if (size > archive.remaining()) {
+        logError("sim restore: {} claims {} bytes but only {} remain", what, size,
+                 archive.remaining());
+        return false;
+    }
+
+    out.resize(static_cast<std::size_t>(size));
+    if (size > 0 && !archive.read(out.data(), out.size())) {
+        logError("sim restore: {} is truncated", what);
+        return false;
+    }
+    if (hashBytes(out.data(), out.size()) != expectedHash) {
+        logError("sim restore: {} failed its checksum", what);
+        return false;
+    }
+    return true;
 }
 
 bool restoreSimState(World& world, const SimSnapshotState& state) {
@@ -117,36 +175,50 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
 
     InputArchive archive{state.bytes};
 
-    archive(world.tick);
-    archive(world.rng);
-    archive(world.humanSlots);
+    std::uint64_t magic = 0;
+    archive(magic);
+    if (archive.failed || magic != kSnapshotMagic) {
+        logError("sim restore: not a simulation snapshot");
+        return false;
+    }
+
+    Tick tick = 0;
+    RngSet rng;
+    std::array<HumanSlotState, kMaxHumanSlots> humanSlots{};
     EntityId ballId = kNoEntity;
+    archive(tick);
+    archive(rng);
+    archive(humanSlots);
     archive(ballId);
     if (archive.failed) return false;
+
+    // Both variable-length sections are read and validated before anything is
+    // applied, so a rejected snapshot leaves the world exactly as it was rather
+    // than half-loaded.
+    std::vector<std::uint8_t> componentBytes;
+    std::vector<std::uint8_t> physicsBytes;
+    if (!readSection(archive, "component data", componentBytes)) return false;
+    if (!readSection(archive, "physics data", physicsBytes)) return false;
+
+    world.tick = tick;
+    world.rng = rng;
+    world.humanSlots = humanSlots;
+    world.ball = World::fromId(ballId);
 
     // snapshot_loader restores onto a cleared registry. Entity identities are
     // part of the snapshot, so handles held across a restore stay valid.
     world.registry.clear();
-    loadComponents(world.registry, archive, SimComponents{});
-    if (archive.failed) {
-        logError("sim restore: truncated component data");
+    InputArchive componentArchive{componentBytes};
+    loadComponents(world.registry, componentArchive, SimComponents{});
+    if (componentArchive.failed) {
+        logError("sim restore: component data did not parse");
         return false;
     }
 
-    world.ball = World::fromId(ballId);
-
-    std::uint64_t physicsSize = 0;
-    archive(physicsSize);
-    if (physicsSize > 0) {
-        std::vector<std::uint8_t> physicsBytes(physicsSize);
-        if (!archive.read(physicsBytes.data(), physicsBytes.size())) {
-            logError("sim restore: truncated physics data");
-            return false;
-        }
-        if (world.physics && !world.physics->restoreState(physicsBytes)) {
-            logError("sim restore: physics rejected the saved state");
-            return false;
-        }
+    if (!physicsBytes.empty() && world.physics &&
+        !world.physics->restoreState(physicsBytes)) {
+        logError("sim restore: physics rejected the saved state");
+        return false;
     }
 
     // The event bus is deliberately not restored: re-simulated ticks re-emit

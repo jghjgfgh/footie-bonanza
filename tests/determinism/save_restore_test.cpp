@@ -203,16 +203,49 @@ TEST_CASE("a snapshot fits the rollback budget") {
 }
 
 TEST_CASE("restoring rubbish fails instead of corrupting the world") {
+    // Snapshots cross the wire in Phase 8, so a malformed one has to be rejected
+    // cheaply. Truncation used to let EnTT read an element count out of the
+    // middle of some float and try to allocate a billion components — this test
+    // peaked at three gigabytes before the framing and checksums went in.
     Simulation sim(0x5ULL);
     spawnBallScene(sim.world(), 1);
     for (int i = 0; i < 30; ++i) step(sim);
 
+    const std::uint64_t healthy = sim.world().stateHash();
+
     SimSnapshotState empty;
     CHECK_FALSE(restoreSimState(sim.world(), empty));
 
-    SimSnapshotState truncated;
-    saveSimState(sim.world(), truncated);
-    truncated.bytes.resize(truncated.bytes.size() / 3);
-    // Must report failure rather than leaving a half-loaded registry behind.
-    CHECK_FALSE(restoreSimState(sim.world(), truncated));
+    SimSnapshotState good;
+    saveSimState(sim.world(), good);
+
+    // Truncated at every scale, including partway through each framed section.
+    for (const double fraction : {0.05, 0.2, 0.33, 0.5, 0.75, 0.95, 0.999}) {
+        SimSnapshotState truncated = good;
+        truncated.bytes.resize(static_cast<std::size_t>(
+            static_cast<double>(truncated.bytes.size()) * fraction));
+        CAPTURE(fraction);
+        CHECK_FALSE(restoreSimState(sim.world(), truncated));
+    }
+
+    // Corrupted rather than short: the checksum has to catch it.
+    for (const double at : {0.3, 0.6, 0.9}) {
+        SimSnapshotState corrupted = good;
+        const auto index =
+            static_cast<std::size_t>(static_cast<double>(corrupted.bytes.size()) * at);
+        corrupted.bytes[index] = static_cast<std::uint8_t>(corrupted.bytes[index] ^ 0xFFu);
+        CAPTURE(at);
+        CHECK_FALSE(restoreSimState(sim.world(), corrupted));
+    }
+
+    // Not a snapshot at all.
+    SimSnapshotState garbage;
+    garbage.bytes.assign(4096, 0xABu);
+    CHECK_FALSE(restoreSimState(sim.world(), garbage));
+
+    // A rejected restore must leave the world untouched, and a good one must
+    // still work afterwards.
+    CHECK(sim.world().stateHash() == healthy);
+    CHECK(restoreSimState(sim.world(), good));
+    CHECK(sim.world().stateHash() == healthy);
 }
