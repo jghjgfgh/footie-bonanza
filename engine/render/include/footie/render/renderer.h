@@ -83,6 +83,11 @@ public:
     // sequence, which is why it cannot desync a replay (DESIGN.md 3.1).
     double timeScale() const;
 
+    // Steps the debug time scale to the next setting and returns it, for the log
+    // line: a 10% world with no feedback looks like the game has hung.
+    float cycleDebugTimeScale();
+    float debugTimeScale() const;
+
 private:
     void drawArena(const ArenaDesc& arena);
     void drawEntities(const World& world, float alpha);
@@ -124,6 +129,14 @@ private:
     // Slow-motion, as remaining real seconds and how deep the dip goes.
     float slowMoRemaining_ = 0.0f;
     float slowMoScale_ = 1.0f;
+
+    // A held-down slow motion for practising timing (F8 cycles). Separate from the
+    // juice slow-mo above because it is a debug instrument rather than emphasis:
+    // it persists until changed, and it composes with the juice dip rather than
+    // being overwritten by the next goal. Like all time scaling this lives in the
+    // outer loop, so it changes how much real time feeds the accumulator and can
+    // never affect the simulation itself (DESIGN.md 3.1).
+    int debugTimeScaleIndex_ = 0;
     // Flash overlay for impacts and goals. Stored as plain bytes rather than a
     // raylib Color so this header stays free of raylib, which keeps it usable
     // from anywhere that only wants the interface.

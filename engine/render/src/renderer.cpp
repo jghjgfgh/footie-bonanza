@@ -45,8 +45,29 @@ Color teamColor(TeamId team) {
 
 }  // namespace
 
+namespace {
+
+// Held slow-motion settings, cycled with F8. 10% is the one that makes a Super
+// Strike meter practisable; 5% is there for reading a single frame of a tackle.
+constexpr float kDebugTimeScales[] = {1.0f, 0.5f, 0.25f, 0.1f, 0.05f};
+
+}  // namespace
+
+float Renderer::debugTimeScale() const {
+    return kDebugTimeScales[debugTimeScaleIndex_];
+}
+
+float Renderer::cycleDebugTimeScale() {
+    debugTimeScaleIndex_ =
+        (debugTimeScaleIndex_ + 1) % static_cast<int>(std::size(kDebugTimeScales));
+    return debugTimeScale();
+}
+
 double Renderer::timeScale() const {
-    return slowMoRemaining_ > 0.0f ? static_cast<double>(slowMoScale_) : 1.0;
+    // The two compose: a goal still gets its dip while the world is held at 10%,
+    // rather than the dip cancelling the setting or the other way round.
+    const double juice = slowMoRemaining_ > 0.0f ? static_cast<double>(slowMoScale_) : 1.0;
+    return juice * static_cast<double>(debugTimeScale());
 }
 
 void Renderer::subscribeJuice(World& world) {
@@ -667,6 +688,10 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
     }
     line(TextFormat("items owed  team0 %u  team1 %u",
                     world.pendingItemAwards[0], world.pendingItemAwards[1]));
+    if (debugTimeScale() < 1.0f) {
+        line(TextFormat("TIME x%.2f   (F8 cycles)", static_cast<double>(debugTimeScale())),
+             Color{150, 220, 255, 255});
+    }
     if (slowMoRemaining_ > 0.0f) {
         line(TextFormat("SLOW-MO x%.2f  (%.2fs)", static_cast<double>(slowMoScale_),
                         static_cast<double>(slowMoRemaining_)),
@@ -710,6 +735,7 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         "keeper   (phase 4)  R             start",
         "auto-switch mode    F4",
         "AI difficulty       F7",
+        "slow the game down  F8",
         "reset ball          F5",
         "restart match       F6",
         "quit                ESC",

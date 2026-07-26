@@ -595,3 +595,69 @@ TEST_CASE("the lowest difficulty does not let opponents sprint-steal either") {
     sprintAt(duel.attacker, 40);
     CHECK(w.registry.get<CBall>(duel.ball).carrier == World::toId(duel.attacker));
 }
+
+// --- how long a challenge costs the victim ------------------------------------
+// A tackle whose victim is up again almost immediately is not worth making, and
+// the risk/reward loop around charging depends on the punish being real.
+
+namespace {
+
+bool isDown(CharState state) {
+    return state == CharState::Stunned || state == CharState::KnockedDown ||
+           state == CharState::FenceSlammed || state == CharState::GetUp;
+}
+
+// Ticks the victim spends unable to act — the stun and the get-up together, which
+// is what the tackler actually buys. Counted from the tick the hit lands rather
+// than from the button press, since the windup is the tackler's cost, not theirs.
+TickCount ticksDown(Duel& duel, bool slide, TickCount limit = 400) {
+    duel.setInput(Vec2{1.0f, 0.0f}, bit(Button::Tackle) | (slide ? bit(Button::Sprint) : 0u));
+    duel.run(1);
+    duel.setInput(Vec2{});
+
+    TickCount waited = 0;
+    while (!isDown(duel.victimState()) && waited < 60) {
+        duel.run(1);
+        ++waited;
+    }
+    if (!isDown(duel.victimState())) return 0;
+
+    TickCount down = 0;
+    while (isDown(duel.victimState()) && down < limit) {
+        duel.run(1);
+        ++down;
+    }
+    return down;
+}
+
+}  // namespace
+
+TEST_CASE("a hard challenge leaves the victim down for well over a second") {
+    Duel duel{1.0f};
+    const TickCount down = ticksDown(duel, /*slide=*/true);  // a slide always hits hard
+    CAPTURE(down);
+    CHECK(down > 90);   // 1.5s at 60Hz
+    CHECK(down < 240);  // and not so long it stops being a game
+}
+
+TEST_CASE("even a glancing challenge is felt") {
+    // Equal stats and no slide, so this is the soft tier — the cheapest hit in the
+    // game, and it still has to cost the victim something.
+    Duel duel{1.0f};
+    const TickCount down = ticksDown(duel, /*slide=*/false);
+    CAPTURE(down);
+    CHECK(down > 45);
+    CHECK(down < 150);
+}
+
+TEST_CASE("a hard challenge costs the victim more than a soft one") {
+    Duel hard{1.0f};
+    const TickCount hardDown = ticksDown(hard, /*slide=*/true);
+
+    Duel soft{1.0f};
+    const TickCount softDown = ticksDown(soft, /*slide=*/false);
+
+    CAPTURE(hardDown);
+    CAPTURE(softDown);
+    CHECK(hardDown > softDown + 30);
+}

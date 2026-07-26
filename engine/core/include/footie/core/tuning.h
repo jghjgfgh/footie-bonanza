@@ -132,10 +132,14 @@ struct CombatTuning {
     // charge is meant to be brutal, since charging is the risk half of the
     // charge/reward loop.
     float hardHitPowerRatio = 1.25f;
-    TickCount softStunTicks = 22;
-    TickCount knockdownTicks = 50;
-    TickCount fenceSlamStunTicks = 90;
-    TickCount getUpTicks = 15;
+    // Long enough that a landed challenge is worth making. At 22/50 a knockdown
+    // was over in under a second including getting up, which read as a flinch
+    // rather than a hit — and a tackle that costs the victim almost nothing makes
+    // the whole risk/reward loop pointless.
+    TickCount softStunTicks = 50;
+    TickCount knockdownTicks = 100;
+    TickCount fenceSlamStunTicks = 150;
+    TickCount getUpTicks = 22;
     TickCount getUpIFrames = 30;
 
     // Knockback is an explicit displacement curve, not an impulse: characters
@@ -267,8 +271,9 @@ struct KeeperTuning {
     float smotherMaxDistance = 7.0f;
     TickCount smotherCooldownTicks = 45;
     float smotherLungeSpeed = 12.0f;
-    // A knockdown, not a flinch: this is meant to hurt.
-    TickCount smotherStunTicks = 55;
+    // A knockdown, not a flinch: this is meant to hurt, so it matches an ordinary
+    // hard challenge rather than undercutting it.
+    TickCount smotherStunTicks = 100;
     float smotherKnockbackSpeed = 8.0f;
 };
 

@@ -462,25 +462,40 @@ TEST_CASE("freezing play still blocks movement and actions") {
     CHECK_FALSE(w.registry.all_of<CTackle>(player));
 }
 
-// Total AI displacement over `ticks`, with the human driven so the pitch is not
-// stalled by a controlled character simply standing still.
+// How far the AI actually travels over `ticks`, averaged per player, with the
+// human driven so the pitch is not stalled by a controlled character standing
+// still.
+//
+// Path length rather than start-to-end displacement. Displacement scores a player
+// who runs out and back as motionless, and it falls whenever stun durations rise —
+// which made a tuning change to knockdown length look like the freeze regression
+// this guards against. Path length asks the question the test means: is anyone
+// still playing?
 static float aiMovement(Match& m, TickCount ticks) {
     World& w = m.world();
-    std::vector<std::pair<EntityId, Vec3>> before;
+    std::vector<std::pair<EntityId, Vec3>> last;
+    std::vector<float> travelled;
     for (const entt::entity e : w.registry.view<CTransform, CAIBrain>()) {
-        before.emplace_back(World::toId(e), w.registry.get<CTransform>(e).pos);
+        last.emplace_back(World::toId(e), w.registry.get<CTransform>(e).pos);
+        travelled.push_back(0.0f);
     }
+
     for (TickCount i = 0; i < ticks; ++i) {
         InputFrame frame;
         frame.move = Vec2{(i / 30) % 2 ? 1.0f : -1.0f, 0.3f};
         w.humanInput[0] = frame;
         m.run(1);
+
+        for (std::size_t p = 0; p < last.size(); ++p) {
+            const Vec3 now = w.registry.get<CTransform>(World::fromId(last[p].first)).pos;
+            travelled[p] += distance(last[p].second, now);
+            last[p].second = now;
+        }
     }
+
     float total = 0.0f;
-    for (const auto& [id, pos] : before) {
-        total += distance(pos, w.registry.get<CTransform>(World::fromId(id)).pos);
-    }
-    return before.empty() ? 0.0f : total / static_cast<float>(before.size());
+    for (const float distanceRun : travelled) total += distanceRun;
+    return travelled.empty() ? 0.0f : total / static_cast<float>(travelled.size());
 }
 
 TEST_CASE("the AI keeps playing while the ball is in flight and after it lands") {
@@ -512,9 +527,13 @@ TEST_CASE("the AI keeps playing while the ball is in flight and after it lands")
     ball.lastTouchTeam = 0;
     if (w.physics) w.physics->setBallSimulated(ball.body, false);
 
+    // Thresholds are a long way below what a playing team covers (measured: ~6.5m
+    // per player while the human carries, ~11m over the three seconds after the
+    // lob lands) and a long way above the frozen case, which was a few centimetres
+    // of separation twitch.
     const float carrying = aiMovement(m, 90);
     CAPTURE(carrying);
-    CHECK(carrying > 1.0f);
+    CHECK(carrying > 3.0f);
 
     // Lob it away and keep watching, through the flight and well beyond.
     InputFrame lob;
@@ -528,8 +547,8 @@ TEST_CASE("the AI keeps playing while the ball is in flight and after it lands")
     const float afterwards = aiMovement(m, 180);
     CAPTURE(duringFlight);
     CAPTURE(afterwards);
-    CHECK(duringFlight > 0.5f);
-    CHECK(afterwards > 2.0f);
+    CHECK(duringFlight > 1.0f);
+    CHECK(afterwards > 5.0f);
 }
 
 TEST_CASE("someone always goes for a loose ball") {

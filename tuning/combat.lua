@@ -25,12 +25,18 @@ return {
     -- when the victim was charging a shot. Interrupting a charge is deliberately
     -- brutal: charging is slow and vulnerable, and that has to be why.
     hard_hit_power_ratio = 1.25,
-    soft_stun_ticks = 22,
-    knockdown_ticks = 50,
+    -- How long a challenge takes the victim out of the game. These were 22 and 50,
+    -- which including the get-up was under a second even for a knockdown: it read
+    -- as a flinch, and a tackle whose victim barely loses anything is not worth
+    -- making. Measured over AI-vs-AI matches, doubling them costs nothing — shots
+    -- and goals both went slightly *up*, because a landed tackle now creates space
+    -- — and players spend about 7% of the match on the floor rather than 4%.
+    soft_stun_ticks = 50,      -- ~0.8s, plus the get-up
+    knockdown_ticks = 100,     -- ~1.7s, plus the get-up
     -- The longest stun in the game. Open playtest question: hilarious or
     -- rage-inducing when it happens to you at 4v5?
-    fence_slam_stun_ticks = 90,
-    get_up_ticks = 15,
+    fence_slam_stun_ticks = 150,
+    get_up_ticks = 22,
     -- Invulnerable briefly on rising, so being knocked down is not a death
     -- sentence against a crowd.
     get_up_iframes = 30,

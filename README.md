@@ -78,6 +78,7 @@ player slot; the press-to-join flow lands in Phase 4):
 | Reset ball to centre | F5 | — |
 | Restart match | F6 | — |
 | Cycle AI difficulty | F7 | — |
+| Slow the game down | F8 | — |
 | Quit | ESC | — |
 
 The controls panel is shown in-game by default (F2 to hide). Actions marked with a
@@ -88,6 +89,12 @@ tackle: run into an opponent who is carrying at full pace and the ball comes loo
 you. It is weaker than a tackle by design — nobody goes down, and there is a short
 cooldown before the ball can be captured again — but it costs nothing and cannot whiff.
 Carriers can sprint too; they are simply slower than the player chasing them.
+
+**Practising timing.** F8 cycles a held slow-motion — 100%, 50%, 25%, 10%, 5% — applied
+to how fast real time feeds the simulation, so the world crawls while the game keeps
+rendering at full frame rate. At 10% a Super Strike meter is something you can rehearse
+rather than guess at. It stacks with the automatic slow-mo dips, and it cannot affect the
+simulation: the tick sequence is identical either way.
 
 **Difficulty.** The levels live in `tuning/difficulty.lua`, easiest first, and F7 cycles
 them live; the overlay shows the active level and how many there are (`hard (4/4)`). If it

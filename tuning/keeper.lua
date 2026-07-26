@@ -60,6 +60,8 @@ return {
     smother_max_distance = 7.0,
     smother_cooldown_ticks = 45,
     smother_lunge_speed = 12.0,
-    smother_stun_ticks = 55,
+    -- A knockdown, matching an ordinary hard challenge (tuning/combat.lua) so
+    -- that being flattened by a keeper is not the cheaper way to be hit.
+    smother_stun_ticks = 100,
     smother_knockback_speed = 8.0,
 }

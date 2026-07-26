@@ -143,6 +143,12 @@ build it once from the ozz repo in `tools/` and invoke it from the asset pipelin
   affect gameplay and is therefore a sim-side mechanic (§4.3.4).
 - Rendering interpolates between the previous and current tick's transform snapshot
   using `alpha`.
+- The same outer-loop scaling gives a **held slow-motion for practice** (F8 cycles
+  1.0 / 0.5 / 0.25 / 0.1 / 0.05). It composes with the juice dips rather than
+  replacing them, and because it only changes how fast real time feeds the
+  accumulator, the world runs slowly while rendering stays at full frame rate —
+  which is what makes a Super Strike meter practisable at 10% speed instead of
+  guessable. It cannot desync anything, by the same argument as slow-mo.
 
 ### 3.2 Layer separation
 
@@ -540,10 +546,10 @@ provides collide-and-slide vs arena geometry and other characters.
 | `SuperWindup` | full charge as captain | `SuperMeter` | Cinematic lock, hitstop world (§4.4) |
 | `SuperMeter` | — | `Shoot` (resolved) or `Stunned` (fail) | Timing minigame |
 | `Recover` | after tackle states | `Run` | Vulnerable (no i-frames) |
-| `Stunned` | soft hits, some items | `Run` | Flinch, 20–40 ticks, keeps feet, drops ball |
-| `KnockedDown` | hard tackle, hazards | `GetUp` | Ragdoll-lite pose, 45–75 ticks |
-| `FenceSlammed` | knockback into fence | `GetUp` | Electric jolt, 90 ticks, big VFX; longest stun in the game |
-| `GetUp` | knockdown ends | `Run` | 15 ticks, grants `CIFrames` (30 ticks) on exit |
+| `Stunned` | soft hits, some items | `Run` | Keeps feet, drops ball; 50 ticks |
+| `KnockedDown` | hard tackle, hazards | `GetUp` | Ragdoll-lite pose; 100 ticks |
+| `FenceSlammed` | knockback into fence | `GetUp` | Electric jolt, 150 ticks, big VFX; longest stun in the game |
+| `GetUp` | knockdown ends | `Run` | 22 ticks, grants `CIFrames` (30 ticks) on exit |
 | `Celebrate` | rules-driven (goals) | rules-driven | Non-interactive, rules FSM owns it |
 
 Input is **buffered 6 ticks** (a press during `Recover` fires on the first legal tick)
@@ -594,7 +600,7 @@ starting point; `combat.award_item_on_off_ball_tackle` can gate it.
 
 **4.3.2 Fence slams.** The arena wall is two colliders: the physical fence and, at
 knockback time, the slam detector described in §4.2. A slam applies `FenceSlammed`
-(90-tick stun), emits `OnFenceSlam`, and triggers the arena's fence hazard hook —
+(150-tick stun), emits `OnFenceSlam`, and triggers the arena's fence hazard hook —
 the *electrified* part is itself first-party hazard content (§6.8): the base arena mod
 subscribes to `OnFenceSlam` and plays the electric VFX/SFX and an extra 30-tick
 `shocked` status. A mod arena could make the fence bouncy instead.
@@ -614,6 +620,13 @@ tick are sorted by entity id, like every other cross-entity interaction (§3.5).
 
 Carriers may sprint too; `carrierSpeedScale` is what keeps a chaser faster than the player
 being chased. Forbidding it outright made dribbling feel like wading.
+
+These were roughly half as long, and a landed challenge was over — stun and get-up
+together — in well under a second. It read as a flinch, and a tackle whose victim
+loses almost nothing is not worth the whiff risk, which takes the point out of the
+whole charge/tackle loop. Doubling them costs the match nothing: measured over
+AI-vs-AI matches, shots and goals both went slightly *up*, because a landed challenge
+now creates space, and players spend about 7% of a match on the floor rather than 4%.
 
 **4.3.3 I-frames.** Granted by: dodge (10), get-up (30), certain items. Presence of
 `CIFrames` blocks tackle resolution only — hazards and items decide individually

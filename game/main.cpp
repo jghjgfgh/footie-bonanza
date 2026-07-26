@@ -184,6 +184,14 @@ int main(int argc, char** argv) {
             fb::logInfo("AI difficulty -> {}", w.tuning.difficulty.name(w.aiDifficulty));
         }
 
+        // A held slow-motion for practising timing — a Super Strike meter at 10%
+        // speed is the difference between rehearsing the click and guessing at it.
+        // Applied through the same outer-loop time scale as the juice dips, so it
+        // cannot affect the simulation (DESIGN.md 3.1).
+        if (IsKeyPressed(KEY_F8)) {
+            fb::logInfo("time scale -> x{:.2f}", renderer.cycleDebugTimeScale());
+        }
+
         // Slow motion is applied here, in the outer loop, never inside the
         // simulation: it changes how much real time feeds the accumulator, so
         // the tick sequence is untouched and a replay still holds.
