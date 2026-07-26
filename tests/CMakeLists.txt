@@ -16,10 +16,17 @@ add_executable(footie_tests
     unit/event_bus_test.cpp
     unit/snapshot_test.cpp
     unit/input_test.cpp
+    unit/tuning_test.cpp
 )
 
 target_link_libraries(footie_tests
     PRIVATE footie_sim doctest::doctest footie_common_flags
+)
+
+# Lets the tuning test parse the tuning/ files this repository actually ships,
+# so a typo in them fails a test rather than surfacing in play.
+target_compile_definitions(footie_tests
+    PRIVATE FOOTIE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 
 # Phase 2 adds determinism/save_restore_test.cpp here, once the registry

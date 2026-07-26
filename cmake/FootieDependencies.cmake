@@ -94,6 +94,86 @@ if(FOOTIE_BUILD_CLIENT)
     endif()
 endif()
 
+# --- Jolt Physics -----------------------------------------------------------------
+# JPH_CROSS_PLATFORM_DETERMINISTIC is non-negotiable: without it Jolt is free to
+# use platform-specific instruction selection, which would make Windows and
+# Linux disagree and cost cross-play in Phase 8 (DESIGN.md 3.5 rule 4).
+find_package(Jolt CONFIG QUIET)
+if(NOT Jolt_FOUND)
+    set(CROSS_PLATFORM_DETERMINISTIC ON  CACHE BOOL "" FORCE)
+    set(INTERPROCEDURAL_OPTIMIZATION  OFF CACHE BOOL "" FORCE)  # LTO perturbs FP results
+    set(ENABLE_ALL_WARNINGS           OFF CACHE BOOL "" FORCE)
+    set(TARGET_UNIT_TESTS             OFF CACHE BOOL "" FORCE)
+    set(TARGET_HELLO_WORLD            OFF CACHE BOOL "" FORCE)
+    set(TARGET_PERFORMANCE_TEST       OFF CACHE BOOL "" FORCE)
+    set(TARGET_SAMPLES                OFF CACHE BOOL "" FORCE)
+    set(TARGET_VIEWER                 OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(JoltPhysics
+        URL      "https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.2.0.tar.gz"
+        URL_HASH SHA256=f478afe3050c885e21403748e10ab18e3e8df8b0982c540e75f1e078ef8b2c88
+        SOURCE_SUBDIR Build
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        SYSTEM
+    )
+    FetchContent_MakeAvailable(JoltPhysics)
+endif()
+
+# Jolt's CMake defines its target from inside Build/, and a misconfigured
+# SOURCE_SUBDIR fails silently — no target, no error, and the failure only
+# surfaces much later as a link error.
+if(NOT TARGET Jolt)
+    message(FATAL_ERROR "Jolt target missing after dependency setup")
+endif()
+
+# --- Lua 5.4 ------------------------------------------------------------------------
+# Needed from Phase 2 for tuning tables (tuning/*.lua), long before the modding
+# API in Phase 6. Building the interpreter here also de-risks that integration.
+# The upstream tarball ships no CMake build, so we compile it ourselves.
+find_package(Lua 5.4 QUIET)
+if(NOT LUA_FOUND)
+    FetchContent_Declare(lua
+        URL      "https://www.lua.org/ftp/lua-5.4.7.tar.gz"
+        URL_HASH SHA256=9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    # The tarball has no CMakeLists.txt, so MakeAvailable only downloads and
+    # extracts; we compile it ourselves below.
+    FetchContent_MakeAvailable(lua)
+    FetchContent_GetProperties(lua SOURCE_DIR footie_lua_dir)
+
+    # Listed explicitly rather than globbed. A glob does not re-run when the
+    # file set changes, and on a first configure it can be evaluated before the
+    # archive has finished extracting. lua.c and luac.c are omitted: they are
+    # the standalone interpreter and compiler entry points.
+    set(footie_lua_files
+        lapi.c lauxlib.c lbaselib.c lcode.c lcorolib.c lctype.c ldblib.c
+        ldebug.c ldo.c ldump.c lfunc.c lgc.c linit.c liolib.c llex.c
+        lmathlib.c lmem.c loadlib.c lobject.c lopcodes.c loslib.c lparser.c
+        lstate.c lstring.c lstrlib.c ltable.c ltablib.c ltm.c lundump.c
+        lutf8lib.c lvm.c lzio.c
+    )
+    set(footie_lua_sources "")
+    foreach(footie_lua_file IN LISTS footie_lua_files)
+        list(APPEND footie_lua_sources "${footie_lua_dir}/src/${footie_lua_file}")
+    endforeach()
+
+    add_library(footie_lua STATIC ${footie_lua_sources})
+    target_include_directories(footie_lua SYSTEM PUBLIC "${footie_lua_dir}/src")
+    # Compiled as C, so the host's C++ determinism flags do not apply; Lua is
+    # used for configuration, never inside the tick's arithmetic.
+    set_target_properties(footie_lua PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
+    if(UNIX)
+        target_compile_definitions(footie_lua PRIVATE LUA_USE_LINUX)
+        target_link_libraries(footie_lua PUBLIC m)
+    endif()
+    add_library(footie::lua ALIAS footie_lua)
+else()
+    add_library(footie_lua INTERFACE)
+    target_include_directories(footie_lua SYSTEM INTERFACE ${LUA_INCLUDE_DIR})
+    target_link_libraries(footie_lua INTERFACE ${LUA_LIBRARIES})
+    add_library(footie::lua ALIAS footie_lua)
+endif()
+
 # --- doctest (tests only) --------------------------------------------------------
 if(FOOTIE_BUILD_TESTS)
     find_package(doctest CONFIG QUIET)

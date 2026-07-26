@@ -1,0 +1,222 @@
+#include "footie/core/tuning.h"
+
+#include <algorithm>
+#include <filesystem>
+
+extern "C" {
+#include <lauxlib.h>
+#include <lua.h>
+#include <lualib.h>
+}
+
+#include "footie/core/hash.h"
+#include "footie/core/log.h"
+
+namespace fb {
+namespace {
+
+namespace fs = std::filesystem;
+
+// Reads `key` from the table on top of the stack. Missing keys leave the
+// destination alone, so a tuning file may specify only the values it cares
+// about and picks up defaults for the rest.
+bool readFloat(lua_State* L, const char* key, float& out) {
+    lua_getfield(L, -1, key);
+    const bool ok = lua_isnumber(L, -1) != 0;
+    if (ok) out = static_cast<float>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+    return ok;
+}
+
+bool readTicks(lua_State* L, const char* key, TickCount& out) {
+    lua_getfield(L, -1, key);
+    const bool ok = lua_isnumber(L, -1) != 0;
+    if (ok) {
+        const lua_Number value = lua_tonumber(L, -1);
+        out = value < 0.0 ? 0u : static_cast<TickCount>(value);
+    }
+    lua_pop(L, 1);
+    return ok;
+}
+
+void readMovement(lua_State* L, MovementTuning& t) {
+    readFloat(L, "walk_speed", t.walkSpeed);
+    readFloat(L, "sprint_speed", t.sprintSpeed);
+    readFloat(L, "speed_per_stat_point", t.speedPerStatPoint);
+    readFloat(L, "acceleration", t.acceleration);
+    readFloat(L, "deceleration", t.deceleration);
+    readFloat(L, "turn_rate_degrees", t.turnRateDegrees);
+    readFloat(L, "carrier_speed_scale", t.carrierSpeedScale);
+    readFloat(L, "charge_speed_scale", t.chargeSpeedScale);
+    readTicks(L, "dodge_ticks", t.dodgeTicks);
+    readFloat(L, "dodge_speed", t.dodgeSpeed);
+    readTicks(L, "dodge_iframes", t.dodgeIFrames);
+    readTicks(L, "dodge_cooldown_ticks", t.dodgeCooldownTicks);
+}
+
+void readBall(lua_State* L, BallTuning& t) {
+    readFloat(L, "radius", t.radius);
+    readFloat(L, "restitution", t.restitution);
+    readFloat(L, "rolling_friction", t.rollingFriction);
+    readFloat(L, "gravity", t.gravity);
+
+    readFloat(L, "capture_radius", t.captureRadius);
+    readFloat(L, "capture_cone_degrees", t.captureConeDegrees);
+    readFloat(L, "trap_speed_threshold", t.trapSpeedThreshold);
+    readTicks(L, "trapping_ticks", t.trappingTicks);
+    readFloat(L, "dribble_distance", t.dribbleDistance);
+    readFloat(L, "dribble_spring", t.dribbleSpring);
+    readFloat(L, "dribble_damping", t.dribbleDamping);
+    readTicks(L, "possession_cooldown_ticks", t.possessionCooldownTicks);
+
+    readFloat(L, "pass_speed", t.passSpeed);
+    readFloat(L, "pass_speed_per_power", t.passSpeedPerPower);
+    readFloat(L, "lob_apex_height", t.lobApexHeight);
+    readFloat(L, "lob_flight_seconds", t.lobFlightSeconds);
+    readFloat(L, "perfect_pass_speed_scale", t.perfectPassSpeedScale);
+
+    readFloat(L, "shot_speed_min", t.shotSpeedMin);
+    readFloat(L, "shot_speed_max", t.shotSpeedMax);
+    readFloat(L, "shot_speed_per_power", t.shotSpeedPerPower);
+    readFloat(L, "charge_sweet_spot_low", t.chargeSweetSpotLow);
+    readFloat(L, "charge_sweet_spot_high", t.chargeSweetSpotHigh);
+    readFloat(L, "charge_sweet_spot_bonus", t.chargeSweetSpotBonus);
+    readTicks(L, "charge_full_ticks", t.chargeFullTicks);
+    readTicks(L, "overcharge_grace_ticks", t.overchargeGraceTicks);
+    readFloat(L, "overcharge_release_charge", t.overchargeReleaseCharge);
+
+    readTicks(L, "one_timer_flight_window", t.oneTimerFlightWindow);
+    readTicks(L, "one_timer_trap_window", t.oneTimerTrapWindow);
+    readTicks(L, "perfect_window_ticks", t.perfectWindowTicks);
+    readTicks(L, "perfect_rearm_ticks", t.perfectRearmTicks);
+    readTicks(L, "perfect_carry_decay_ticks", t.perfectCarryDecayTicks);
+}
+
+std::int64_t fileWriteTime(const std::string& path) {
+    std::error_code ec;
+    const auto time = fs::last_write_time(path, ec);
+    if (ec) return 0;
+    return time.time_since_epoch().count();
+}
+
+}  // namespace
+
+TuningStore::TuningStore() = default;
+TuningStore::~TuningStore() = default;
+
+bool TuningStore::loadFile(const std::string& path) {
+    // A fresh interpreter per file, with no libraries opened. Tuning files are
+    // data, not programs: they cannot read the filesystem, spawn processes or
+    // reach the engine. The mod sandbox in Phase 6 is a much larger version of
+    // this same idea (DESIGN.md 6.6).
+    lua_State* L = luaL_newstate();
+    if (!L) {
+        lastError_ = "failed to create Lua state";
+        return false;
+    }
+
+    struct StateGuard {
+        lua_State* state;
+        ~StateGuard() { lua_close(state); }
+    } guard{L};
+
+    if (luaL_loadfile(L, path.c_str()) != LUA_OK) {
+        lastError_ = lua_tostring(L, -1) ? lua_tostring(L, -1) : "load failed";
+        return false;
+    }
+    if (lua_pcall(L, 0, 1, 0) != LUA_OK) {
+        lastError_ = lua_tostring(L, -1) ? lua_tostring(L, -1) : "execution failed";
+        return false;
+    }
+    if (!lua_istable(L, -1)) {
+        lastError_ = path + ": expected the file to return a table";
+        return false;
+    }
+
+    // Parse into a copy, then commit. A file that is half-valid must not leave
+    // the live tables half-updated mid-session.
+    TuningTables staged = tables_;
+
+    const std::string filename = fs::path(path).filename().string();
+    if (filename == "movement.lua") {
+        readMovement(L, staged.movement);
+    } else if (filename == "ball.lua") {
+        readBall(L, staged.ball);
+    } else {
+        lastError_ = path + ": no parser registered for this tuning file";
+        return false;
+    }
+
+    tables_ = staged;
+    return true;
+}
+
+bool TuningStore::loadAll(const std::string& directory) {
+    directory_ = directory;
+    watched_.clear();
+    lastError_.clear();
+
+    std::error_code ec;
+    if (!fs::is_directory(directory, ec)) {
+        lastError_ = "tuning directory not found: " + directory;
+        logWarn("{} — using built-in defaults", lastError_);
+        return false;
+    }
+
+    bool allOk = true;
+    // Sorted so load order does not depend on directory iteration order.
+    std::vector<std::string> paths;
+    for (const auto& entry : fs::directory_iterator(directory, ec)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".lua") {
+            paths.push_back(entry.path().string());
+        }
+    }
+    std::sort(paths.begin(), paths.end());
+
+    for (const std::string& path : paths) {
+        if (loadFile(path)) {
+            watched_.push_back(WatchedFile{path, fileWriteTime(path)});
+        } else {
+            logError("tuning: {}", lastError_);
+            allOk = false;
+        }
+    }
+
+    if (allOk) ++reloadCount_;
+    logInfo("tuning: loaded {} file(s) from {}", watched_.size(), directory);
+    return allOk;
+}
+
+bool TuningStore::pollForChanges() {
+    bool reloaded = false;
+
+    for (WatchedFile& file : watched_) {
+        const std::int64_t now = fileWriteTime(file.path);
+        if (now == file.lastWriteTime || now == 0) continue;
+
+        file.lastWriteTime = now;
+        if (loadFile(file.path)) {
+            logInfo("tuning: reloaded {}", fs::path(file.path).filename().string());
+            reloaded = true;
+        } else {
+            // Editors save partial files; a parse failure keeps the previous
+            // values so a stray keystroke never breaks the running session.
+            logWarn("tuning: {} (keeping previous values)", lastError_);
+        }
+    }
+
+    if (reloaded) {
+        ++reloadCount_;
+        for (const auto& callback : callbacks_) callback();
+    }
+    return reloaded;
+}
+
+std::uint64_t TuningStore::contentHash() const {
+    StateHasher h;
+    h.bytes(&tables_.movement, sizeof(tables_.movement));
+    h.bytes(&tables_.ball, sizeof(tables_.ball));
+    return h.digest();
+}
+
+}  // namespace fb

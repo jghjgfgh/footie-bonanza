@@ -8,7 +8,8 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{VCPKG_ROOT})
         CACHE STRING "vcpkg toolchain file")
 endif()
 
-project(footie-bonanza VERSION 0.1.0 LANGUAGES CXX)
+# C is enabled for Lua, which ships as C sources with no CMake build of its own.
+project(footie-bonanza VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
