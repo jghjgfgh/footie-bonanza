@@ -48,4 +48,18 @@ return {
     dive_ticks = 24,
     hold_ticks = 90,
     distribute_cooldown = 30,
+
+    -- Smothering. Get too close with the ball and the keeper flattens you and
+    -- takes it — the original's answer to walking the ball into the net.
+    --
+    -- Keep the radius small. A wide one does not punish getting too close, it
+    -- denies attacking altogether: at 5.5m the keeper swallowed every attack and
+    -- a whole match produced a single shot. This should be a zone you can see and
+    -- deliberately shoot from outside of.
+    smother_radius = 2.6,
+    smother_max_distance = 7.0,
+    smother_cooldown_ticks = 45,
+    smother_lunge_speed = 12.0,
+    smother_stun_ticks = 55,
+    smother_knockback_speed = 8.0,
 }

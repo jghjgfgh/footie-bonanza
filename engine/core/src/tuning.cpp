@@ -172,6 +172,12 @@ void readKeeper(lua_State* L, KeeperTuning& t) {
     readTicks(L, "dive_ticks", t.diveTicks);
     readTicks(L, "hold_ticks", t.holdTicks);
     readTicks(L, "distribute_cooldown", t.distributeCooldown);
+    readFloat(L, "smother_radius", t.smotherRadius);
+    readFloat(L, "smother_max_distance", t.smotherMaxDistance);
+    readTicks(L, "smother_cooldown_ticks", t.smotherCooldownTicks);
+    readFloat(L, "smother_lunge_speed", t.smotherLungeSpeed);
+    readTicks(L, "smother_stun_ticks", t.smotherStunTicks);
+    readFloat(L, "smother_knockback_speed", t.smotherKnockbackSpeed);
 }
 
 std::int64_t fileWriteTime(const std::string& path) {

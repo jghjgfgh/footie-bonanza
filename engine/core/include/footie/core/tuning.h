@@ -237,6 +237,23 @@ struct KeeperTuning {
     TickCount diveTicks = 24;
     TickCount holdTicks = 90;      // must distribute within this
     TickCount distributeCooldown = 30;
+
+    // Smothering. Get too close with the ball and the keeper flattens you and
+    // takes it — the original's answer to walking the ball into the net, and the
+    // reason the last few metres are a real decision.
+    //
+    // The radius is deliberately small. A wide one does not punish getting too
+    // close, it denies attacking altogether: at 5.5m the keeper hoovered up every
+    // attack and a whole match produced one shot. This has to be a zone you can
+    // see and choose to shoot from outside of.
+    float smotherRadius = 2.6f;
+    // Capped so he is never stranded upfield leaving an open goal.
+    float smotherMaxDistance = 7.0f;
+    TickCount smotherCooldownTicks = 45;
+    float smotherLungeSpeed = 12.0f;
+    // A knockdown, not a flinch: this is meant to hurt.
+    TickCount smotherStunTicks = 55;
+    float smotherKnockbackSpeed = 8.0f;
 };
 
 struct TuningTables {

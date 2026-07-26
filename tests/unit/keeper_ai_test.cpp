@@ -218,6 +218,113 @@ TEST_CASE("a one-timer is harder to save than an ordinary shot") {
     CHECK(perfect <= oneTimer);
 }
 
+TEST_CASE("carrying the ball too close to the keeper gets you flattened") {
+    // The original's answer to walking the ball into the net: the keeper knocks
+    // you down and takes it. Its own move rather than a tackle, because a tackle
+    // can whiff and that would leave walking it in viable.
+    Match m;
+    m.run(60);
+    World& w = m.world();
+    const entt::entity keeper = m.keeperOf(0);
+    REQUIRE((keeper != entt::null));
+
+    // An opponent carrying the ball, right on top of the keeper.
+    const entt::entity attacker =
+        spawnCharacter(w, kNoHumanSlot,
+                       w.registry.get<CTransform>(keeper).pos + Vec3{1.2f, 0.0f, 0.0f}, 1,
+                       Role::Striker);
+    auto& ball = w.registry.get<CBall>(w.ball);
+    ball.mode = BallMode::Carried;
+    ball.carrier = World::toId(attacker);
+    if (w.physics) w.physics->setBallSimulated(ball.body, false);
+
+    EventCounter<OnKnockdown> knockdowns(w);
+    m.run(10);
+
+    CHECK(knockdowns.count >= 1);
+    CHECK(w.registry.all_of<CStun>(attacker));
+    if (w.registry.all_of<CStun>(attacker)) {
+        CHECK(w.registry.get<CStun>(attacker).kind == StunKind::Knockdown);
+    }
+    // And the keeper has the ball.
+    CHECK(w.registry.get<CBall>(w.ball).carrier == World::toId(keeper));
+}
+
+TEST_CASE("the keeper does not smother a player who has no ball") {
+    // Otherwise it would incur the off-ball tackle penalty every time someone
+    // ran past, funding the opposition for nothing.
+    Match m;
+    m.run(60);
+    World& w = m.world();
+    const entt::entity keeper = m.keeperOf(0);
+
+    const entt::entity loiterer =
+        spawnCharacter(w, kNoHumanSlot,
+                       w.registry.get<CTransform>(keeper).pos + Vec3{1.2f, 0.0f, 0.0f}, 1,
+                       Role::Striker);
+    // Ball parked far away and uncarried.
+    auto& ball = w.registry.get<CBall>(w.ball);
+    ball.mode = BallMode::Free;
+    ball.carrier = kNoEntity;
+
+    EventCounter<OnOffBallTackle> awards(w);
+    m.run(30);
+
+    CHECK(awards.count == 0);
+    CHECK_FALSE(w.registry.all_of<CStun>(loiterer));
+}
+
+TEST_CASE("i-frames protect a player from being smothered again immediately") {
+    Match m;
+    m.run(60);
+    World& w = m.world();
+    const entt::entity keeper = m.keeperOf(0);
+
+    const entt::entity attacker =
+        spawnCharacter(w, kNoHumanSlot,
+                       w.registry.get<CTransform>(keeper).pos + Vec3{1.2f, 0.0f, 0.0f}, 1,
+                       Role::Striker);
+    w.registry.emplace<CIFrames>(attacker, CIFrames{120});
+    auto& ball = w.registry.get<CBall>(w.ball);
+    ball.mode = BallMode::Carried;
+    ball.carrier = World::toId(attacker);
+
+    EventCounter<OnKnockdown> knockdowns(w);
+    m.run(20);
+
+    CHECK(knockdowns.count == 0);
+}
+
+TEST_CASE("the keeper stays near his own goal rather than chasing upfield") {
+    // Smothering must not become a licence to roam; a keeper stranded upfield is
+    // an open goal.
+    Match m;
+    World& w = m.world();
+    float furthest = 0.0f;
+    for (int i = 0; i < 3000; ++i) {
+        m.run(1);
+        const entt::entity keeper = m.keeperOf(0);
+        if (keeper == entt::null) continue;
+        const float fromGoal =
+            std::abs(w.registry.get<CTransform>(keeper).pos.x + w.arena.halfExtents.x);
+        furthest = std::max(furthest, fromGoal);
+    }
+    CAPTURE(furthest);
+    CHECK(furthest < w.tuning.keeper.smotherMaxDistance + 6.0f);
+}
+
+TEST_CASE("the AI shoots from outside the smother zone instead of dribbling in") {
+    // A keeper who punishes closeness is only fair if the AI knows to stop short.
+    // Without that it walks into the zone every attack and the match produces
+    // almost no shots at all.
+    Match m;
+    EventCounter<OnShot> shots(m.world());
+    m.run(3600);
+
+    CAPTURE(shots.count);
+    CHECK(shots.count > 3);
+}
+
 TEST_CASE("a keeper who catches the ball distributes it rather than holding it") {
     Match m;
     m.run(60);

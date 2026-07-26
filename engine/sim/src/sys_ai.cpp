@@ -66,9 +66,13 @@ Vec3 desiredPosition(const World& w, const CTeam& team, const CAIBrain& brain, V
 
     // A striker whose team is on the attack runs at the goal instead of holding
     // shape: this is what creates something to pass to (DESIGN.md 4.8).
+    //
+    // The run stops short of the keeper's smother zone. Running into it is not a
+    // brave attacking move, it is handing over the ball.
     if (brain.makingRun) {
         const float goalX = attackingGoalX(w, team.team);
-        want.x = lerpf(want.x, goalX * 0.88f, 0.7f);
+        const float standOff = (w.tuning.keeper.smotherRadius + 3.0f) / (halfX * 2.0f);
+        want.x = lerpf(want.x, goalX * (1.0f - standOff), 0.7f);
         want.z = lerpf(want.z, w.arena.goalHalfWidth * side * 1.1f, 0.5f);
     }
 
@@ -87,6 +91,21 @@ Vec3 separation(const World& w, entt::entity self, const CTeam& team, Vec3 pos) 
         push += normalized(Vec3{away.x, 0.0f, away.z}) * (2.5f - distance);
     }
     return push;
+}
+
+// How close this position is to the keeper the team is attacking. The AI has to
+// know about the smother zone, or it dribbles straight into it and hands the
+// keeper the ball every single attack.
+float distanceToOpposingKeeper(const World& w, TeamId team, Vec3 pos, bool& found) {
+    found = false;
+    float nearest = 1000.0f;
+    for (auto [entity, keeperTransform, keeperTeam] :
+         w.registry.view<CTransform, CTeam>().each()) {
+        if (keeperTeam.team == team || keeperTeam.role != Role::Keeper) continue;
+        found = true;
+        nearest = std::min(nearest, distance(pos, keeperTransform.pos));
+    }
+    return nearest;
 }
 
 struct Decision {
@@ -117,7 +136,19 @@ void scoreActions(World& w, entt::entity self, const CTeam& team, const CAIBrain
         const float angle = 1.0f - clampf(std::abs(pos.z) / w.arena.halfExtents.z, 0.0f, 1.0f);
 
         // Shoot: close, and with some angle on the goal.
-        const float shootFit = clampf(1.0f - distanceToGoal / (halfX * 1.1f), 0.0f, 1.0f);
+        float shootFit = clampf(1.0f - distanceToGoal / (halfX * 1.1f), 0.0f, 1.0f);
+
+        // Getting inside the keeper's smother range loses the ball outright, so
+        // the edge of that zone is the moment to shoot rather than take another
+        // touch. Urgency ramps up as the zone approaches.
+        bool keeperFound = false;
+        const float toKeeper = distanceToOpposingKeeper(w, team.team, pos, keeperFound);
+        const float smotherEdge = w.tuning.keeper.smotherRadius;
+        const float dangerBand = smotherEdge + 3.0f;
+        const float danger =
+            keeperFound ? clampf(1.0f - (toKeeper - smotherEdge) / 3.0f, 0.0f, 1.0f) : 0.0f;
+        shootFit = clampf(shootFit + danger * 0.8f, 0.0f, 1.4f);
+
         options.push_back({AIAction::Shoot, kNoEntity,
                            shootFit * shootFit * (0.4f + angle * 0.6f) * jitter()});
 
@@ -150,8 +181,11 @@ void scoreActions(World& w, entt::entity self, const CTeam& team, const CAIBrain
             options.push_back({AIAction::Pass, World::toId(other), score * jitter()});
         }
 
-        // Dribble: always available, so there is never nothing to do.
-        options.push_back({AIAction::Dribble, kNoEntity, 0.45f * jitter()});
+        // Dribble: always available, so there is never nothing to do — but
+        // dribbling *into* the keeper is just donating possession.
+        const float dribbleFit = 0.45f * (1.0f - danger * 0.9f);
+        options.push_back({AIAction::Dribble, kNoEntity, dribbleFit * jitter()});
+        (void)dangerBand;
     } else {
         // Off the ball. Challenge the carrier if they are an opponent and near.
         if (ball.mode == BallMode::Carried) {
@@ -330,9 +364,14 @@ void sysAI(World& w) {
                 break;
             }
 
-            case AIAction::Dribble:
-                moveTarget = Vec3{attackingGoalX(w, team.team), 0.0f, transform.pos.z * 0.7f};
+            case AIAction::Dribble: {
+                // Carry toward goal, but pull up at the edge of the smother zone.
+                const float goalX = attackingGoalX(w, team.team);
+                const float standOff = w.tuning.keeper.smotherRadius + 3.5f;
+                const float sign = goalX >= 0.0f ? 1.0f : -1.0f;
+                moveTarget = Vec3{goalX - sign * standOff, 0.0f, transform.pos.z * 0.7f};
                 break;
+            }
 
             case AIAction::MakeRun:
             case AIAction::ReturnToZone:

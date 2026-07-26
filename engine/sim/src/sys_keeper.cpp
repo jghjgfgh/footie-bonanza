@@ -17,6 +17,7 @@
 
 #include "footie/core/log.h"
 #include "footie/sim/ball_trajectory.h"
+#include "footie/sim/combat.h"
 #include "footie/sim/systems.h"
 #include "footie/sim/world.h"
 
@@ -251,17 +252,91 @@ void sysKeeper(World& w) {
 
         const EntityId keeperId = World::toId(entity);
         const float goalX = ownGoalX(w, team.team);
+        if (keeper.smotherCooldown > 0) --keeper.smotherCooldown;
 
-        // --- holding the ball -------------------------------------------------
-        if (keeper.state == KeeperState::HoldingBall) {
-            if (ball->mode == BallMode::Carried && ball->carrier == keeperId) {
-                controller.velocity = Vec3{};
-                if (keeper.ticksInState >= t.holdTicks) {
-                    distribute(w, entity, keeper, *ball);
-                }
-                continue;
+        // Am I holding the ball? Asked of the ball rather than of a state flag,
+        // because possession can arrive by routes the keeper never initiated —
+        // a slide steal resolves in sysCombat, which knows nothing about
+        // keepers. Trusting a flag here left the keeper standing on a ball he
+        // had won with no way to release it, and the match simply stopped.
+        if (ball->mode == BallMode::Carried && ball->carrier == keeperId) {
+            if (keeper.state != KeeperState::HoldingBall) {
+                w.registry.remove<CTackle>(entity);
+                enterState(keeper, KeeperState::HoldingBall);
             }
+            controller.velocity = Vec3{};
+            // Distribute promptly. Holding the ball is not a defensive tactic,
+            // and the whole point of coming out was to restart the attack.
+            if (keeper.ticksInState >= t.distributeCooldown) {
+                distribute(w, entity, keeper, *ball);
+            }
+            continue;
+        }
+        if (keeper.state == KeeperState::HoldingBall) {
             enterState(keeper, KeeperState::Positioning);
+        }
+
+
+        // --- smother a carrier who has got too close --------------------------
+        // Its own move rather than a tackle: the original knocks you down and
+        // takes the ball outright, and that reliability is the point. A tackle
+        // can whiff, which would leave walking the ball in as a viable tactic.
+        //
+        // Only ever against the carrier, so it can never incur the off-ball
+        // penalty, and i-frames are respected so a player who has just got up
+        // is not immediately flattened again.
+        if (ball->mode == BallMode::Carried && keeper.smotherCooldown == 0) {
+            const entt::entity carrier = World::fromId(ball->carrier);
+            const auto* carrierTeam =
+                w.registry.valid(carrier) ? w.registry.try_get<CTeam>(carrier) : nullptr;
+
+            if (carrierTeam && carrierTeam->team != team.team &&
+                !w.registry.all_of<CIFrames>(carrier)) {
+                const Vec3 carrierPos = w.registry.get<CTransform>(carrier).pos;
+                const float toCarrier = distance(transform.pos, carrierPos);
+                const float carrierFromGoal = std::abs(carrierPos.x - goalX);
+
+                if (toCarrier <= t.smotherRadius && carrierFromGoal <= t.smotherMaxDistance) {
+                    const Vec3 at = carrierPos - transform.pos;
+                    const Vec3 flat{at.x, 0.0f, at.z};
+                    const Vec3 away = lengthSq(flat) > 1e-4f ? normalized(flat)
+                                                             : Vec3{1.0f, 0.0f, 0.0f};
+
+                    // Through the shared contact helpers, so a keeper knockdown
+                    // means exactly what any other knockdown means.
+                    applyStun(w, carrier, StunKind::Knockdown, t.smotherStunTicks);
+                    applyKnockback(w, carrier, away, t.smotherKnockbackSpeed, true);
+                    applyHitstop(w, carrier, w.tuning.combat.hitstopHardTicks);
+                    applyHitstop(w, entity, w.tuning.combat.hitstopHardTicks);
+
+                    // And the ball is his.
+                    const EntityId previous = ball->carrier;
+                    ball->mode = BallMode::Carried;
+                    ball->carrier = keeperId;
+                    ball->intendedReceiver = kNoEntity;
+                    ball->oneTimerArmedBy = kNoEntity;
+                    ball->trajTick = 0;
+                    ball->perfect = false;
+                    ball->lastToucher = keeperId;
+                    ball->lastTouchTeam = team.team;
+                    ball->captureCooldown = w.tuning.ball.possessionCooldownTicks;
+                    if (w.physics && ball->body != kNoBody) {
+                        w.physics->setBallSimulated(ball->body, false);
+                    }
+
+                    controller.velocity = away * t.smotherLungeSpeed;
+                    keeper.smotherCooldown = t.smotherCooldownTicks;
+                    keeper.hasDecision = false;
+                    enterState(keeper, KeeperState::Smothering);
+
+                    w.bus.emit(OnTackle{keeperId, World::toId(carrier), TackleKind::Slide, true});
+                    w.bus.emit(OnKnockdown{World::toId(carrier), keeperId, kNoContent,
+                                           t.smotherStunTicks});
+                    w.bus.emit(OnBallTouch{keeperId, previous, BallMode::Carried});
+                    w.bus.emit(OnPossessionChange{keeperId, previous, PossessionReason::Steal});
+                    continue;
+                }
+            }
         }
 
         // --- is a shot coming at my goal? -------------------------------------

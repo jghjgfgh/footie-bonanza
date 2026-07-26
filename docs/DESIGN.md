@@ -726,6 +726,18 @@ same character chassis (kinematic controller, anim states) but a dedicated brain
 **Keeper FSM:** `Positioning → Tracking → {DiveSave | Catch | Charge­Out} → Distribute`,
 plus `Beaten`, `StunnedBySuper`, `HoldingBall`.
 
+- **Smothering:** a carrier who comes within `smother_radius` is knocked down and
+  dispossessed outright. This is the original's answer to walking the ball into the
+  net, and it is deliberately *not* a tackle: a tackle can whiff, and any unreliability
+  leaves dribbling it in viable. Only ever against the carrier, so it never incurs the
+  off-ball penalty (§4.3.1), and it respects i-frames so a player who has just risen is
+  not flattened again on the spot.
+
+  The radius is small on purpose. A wide one does not punish getting too close, it
+  denies attacking altogether — at 5.5m a whole test match produced a single shot. It
+  has to be a zone the attacker can see and choose to shoot from outside of, which also
+  means **the AI must know where it is**: strikers pull up at its edge and shoot rather
+  than dribbling in, or they simply donate possession every attack.
 - `Positioning`: hold a point on an arc between goal center and ball, biased by ball x.
 - `Tracking`: shot detected (`ShotInFlight` targeting own goal) → compute save decision
   *once, at shot time* (not per-tick): this is the **save roll**.

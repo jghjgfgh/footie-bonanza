@@ -261,6 +261,7 @@ enum class KeeperState : std::uint8_t {
     Positioning,   // holding the arc
     Tracking,      // a shot is incoming; the outcome is already decided
     Diving,        // playing out the decided outcome
+    Smothering,    // flattening a carrier who has got too close
     HoldingBall,
     Beaten,
 };
@@ -281,6 +282,10 @@ struct CKeeper {
     // Consecutive saves stack a penalty, so sustained pressure tells.
     std::uint8_t recentSaves = 0;
     Tick lastSaveTick = 0;
+
+    // Stops a keeper spamming smothers, and lets him reset onto his line between
+    // them.
+    TickCount smotherCooldown = 0;
 };
 
 // --- contact & combat (DESIGN.md 4.3) ------------------------------------------------

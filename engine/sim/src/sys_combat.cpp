@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "footie/sim/combat.h"
 #include "footie/sim/systems.h"
 #include "footie/sim/world.h"
 
@@ -25,44 +26,8 @@ Vec3 facingOf(const CCharController& controller) {
 
 bool isStunned(const World& w, entt::entity e) { return w.registry.all_of<CStun>(e); }
 
-void applyHitstop(World& w, entt::entity e, TickCount ticks) {
-    if (ticks == 0 || !w.registry.valid(e)) return;
-    auto& hitstop = w.registry.get_or_emplace<CHitstop>(e);
-    // Longest wins: two hits landing together should not shorten the freeze.
-    hitstop.remaining = std::max(hitstop.remaining, ticks);
-}
 
-void applyStun(World& w, entt::entity victim, StunKind kind, TickCount ticks) {
-    auto& stun = w.registry.get_or_emplace<CStun>(victim);
-    stun.kind = kind;
-    stun.remaining = std::max(stun.remaining, ticks);
 
-    if (auto* state = w.registry.try_get<CCharState>(victim)) {
-        switch (kind) {
-            case StunKind::Soft:      state->state = CharState::Stunned; break;
-            case StunKind::Knockdown: state->state = CharState::KnockedDown; break;
-            case StunKind::FenceSlam: state->state = CharState::FenceSlammed; break;
-        }
-        state->ticksInState = 0;
-    }
-    // A charge does not survive being hit.
-    if (auto* charge = w.registry.try_get<CChargeMeter>(victim)) {
-        charge->charging = false;
-        charge->charge = 0.0f;
-        charge->heldTicks = 0;
-        charge->releasedThisTick = false;
-    }
-}
-
-void applyKnockback(World& w, entt::entity victim, Vec3 direction, float speed, bool hard) {
-    const TickCount ticks = w.tuning.combat.knockbackTicks;
-    auto& knockback = w.registry.get_or_emplace<CKnockback>(victim);
-    knockback.direction = normalized(Vec3{direction.x, 0.0f, direction.z});
-    knockback.speed = speed;
-    knockback.remaining = ticks;
-    knockback.total = ticks;
-    knockback.hard = hard;
-}
 
 // Knocks the ball out of a carrier. A lunge pops it loose into the scramble; a
 // slide takes it cleanly, which is the reward for the longer recovery.
@@ -139,6 +104,45 @@ struct Hit {
 };
 
 }  // namespace
+
+void applyHitstop(World& w, entt::entity e, TickCount ticks) {
+    if (ticks == 0 || !w.registry.valid(e)) return;
+    auto& hitstop = w.registry.get_or_emplace<CHitstop>(e);
+    // Longest wins: two hits landing together should not shorten the freeze.
+    hitstop.remaining = std::max(hitstop.remaining, ticks);
+}
+
+void applyStun(World& w, entt::entity victim, StunKind kind, TickCount ticks) {
+    auto& stun = w.registry.get_or_emplace<CStun>(victim);
+    stun.kind = kind;
+    stun.remaining = std::max(stun.remaining, ticks);
+
+    if (auto* state = w.registry.try_get<CCharState>(victim)) {
+        switch (kind) {
+            case StunKind::Soft:      state->state = CharState::Stunned; break;
+            case StunKind::Knockdown: state->state = CharState::KnockedDown; break;
+            case StunKind::FenceSlam: state->state = CharState::FenceSlammed; break;
+        }
+        state->ticksInState = 0;
+    }
+    // A charge does not survive being hit.
+    if (auto* charge = w.registry.try_get<CChargeMeter>(victim)) {
+        charge->charging = false;
+        charge->charge = 0.0f;
+        charge->heldTicks = 0;
+        charge->releasedThisTick = false;
+    }
+}
+
+void applyKnockback(World& w, entt::entity victim, Vec3 direction, float speed, bool hard) {
+    const TickCount ticks = w.tuning.combat.knockbackTicks;
+    auto& knockback = w.registry.get_or_emplace<CKnockback>(victim);
+    knockback.direction = normalized(Vec3{direction.x, 0.0f, direction.z});
+    knockback.speed = speed;
+    knockback.remaining = ticks;
+    knockback.total = ticks;
+    knockback.hard = hard;
+}
 
 void sysCombat(World& w) {
     const CombatTuning& t = w.tuning.combat;

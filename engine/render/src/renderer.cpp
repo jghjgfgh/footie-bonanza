@@ -454,6 +454,20 @@ void Renderer::drawBallDebug(const World& world) {
     DrawSphereWires(toRay(transform.pos), world.tuning.ball.radius * 1.05f, 6, 6,
                     Color{255, 255, 255, 90});
 
+    // The keeper's smother zone. Carry the ball in here and you get flattened,
+    // so it has to be visible — an invisible punish zone is just an unfair
+    // surprise.
+    for (auto [entity, keeperTransform, keeper] :
+         world.registry.view<CTransform, CKeeper>().each()) {
+        const float radius = world.tuning.keeper.smotherRadius;
+        const Color danger = keeper.smotherCooldown > 0 ? Color{120, 120, 130, 110}
+                                                        : Color{255, 90, 70, 190};
+        DrawCircle3D(toRay(Vec3{keeperTransform.pos.x, 0.07f, keeperTransform.pos.z}), radius,
+                     Vector3{1.0f, 0.0f, 0.0f}, 90.0f, danger);
+        DrawCircle3D(toRay(Vec3{keeperTransform.pos.x, 0.07f, keeperTransform.pos.z}),
+                     radius * 0.96f, Vector3{1.0f, 0.0f, 0.0f}, 90.0f, danger);
+    }
+
     // Mark the character the player currently controls. With auto-switch moving
     // control on every pass, "which one am I?" is the first question the player
     // has, and a capsule looks like every other capsule.
