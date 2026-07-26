@@ -48,6 +48,7 @@ void readMovement(lua_State* L, MovementTuning& t) {
     readFloat(L, "turn_rate_degrees", t.turnRateDegrees);
     readFloat(L, "carrier_speed_scale", t.carrierSpeedScale);
     readFloat(L, "charge_speed_scale", t.chargeSpeedScale);
+    readFloat(L, "receiving_move_scale", t.receivingMoveScale);
     readTicks(L, "dodge_ticks", t.dodgeTicks);
     readFloat(L, "dodge_speed", t.dodgeSpeed);
     readTicks(L, "dodge_iframes", t.dodgeIFrames);

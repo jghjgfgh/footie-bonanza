@@ -452,6 +452,147 @@ TEST_CASE("a pass into an open window is marked perfect and travels faster") {
     }
 }
 
+TEST_CASE("the receiver holds position while the pass travels") {
+    // A pass is solved to where the receiver stood when it was played. Auto-
+    // switch hands the player that character mid-flight, so without pinning
+    // them the natural thing to do — run — moves them out of their own pass.
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+
+    h.setInput(Vec2{0.4f, -0.9f}, bit(Button::Pass));
+    h.run(2);
+    REQUIRE(h.ball().mode == BallMode::PassInFlight);
+    const EntityId receiver = h.ball().intendedReceiver;
+    REQUIRE(receiver != kNoEntity);
+
+    const entt::entity receiverEntity = World::fromId(receiver);
+    CHECK(h.world().registry.get<CCharState>(receiverEntity).state == CharState::Receiving);
+    const Vec3 before = h.world().registry.get<CTransform>(receiverEntity).pos;
+
+    // Mash a direction and sprint for the whole flight.
+    for (int i = 0; i < 90 && h.ball().mode == BallMode::PassInFlight; ++i) {
+        h.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
+        h.run(1);
+    }
+
+    const Vec3 after = h.world().registry.get<CTransform>(receiverEntity).pos;
+    CHECK(distance(before, after) < 0.2f);
+    CHECK(h.ball().carrier == receiver);  // and therefore the pass connects
+}
+
+TEST_CASE("the receiver is released once the ball arrives") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    h.setInput(Vec2{0.4f, -0.9f}, bit(Button::Pass));
+    h.run(2);
+    const EntityId receiver = h.ball().intendedReceiver;
+    REQUIRE(receiver != kNoEntity);
+
+    h.setInput(Vec2{});
+    h.run(220);
+
+    const entt::entity receiverEntity = World::fromId(receiver);
+    CHECK(h.world().registry.get<CCharState>(receiverEntity).state != CharState::Receiving);
+
+    const Vec3 before = h.world().registry.get<CTransform>(receiverEntity).pos;
+    h.setInput(Vec2{1.0f, 0.0f});
+    h.run(45);
+    CHECK(distance(before, h.world().registry.get<CTransform>(receiverEntity).pos) > 0.5f);
+}
+
+TEST_CASE("a receiver whose pass is intercepted is freed to move") {
+    // Being pinned only makes sense while a ball is genuinely on its way.
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    h.setInput(Vec2{0.4f, -0.9f}, bit(Button::Pass));
+    h.run(2);
+    const EntityId receiver = h.ball().intendedReceiver;
+    REQUIRE(receiver != kNoEntity);
+
+    // Force the ball loose mid-flight, as an interception would.
+    h.ball().mode = BallMode::Free;
+    h.ball().intendedReceiver = kNoEntity;
+    h.run(3);
+
+    CHECK(h.world().registry.get<CCharState>(World::fromId(receiver)).state !=
+          CharState::Receiving);
+}
+
+TEST_CASE("lob with no teammate to aim at chips the ball at goal") {
+    // Otherwise there is no way to loft a shot over a keeper at all, and the
+    // button just dumps the ball into empty space.
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    EventCounter<OnShot> shots(h.world());
+
+    // Aim up-pitch, away from both teammates.
+    h.setInput(Vec2{0.0f, 1.0f}, bit(Button::Lob));
+    h.run(2);
+
+    CHECK(shots.count == 1);
+    CHECK(h.ball().mode == BallMode::ShotInFlight);
+    CHECK(h.state().state == CharState::Lob);
+}
+
+TEST_CASE("a lob shot actually arcs, and travels toward the goal") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+
+    h.setInput(Vec2{0.0f, 1.0f}, bit(Button::Lob));
+    h.run(2);
+    REQUIRE(h.ball().mode == BallMode::ShotInFlight);
+
+    float peak = 0.0f;
+    h.setInput(Vec2{});
+    for (int i = 0; i < 200 && h.ball().mode == BallMode::ShotInFlight; ++i) {
+        h.run(1);
+        peak = std::max(peak, h.ballTransform().pos.y);
+    }
+
+    CHECK(peak > 2.0f);                    // clears a standing keeper
+    CHECK(h.ballTransform().pos.x > 12.0f);  // ends up at the attacking end
+}
+
+TEST_CASE("chipping while charged lofts it higher") {
+    const auto peakOf = [](bool charged) {
+        Harness h;
+        REQUIRE(h.giveBallToPlayer());
+        if (charged) {
+            h.setInput(Vec2{}, bit(Button::Shoot));
+            h.run(40);
+            h.setInput(Vec2{}, bit(Button::Shoot) | bit(Button::Lob));
+            h.run(1);
+        } else {
+            h.setInput(Vec2{0.0f, 1.0f}, bit(Button::Lob));
+            h.run(2);
+        }
+        float peak = 0.0f;
+        h.setInput(Vec2{});
+        for (int i = 0; i < 200 && h.ball().mode == BallMode::ShotInFlight; ++i) {
+            h.run(1);
+            peak = std::max(peak, h.ballTransform().pos.y);
+        }
+        return peak;
+    };
+
+    CHECK(peakOf(true) > peakOf(false));
+}
+
+TEST_CASE("a lob still passes to a teammate who is in the aim cone") {
+    // The chip is the fallback, not a replacement: aiming at a teammate must
+    // still lob the ball to them.
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    EventCounter<OnPass> passes(h.world());
+
+    h.setInput(Vec2{0.4f, -0.9f}, bit(Button::Lob));
+    h.run(2);
+
+    CHECK(passes.count == 1);
+    CHECK(h.ball().mode == BallMode::PassInFlight);
+    CHECK(h.ball().intendedReceiver != kNoEntity);
+}
+
 TEST_CASE("a one-timer fires without trapping or charging") {
     // The finish Perfect Passes exist to set up. It has to bypass the normal
     // shot path: the receiver is either still waiting for the ball or inside the

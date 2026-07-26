@@ -136,8 +136,67 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
     const Vec3 aimDir =
         lengthSq(stick) > 0.01f ? stickToWorld(stick) : facingOf(*controller);
 
+    auto* charge = w.registry.try_get<CChargeMeter>(carrierEntity);
+
     const bool wantsPass = input->buffer.hasBufferedPress(Button::Pass);
     const bool wantsLob = input->buffer.hasBufferedPress(Button::Lob);
+
+    // The attacking goal. Team 0 attacks +x.
+    const float goalX = (team->team == 0) ? w.arena.halfExtents.x : -w.arena.halfExtents.x;
+
+    // --- lob shot (chip) ---------------------------------------------------
+    // Lob with no teammate to aim at, or lob while charging, chips the ball at
+    // goal instead of dumping it into space. Without this there is no way to
+    // loft a shot over a keeper at all, and "lob into empty space" is a far
+    // less useful thing for the button to do.
+    if (wantsLob) {
+        const EntityId lobTarget = resolvePassTarget(w, carrierEntity, origin, aimDir, team->team);
+        const bool chipping = (lobTarget == kNoEntity) || (charge && charge->charging);
+
+        if (chipping) {
+            input->buffer.consume(Button::Lob);
+
+            // Charge, if any, buys distance and pace on the chip rather than
+            // a flatter trajectory: a lob is defined by its arc.
+            const float chargeAmount = charge && charge->charging ? charge->charge : 0.0f;
+            if (charge) {
+                charge->charging = false;
+                charge->charge = 0.0f;
+                charge->heldTicks = 0;
+                charge->releasedThisTick = false;
+            }
+
+            Vec3 aimPos{goalX, 0.0f, 0.0f};
+            if (lengthSq(stick) > 0.01f) aimPos.z += stickToWorld(stick).x * 4.0f;
+
+            const float apex = t.lobApexHeight * (1.0f + chargeAmount * 0.5f);
+            const float flight = t.lobFlightSeconds * (1.0f - chargeAmount * 0.25f);
+
+            ball.trajectory = solveLob(origin, aimPos, apex, flight, t.radius);
+            ball.trajTick = 0;
+            ball.intendedReceiver = kNoEntity;
+            ball.carrier = kNoEntity;
+            ball.lastToucher = World::toId(carrierEntity);
+            ball.lastTouchTeam = team->team;
+            ball.captureCooldown = t.possessionCooldownTicks;
+            // A lob shot is a shot: the arc comes from the trajectory, the
+            // "this is aimed at the goal" comes from the ball mode. Keeping the
+            // two orthogonal is what lets a chip exist at all.
+            setBallMode(w, ball, BallMode::ShotInFlight);
+            ballTransform.pos = origin;
+
+            state->state = CharState::Lob;
+            state->ticksInState = 0;
+
+            const ShotKind kind = chargeAmount > 0.15f ? ShotKind::Charged : ShotKind::Normal;
+            if (chargeAmount > 0.0f) {
+                w.bus.emit(OnChargeRelease{World::toId(carrierEntity), chargeAmount});
+            }
+            w.bus.emit(OnShot{World::toId(carrierEntity), kind, chargeAmount, aimPos, ball.perfect});
+            ball.perfect = false;
+            return;
+        }
+    }
 
     if (wantsPass || wantsLob) {
         input->buffer.consume(wantsPass ? Button::Pass : Button::Lob);
@@ -191,7 +250,6 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
 
     // Shooting fires on release, which sysCharState flags for exactly one tick.
     // A tap is a release with near-zero charge, so there is no separate path.
-    auto* charge = w.registry.try_get<CChargeMeter>(carrierEntity);
     if (charge && charge->releasedThisTick) {
         charge->releasedThisTick = false;
         const float chargeAmount = charge->releasedCharge;
@@ -205,8 +263,6 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
             chargeAmount >= t.chargeSweetSpotLow && chargeAmount <= t.chargeSweetSpotHigh;
         if (sweet) speed *= t.chargeSweetSpotBonus;
 
-        // Aim at the opposing goal mouth: -x for team 1, +x for team 0.
-        const float goalX = (team->team == 0) ? w.arena.halfExtents.x : -w.arena.halfExtents.x;
         const Vec3 goalCentre{goalX, 1.0f, 0.0f};
         Vec3 aimPos = goalCentre;
         if (lengthSq(stick) > 0.01f) {

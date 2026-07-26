@@ -42,6 +42,11 @@ TickCount stateDuration(CharState state, const TuningTables& tuning) {
     }
 }
 
+Vec3 transformOf(const World& w, entt::entity e) {
+    if (const auto* t = w.registry.try_get<CTransform>(e)) return t->pos;
+    return Vec3{};
+}
+
 void enterState(CCharState& state, CharState next) {
     if (state.state == next) return;
     state.state = next;
@@ -134,6 +139,21 @@ void sysCharState(World& w) {
         const bool isCharging = charge && charge->charging;
         if (isCharging) enterState(state, CharState::Charge);
 
+        // --- receiving a pass -----------------------------------------------------
+        // A pass is solved to where the receiver stood when it was played, so a
+        // receiver who runs moves out of their own pass and it sails behind
+        // them. Auto-switch hands the player this character mid-flight, which
+        // makes that the natural thing to do — so the state pins them on the
+        // spot instead, and they stay where the ball is going.
+        const bool incomingPass = ball && ball->mode == BallMode::PassInFlight &&
+                                  ball->intendedReceiver == id;
+        if (incomingPass) {
+            enterState(state, CharState::Receiving);
+        } else if (state.state == CharState::Receiving) {
+            enterState(state, CharState::Idle);
+        }
+        const bool receiving = state.state == CharState::Receiving;
+
         // --- locomotion ---------------------------------------------------------
         const Vec2 stick = input.frame.move;
         const bool moving = lengthSq(stick) > 0.01f;
@@ -150,6 +170,8 @@ void sysCharState(World& w) {
             // half of the charge loop.
             if (carrying) targetSpeed *= tuning.movement.carrierSpeedScale;
             if (isCharging) targetSpeed *= tuning.movement.chargeSpeedScale;
+            // Zero by default: hold the spot the pass was aimed at.
+            if (receiving) targetSpeed *= tuning.movement.receivingMoveScale;
         }
 
         // stickToWorld encodes the fixed camera's orientation; see input.h.
@@ -163,16 +185,29 @@ void sysCharState(World& w) {
                                   ? desired
                                   : current + normalized(delta) * maxStep;
 
-        if (moving) {
-            // Turn toward travel at a bounded rate rather than snapping, so a
-            // reversal reads as a turn.
-            const float targetYaw = yawFromDirection(stickToWorld(stick));
+        // Turn toward travel at a bounded rate rather than snapping, so a
+        // reversal reads as a turn. While receiving, turn to meet the ball
+        // instead: the player is pinned but should still be facing the pass,
+        // which is also what makes the trap and any one-timer look right.
+        float targetYaw = controller.yaw;
+        bool wantsTurn = false;
+        if (receiving && w.registry.valid(w.ball)) {
+            const Vec3 toBall = w.registry.get<CTransform>(w.ball).pos - transformOf(w, entity);
+            if (lengthSq(Vec3{toBall.x, 0.0f, toBall.z}) > 1e-3f) {
+                targetYaw = yawFromDirection(Vec3{toBall.x, 0.0f, toBall.z});
+                wantsTurn = true;
+            }
+        } else if (moving) {
+            targetYaw = yawFromDirection(stickToWorld(stick));
+            wantsTurn = true;
+        }
+        if (wantsTurn) {
             const float maxTurn = tuning.movement.turnRateDegrees * (kPi / 180.0f) * kTickDtF;
             const float diff = angleDelta(controller.yaw, targetYaw);
             controller.yaw += clampf(diff, -maxTurn, maxTurn);
         }
 
-        if (!isCharging) {
+        if (!isCharging && !receiving) {
             if (moving) {
                 enterState(state, sprinting ? CharState::Sprint : CharState::Run);
             } else if (state.state == CharState::Run || state.state == CharState::Sprint) {

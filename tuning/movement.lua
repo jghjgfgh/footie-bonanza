@@ -28,6 +28,11 @@ return {
     -- charge risk/reward loop (DESIGN.md 4.4).
     charge_speed_scale = 0.40,
 
+    -- A pass is solved to where the receiver stood when it was played, so a
+    -- receiver who runs moves out of their own pass. 0 pins them in place while
+    -- the ball travels; raise it if holding still feels too rigid.
+    receiving_move_scale = 0.0,
+
     dodge_ticks = 18,
     dodge_speed = 14.0,
     dodge_iframes = 10,

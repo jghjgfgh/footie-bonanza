@@ -87,6 +87,10 @@ enum class CharState : std::uint8_t {
     FenceSlammed,
     GetUp,
     Celebrate,
+    // Appended rather than slotted next to Trapping on purpose: charState is
+    // serialised as an integer into snapshots and replays, so this enum is
+    // append-only for the same reason the event catalog is.
+    Receiving,   // a pass is on its way to this player; hold position for it
     Count,
 };
 

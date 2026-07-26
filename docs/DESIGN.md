@@ -356,11 +356,17 @@ Local multiplayer is first-class: 1–4 humans, any split across the two teams.
   | `Full` | As `OnPass`, plus switching to the best defensive candidate on losing possession. |
 
   **Switch at release, not at reception.** The handover happens when the pass is
-  launched, not when the ball arrives. Flight time is exactly when the receiver
-  needs to be moved — adjusting the run, squaring up for a first touch, choosing
-  the near or far post. Switching on arrival would hand over a character who is
-  already committed and make one-timers a reflex test instead of a positioning
-  one. The passer's character reverts to AI for the flight.
+  launched, not when the ball arrives. Switching on arrival would hand over a
+  character who is already committed and make one-timers a reflex test rather
+  than a readable action; switching early lets the player line the finish up and
+  have the shot button already held. The passer's character reverts to AI for
+  the flight.
+
+  The receiver does **not** become free to run. They enter `Receiving` (§4.2) and
+  hold the spot the pass was aimed at, because the trajectory was solved to where
+  they stood at release — a receiver who runs simply moves out of their own pass.
+  What the player gets during the flight is the finish: facing, aim, and a
+  one-timer press primed for the moment it lands.
 
   Rules that keep it from being annoying:
   - Only the *passer's own* cursor follows the ball. A teammate already claimed by
@@ -510,9 +516,10 @@ provides collide-and-slide vs arena geometry and other characters.
 | `Dodge` | dodge input in `Run/Sprint` | `Run` | 18-tick burst sidestep; grants `CIFrames` (10 ticks) vs tackles; carrier keeps ball |
 | `TackleLunge` | tackle input, no ball | `Recover` | 24 ticks: 6 windup, 8 active (hitbox), 10 recovery; commits to a direction |
 | `SlideTackle` | tackle held / sprint+tackle | `Recover` (whiff) or `GetUp` | Longer reach, longer whiff recovery (30 ticks), steals on contact |
+| `Receiving` | a pass is played to this player | `Trapping` / `Idle` | Holds position for the whole flight. A pass is solved to where the receiver stood at release, so a receiver who runs moves out of their own pass; movement is scaled by `receiving_move_scale` (0 by default). Turns to face the incoming ball, and may still fire a one-timer. |
 | `Trapping` | capture check passed | `Run` (carrying) | 6 ticks, magnetizes ball in |
 | `Pass` | pass tap (carrier) | `Run` | 8-tick anim-synced release; direction = stick w/ target snapping (§4.8 pass targeting) |
-| `Lob` | lob input (carrier) | `Run` | As `Pass`, ballistic solve |
+| `Lob` | lob input (carrier) | `Run` | As `Pass`, ballistic solve. With no teammate in the aim cone — or when pressed while charging — it becomes a **lob shot**: a chip at the goal, `ShotInFlight` rather than `PassInFlight`. Trajectory arc and ball mode are orthogonal, which is what lets one button serve both. |
 | `Charge` | hold shoot (carrier) | `Shoot` (release), interrupted by hit | Movement slows to 40%; meter per §4.4 |
 | `Shoot` | release in `Charge` / tap shoot | `Run` | 10-tick release; ball → `ShotInFlight` |
 | `SuperWindup` | full charge as captain | `SuperMeter` | Cinematic lock, hitstop world (§4.4) |

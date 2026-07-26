@@ -36,6 +36,12 @@ struct MovementTuning {
     float carrierSpeedScale = 0.92f;  // carrying the ball is slower than chasing it
     float chargeSpeedScale = 0.40f;   // charging is slow and therefore risky
 
+    // How much a player can move while a pass is travelling to them. Zero by
+    // default: a pass is solved to where the receiver stood when it was played,
+    // so a receiver who runs simply moves out of their own pass. Holding the
+    // spot is what makes the pass connect (DESIGN.md 3.6).
+    float receivingMoveScale = 0.0f;
+
     TickCount dodgeTicks = 18;
     float dodgeSpeed = 14.0f;
     TickCount dodgeIFrames = 10;

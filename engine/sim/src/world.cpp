@@ -28,6 +28,7 @@ const char* charStateName(CharState state) {
         case CharState::FenceSlammed: return "FenceSlammed";
         case CharState::GetUp:        return "GetUp";
         case CharState::Celebrate:    return "Celebrate";
+        case CharState::Receiving:    return "Receiving";
         case CharState::Count:        break;
     }
     return "?";

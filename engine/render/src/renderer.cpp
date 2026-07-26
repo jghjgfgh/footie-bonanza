@@ -242,7 +242,7 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         "move                WASD          L stick",
         "sprint              shift         RB",
         "pass                J             X / square",
-        "lob                 K             Y / triangle",
+        "lob pass / chip     K             Y / triangle",
         "shoot (hold=charge) space         A / cross",
         "dodge               ctrl          LB",
         "tackle   (phase 3)  L             B / circle",
