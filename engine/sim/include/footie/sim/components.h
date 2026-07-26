@@ -72,7 +72,7 @@ enum class CharState : std::uint8_t {
     Run,
     Sprint,
     Dodge,
-    TackleLunge,
+    TackleHeavy,
     SlideTackle,
     Trapping,
     Pass,

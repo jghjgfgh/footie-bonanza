@@ -23,7 +23,8 @@ constexpr GamepadBinding kGamepadBindings[] = {
     {Button::Pass,       GAMEPAD_BUTTON_RIGHT_FACE_LEFT},   // X / Square
     {Button::Lob,        GAMEPAD_BUTTON_RIGHT_FACE_UP},     // Y / Triangle
     {Button::Shoot,      GAMEPAD_BUTTON_RIGHT_FACE_DOWN},   // A / Cross
-    {Button::Tackle,     GAMEPAD_BUTTON_RIGHT_FACE_RIGHT},  // B / Circle
+    {Button::Tackle,     GAMEPAD_BUTTON_RIGHT_FACE_RIGHT},  // B / Circle — heavy
+    {Button::Slide,      GAMEPAD_BUTTON_LEFT_FACE_UP},      // d-pad up — light slide
     {Button::Dodge,      GAMEPAD_BUTTON_LEFT_TRIGGER_1},
     {Button::UseItem,    GAMEPAD_BUTTON_LEFT_FACE_DOWN},
     {Button::Switch,     GAMEPAD_BUTTON_LEFT_TRIGGER_2},
@@ -41,7 +42,8 @@ constexpr KeyBinding kKeyBindings[] = {
     {Button::Lob,        KEY_K},
     {Button::Shoot,      KEY_SPACE},
     {Button::LobShot,    KEY_I},
-    {Button::Tackle,     KEY_L},
+    {Button::Tackle,     KEY_L},       // heavy challenge
+    {Button::Slide,      KEY_O},       // light slide
     {Button::Dodge,      KEY_LEFT_CONTROL},
     {Button::UseItem,    KEY_E},
     {Button::Switch,     KEY_Q},

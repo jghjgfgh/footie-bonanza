@@ -35,9 +35,14 @@ enum class Button : std::uint32_t {
     // undiscoverable. Charges exactly like Shoot, so the two shot types differ
     // only in trajectory.
     LobShot    = 1u << 9,
+    // The light slide challenge, on its own button rather than sprint+Tackle.
+    // The two challenges do different jobs — one takes the ball, one flattens the
+    // player — so which you get cannot depend on whether you happened to be
+    // sprinting.
+    Slide      = 1u << 10,
 };
 
-inline constexpr int kButtonCount = 10;
+inline constexpr int kButtonCount = 11;
 
 constexpr std::uint32_t bit(Button b) { return static_cast<std::uint32_t>(b); }
 

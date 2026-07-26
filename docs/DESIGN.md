@@ -534,8 +534,8 @@ provides collide-and-slide vs arena geometry and other characters.
 | `Run` | stick input | `Sprint`, `Dodge`, `TackleLunge`, `SlideTackle`, `Pass`, `Shoot`, `Charge`, `Trapping` | Base locomotion; speed from `CStats.speed` |
 | `Sprint` | hold sprint w/ stamina | `Run` (release/empty), `Dodge` | Carrier sprints slower than chasers (rubber-band pressure, Strikers-style) |
 | `Dodge` | dodge input in `Run/Sprint` | `Run` | 18-tick burst sidestep; grants `CIFrames` (10 ticks) vs tackles; carrier keeps ball |
-| `TackleLunge` | tackle input, no ball | `Recover` | 24 ticks: 6 windup, 8 active (hitbox), 10 recovery; commits to a direction |
-| `SlideTackle` | tackle held / sprint+tackle | `Recover` (whiff) or `GetUp` | Longer reach, longer whiff recovery (30 ticks), steals on contact |
+| `TackleHeavy` | heavy input (L / B), no ball | `Recover` | 38 ticks: 8 windup, 8 active (hitbox), 22 recovery; lunges forward for 9 ticks at dodge speed then plants; always knocks the victim down, ball spills loose |
+| `SlideTackle` | slide input (O / d-pad up), no ball | `Recover` (whiff) or `GetUp` | Longer reach, travels throughout, steals the ball cleanly on contact and only staggers; 30-tick whiff recovery on the floor |
 | `Receiving` | a pass is played to this player | `Trapping` / `Idle` | Holds position for the whole flight. A pass is solved to where the receiver stood at release, so a receiver who runs moves out of their own pass; movement is scaled by `receiving_move_scale` (0 by default). Turns to face the incoming ball, and may still fire a one-timer. |
 | `Trapping` | capture check passed | `Run` (carrying) | 6 ticks, magnetizes ball in |
 | `Pass` | pass tap (carrier) | `Run` | 8-tick anim-synced release; direction = stick w/ target snapping (§4.8 pass targeting) |
@@ -570,10 +570,26 @@ snapshot.) Overlaps collect victims → sort by entity id → resolve each:
 
 - Victim has `CIFrames` → whiff (no event).
 - Victim dodging → `OnDodge` with `dodgedTackler`.
-- Victim is carrier → ball pops **loose** (`Free`, small upward impulse biased toward
-  the tackler; slide tackle instead grants direct steal → tackler `Trapping`).
-- Damage tier by move + `power` vs `defense` stats: **Soft** → `Stunned`; **Hard** →
-  `KnockedDown` + knockback arc away from tackler.
+- Outcome by **which challenge it was**, and nothing else:
+
+| | Heavy (`Button::Tackle`, L / B) | Light slide (`Button::Slide`, O / d-pad up) |
+|---|---|---|
+| victim | always `KnockedDown` + knockback arc away from the tackler | always `Stunned`, staggered where they stand |
+| ball | pops **loose** (`Free`, small upward impulse biased toward the tackler) into a scramble | **direct steal** → tackler `Trapping` |
+| approach | dodge-speed burst for `heavyLungeTicks`, then plants to swing; short reach | travels the whole way; longest reach |
+| whiff | long recovery, on your feet | longest recovery in the game, on the floor |
+
+Two moves for two jobs — take the ball, or take the player — so which one happens has
+to be a decision. It used to depend on a `power` vs `defense` comparison plus a
+sprint modifier, which meant the same button did different things to different players,
+neither outcome was something a player could set out to cause, and the choice was made
+by whether they happened to be holding sprint to close someone down. `hardHitPowerRatio`
+is gone with it.
+
+The heavy's launch is a burst rather than a shove carried through the whole swing: at
+constant speed it covered nearly three metres and still read as a step, because running
+is already 6–9 m/s. It is now dodge speed for the first nine ticks — about half a dodge's
+distance — and then the character plants.
 
 **Tackling a non-carrier hands the opposing team an item.** This is the original's
 substitute for a referee, and it is the thing that makes "no fouls" work: play is never
@@ -1494,4 +1510,6 @@ status. This is the primary mitigation for "ball feel is wrong" risk.
 | 32 | The super freeze is refreshed per tick, not applied once for the worst case | A single up-front freeze outlived the meter and covered the ball's flight, so the keeper could never contest a strike and the meter's grade changed nothing |
 | 33 | Pace and charge penalties are skipped for a super | They are constants for a super and together made every strike unsavable regardless of the meter — for a super the meter is the save model |
 | 34 | The HUD reads clicks from events and the cursor from the component | The meter component dies on the tick of the second click; the completed meter is only drawable from the event stream |
+| 35 | The tackle tier is the button, not the stats | Two moves that do opposite jobs must both be things a player can set out to do; a stat comparison made the same press mean different things against different opponents |
+| 36 | The light slide is the ball-winning tool, the heavy is the player-stopping one | Gives defending a real choice with a real cost on each side, and keeps a clean steal available without it also being a knockdown |
 | 24 | Perfect Pass = positional window + voice telegraph + one-timer finish (original SMS style), not the Wii sequel's ball-charge meter | Faithful to the GameCube original; a pass-count meter would double-count with the charge-shot system |

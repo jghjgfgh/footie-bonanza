@@ -60,9 +60,9 @@ struct Duel {
     CharState victimState() { return world().registry.get<CCharState>(victim).state; }
     CharState attackerState() { return world().registry.get<CCharState>(attacker).state; }
 
-    // Presses tackle (optionally sprinting, which slides) and lets it play out.
+    // Presses one of the two challenge buttons and lets it play out.
     void tackle(bool slide, TickCount settle = 6) {
-        setInput(Vec2{1.0f, 0.0f}, bit(Button::Tackle) | (slide ? bit(Button::Sprint) : 0u));
+        setInput(Vec2{1.0f, 0.0f}, bit(slide ? Button::Slide : Button::Tackle));
         run(1);
         setInput(Vec2{});
         run(settle);
@@ -112,7 +112,7 @@ TEST_CASE("a lunge tackle stuns a nearby opponent") {
     // Two events: the attempt, then the connection.
     CHECK(tackles.count >= 1);
     CHECK(tackles.last.hit);
-    CHECK(tackles.last.kind == TackleKind::Lunge);
+    CHECK(tackles.last.kind == TackleKind::Heavy);
     CHECK(d.world().registry.all_of<CStun>(d.victim));
 }
 
@@ -191,29 +191,35 @@ TEST_CASE("a lunge pops the ball loose instead of stealing it") {
     CHECK(ball.carrier == kNoEntity);
 }
 
-TEST_CASE("a hard tackle knocks down; a weak one only stuns") {
-    // Power against defense decides the tier.
+TEST_CASE("the button decides the tier, not the stats") {
+    // The two challenges are different moves. Which one lands used to depend on a
+    // power-against-defense comparison, so the same button did different things to
+    // different players and neither outcome was something you could set out to
+    // cause. Now a heavy always floors them and a slide never does — including
+    // when the stats say the opposite.
     {
-        Duel strong;
-        strong.world().registry.get<CStats>(strong.attacker).power = 10.0f;
-        strong.world().registry.get<CStats>(strong.victim).defense = 1.0f;
-        strong.tackle(/*slide=*/false, 8);
-        REQUIRE(strong.world().registry.all_of<CStun>(strong.victim));
-        CHECK(strong.world().registry.get<CStun>(strong.victim).kind == StunKind::Knockdown);
+        Duel weakHeavy;
+        weakHeavy.world().registry.get<CStats>(weakHeavy.attacker).power = 1.0f;
+        weakHeavy.world().registry.get<CStats>(weakHeavy.victim).defense = 10.0f;
+        weakHeavy.tackle(/*slide=*/false, 8);
+        REQUIRE(weakHeavy.world().registry.all_of<CStun>(weakHeavy.victim));
+        CHECK(weakHeavy.world().registry.get<CStun>(weakHeavy.victim).kind ==
+              StunKind::Knockdown);
     }
     {
-        Duel weak;
-        weak.world().registry.get<CStats>(weak.attacker).power = 1.0f;
-        weak.world().registry.get<CStats>(weak.victim).defense = 10.0f;
-        weak.tackle(/*slide=*/false, 8);
-        REQUIRE(weak.world().registry.all_of<CStun>(weak.victim));
-        CHECK(weak.world().registry.get<CStun>(weak.victim).kind == StunKind::Soft);
+        Duel strongSlide;
+        strongSlide.world().registry.get<CStats>(strongSlide.attacker).power = 10.0f;
+        strongSlide.world().registry.get<CStats>(strongSlide.victim).defense = 1.0f;
+        strongSlide.tackle(/*slide=*/true, 8);
+        REQUIRE(strongSlide.world().registry.all_of<CStun>(strongSlide.victim));
+        CHECK(strongSlide.world().registry.get<CStun>(strongSlide.victim).kind == StunKind::Soft);
     }
 }
 
-TEST_CASE("interrupting a charge is always a hard hit") {
-    // Charging is slow and vulnerable, and this is why: even a weak challenge
-    // that would normally only flinch its target knocks a charging player down.
+TEST_CASE("a heavy is the answer to a player charging a shot") {
+    // Charging is slow and vulnerable, and this is why. It no longer takes a stat
+    // advantage: the heavy is the move that floors people, and stopping a charge
+    // is what it is for.
     Duel d;
     REQUIRE(d.giveBallToVictim());
 
@@ -265,7 +271,7 @@ TEST_CASE("hitstop expires rather than freezing the match forever") {
     CHECK_FALSE(d.world().registry.all_of<CHitstop>(d.victim));
 }
 
-TEST_CASE("a whiffed slide is punished far harder than a whiffed lunge") {
+TEST_CASE("a whiffed slide is punished far harder than a whiffed heavy") {
     // The entire cost model: no fouls, so a bad challenge costs time.
     const auto recoveryTicks = [](bool slide) {
         Duel d(/*gap=*/8.0f);  // out of range, so it whiffs
@@ -273,7 +279,7 @@ TEST_CASE("a whiffed slide is punished far harder than a whiffed lunge") {
         int ticks = 0;
         for (; ticks < 200; ++ticks) {
             const CharState state = d.attackerState();
-            if (state != CharState::TackleLunge && state != CharState::SlideTackle &&
+            if (state != CharState::TackleHeavy && state != CharState::SlideTackle &&
                 state != CharState::Recover) {
                 break;
             }
@@ -611,7 +617,7 @@ bool isDown(CharState state) {
 // is what the tackler actually buys. Counted from the tick the hit lands rather
 // than from the button press, since the windup is the tackler's cost, not theirs.
 TickCount ticksDown(Duel& duel, bool slide, TickCount limit = 400) {
-    duel.setInput(Vec2{1.0f, 0.0f}, bit(Button::Tackle) | (slide ? bit(Button::Sprint) : 0u));
+    duel.setInput(Vec2{1.0f, 0.0f}, bit(slide ? Button::Slide : Button::Tackle));
     duel.run(1);
     duel.setInput(Vec2{});
 
@@ -632,32 +638,127 @@ TickCount ticksDown(Duel& duel, bool slide, TickCount limit = 400) {
 
 }  // namespace
 
-TEST_CASE("a hard challenge leaves the victim down for well over a second") {
+TEST_CASE("a heavy challenge leaves the victim down for well over a second") {
     Duel duel{1.0f};
-    const TickCount down = ticksDown(duel, /*slide=*/true);  // a slide always hits hard
+    const TickCount down = ticksDown(duel, /*slide=*/false);  // the heavy always floors them
     CAPTURE(down);
     CHECK(down > 90);   // 1.5s at 60Hz
     CHECK(down < 240);  // and not so long it stops being a game
 }
 
-TEST_CASE("even a glancing challenge is felt") {
-    // Equal stats and no slide, so this is the soft tier — the cheapest hit in the
-    // game, and it still has to cost the victim something.
+TEST_CASE("even a light slide is felt") {
+    // The slide is the soft tier — it takes the ball rather than the player — and
+    // it still has to cost the victim something.
     Duel duel{1.0f};
-    const TickCount down = ticksDown(duel, /*slide=*/false);
+    const TickCount down = ticksDown(duel, /*slide=*/true);
     CAPTURE(down);
     CHECK(down > 45);
     CHECK(down < 150);
 }
 
-TEST_CASE("a hard challenge costs the victim more than a soft one") {
+TEST_CASE("a heavy costs the victim far more than a slide") {
     Duel hard{1.0f};
-    const TickCount hardDown = ticksDown(hard, /*slide=*/true);
+    const TickCount hardDown = ticksDown(hard, /*slide=*/false);
 
     Duel soft{1.0f};
-    const TickCount softDown = ticksDown(soft, /*slide=*/false);
+    const TickCount softDown = ticksDown(soft, /*slide=*/true);
 
     CAPTURE(hardDown);
     CAPTURE(softDown);
     CHECK(hardDown > softDown + 30);
+}
+
+// --- two challenges, two jobs -------------------------------------------------
+
+TEST_CASE("a light slide takes the ball; a heavy spills it") {
+    // The whole reason for two buttons. A slide is how you win possession; a heavy
+    // is how you stop someone, and it leaves the ball to be fought over.
+    {
+        Duel slide;
+        REQUIRE(slide.giveBallToVictim());
+        slide.tackle(/*slide=*/true, 10);
+
+        const auto& ball = slide.world().registry.get<CBall>(slide.ball);
+        CHECK(ball.mode == BallMode::Carried);
+        CHECK(ball.carrier == World::toId(slide.attacker));
+        CHECK(slide.world().registry.get<CStun>(slide.victim).kind == StunKind::Soft);
+    }
+    {
+        Duel heavy;
+        REQUIRE(heavy.giveBallToVictim());
+        heavy.tackle(/*slide=*/false, 10);
+
+        const auto& ball = heavy.world().registry.get<CBall>(heavy.ball);
+        CHECK(ball.mode == BallMode::Free);
+        CHECK(ball.carrier == kNoEntity);
+        CHECK(heavy.world().registry.get<CStun>(heavy.victim).kind == StunKind::Knockdown);
+    }
+}
+
+TEST_CASE("sprinting no longer decides which challenge you get") {
+    // It used to: sprint + tackle slid. Two moves that do opposite jobs cannot be
+    // selected by a modifier held for an unrelated reason — you sprint to close
+    // people down, which is exactly when you want the choice.
+    //
+    // No ball here on purpose. Sprinting into a carrier steals it by contact
+    // (§4.3.2b), and the lunge itself is fast enough to trigger that, which would
+    // resolve the possession before the challenge ever landed and tell us nothing
+    // about which challenge it was.
+    Duel duel{1.0f};
+
+    duel.setInput(Vec2{1.0f, 0.0f}, bit(Button::Tackle) | bit(Button::Sprint));
+    duel.run(1);
+    CHECK(duel.attackerState() == CharState::TackleHeavy);
+
+    duel.setInput(Vec2{});
+    duel.run(14);
+    REQUIRE(duel.world().registry.all_of<CStun>(duel.victim));
+    CHECK(duel.world().registry.get<CStun>(duel.victim).kind == StunKind::Knockdown);
+}
+
+TEST_CASE("the heavy launches forward, about half a dodge") {
+    // "Push me forward first, like a dodge but less": the burst is the commitment,
+    // and it has to be visibly faster than running or it reads as a step. Measured
+    // with no stick input, so all of it comes from the move itself.
+    const auto travel = [](Button button) {
+        Duel duel{20.0f};  // nobody to hit; this is about the movement
+        const Vec3 start = duel.world().registry.get<CTransform>(duel.attacker).pos;
+        duel.setInput(Vec2{}, bit(button));
+        duel.run(1);
+        duel.setInput(Vec2{});
+        duel.run(60);
+        return distance(start, duel.world().registry.get<CTransform>(duel.attacker).pos);
+    };
+
+    const float heavy = travel(Button::Tackle);
+    const float dodge = travel(Button::Dodge);
+    CAPTURE(heavy);
+    CAPTURE(dodge);
+
+    CHECK(heavy > 1.5f);
+    CHECK(heavy < dodge * 0.6f);
+    CHECK(heavy > dodge * 0.25f);
+}
+
+TEST_CASE("the heavy plants after its lunge instead of shoving all the way through") {
+    // The burst is up front. Carrying it through the whole swing is what made a
+    // three-metre move feel like a step: it never outpaced a run.
+    Duel duel{20.0f};
+    duel.setInput(Vec2{}, bit(Button::Tackle));
+    duel.run(1);
+    duel.setInput(Vec2{});
+
+    const CombatTuning& ct = duel.world().tuning.combat;
+    duel.run(ct.heavyLungeTicks - 2);
+    const float duringLunge =
+        length(duel.world().registry.get<CCharController>(duel.attacker).velocity);
+
+    duel.run(4);
+    const float afterLunge =
+        length(duel.world().registry.get<CCharController>(duel.attacker).velocity);
+
+    CAPTURE(duringLunge);
+    CAPTURE(afterLunge);
+    CHECK(duringLunge > duel.world().tuning.movement.sprintSpeed);
+    CHECK(afterLunge < 0.01f);
 }

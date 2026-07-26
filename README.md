@@ -67,8 +67,8 @@ player slot; the press-to-join flow lands in Phase 4):
 | Pass / Lob | J / K | X / Y |
 | Shoot (hold to charge) | space | A |
 | Dodge | ctrl | LB |
-| Tackle | L | B / circle |
-| Slide tackle | sprint + tackle | RB + B |
+| Heavy tackle | L | B / circle |
+| Slide tackle | O | d-pad up |
 | Use item *(Phase 6)* | E | d-pad down |
 | Switch player | Q | LT |
 | Call keeper *(Phase 4)* | R | start |
@@ -83,6 +83,18 @@ player slot; the press-to-join flow lands in Phase 4):
 
 The controls panel is shown in-game by default (F2 to hide). Actions marked with a
 phase are bound but not implemented yet.
+
+**Two challenges.** They are different moves, not degrees of the same one, and which
+one you get is the button you press — not your stats and not whether you were sprinting.
+
+- **Heavy (L)** always knocks the victim down, for about two seconds, and the ball
+  spills loose into a scramble. It launches you forward first, roughly half a dodge, and
+  then plants for the swing. Short reach and a long recovery: this is the committed read,
+  and the answer to a captain charging a Super Strike.
+- **Slide (O)** takes the ball cleanly off the carrier and only staggers them. It reaches
+  further and closes faster, and a miss leaves you on the floor while play carries on.
+
+Either one against a player who is *not* carrying still hands the opposing team an item.
 
 **Sprinting.** Sprinting is also how you win the ball back without committing to a
 tackle: run into an opponent who is carrying at full pace and the ball comes loose to

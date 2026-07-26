@@ -431,10 +431,14 @@ void sysAI(World& w) {
                     // mashing challenges until one lands.
                     const AIDifficulty& diff = w.difficulty();
                     if (diff.allowTackle && range < 1.7f && brain.actionCooldown == 0) {
-                        frame.held |= bit(Button::Tackle);
-                        // Sprinting into a challenge slides; only commit to that
-                        // from a distance, since a whiffed slide is expensive.
-                        if (range > 1.3f) frame.held |= bit(Button::Sprint);
+                        // Two challenges, picked for the job. A player charging a
+                        // shot has to be put on the floor, and so does one close
+                        // enough that the slide's reach is wasted; otherwise slide,
+                        // because winning the ball cleanly beats a scramble.
+                        const auto* victimCharge = w.registry.try_get<CChargeMeter>(target);
+                        const bool putDown =
+                            (victimCharge && victimCharge->charging) || range < 1.15f;
+                        frame.held |= bit(putDown ? Button::Tackle : Button::Slide);
                         brain.actionCooldown = diff.tackleCooldownTicks;
                     }
                 }

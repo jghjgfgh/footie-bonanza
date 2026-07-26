@@ -27,7 +27,7 @@ bool isCommitted(CharState state) {
         case CharState::Lob:
         case CharState::Shoot:
         case CharState::Trapping:
-        case CharState::TackleLunge:
+        case CharState::TackleHeavy:
         case CharState::SlideTackle:
         case CharState::Recover:
         case CharState::GetUp:
@@ -55,8 +55,8 @@ TickCount stateDuration(CharState state, const TuningTables& tuning) {
         case CharState::Lob:         return 8;
         case CharState::Shoot:       return 10;
         case CharState::Trapping:    return tuning.ball.trappingTicks;
-        case CharState::TackleLunge: return tuning.combat.lungeWindupTicks +
-                                            tuning.combat.lungeActiveTicks;
+        case CharState::TackleHeavy: return tuning.combat.heavyWindupTicks +
+                                            tuning.combat.heavyActiveTicks;
         case CharState::SlideTackle: return tuning.combat.slideWindupTicks +
                                             tuning.combat.slideActiveTicks;
         case CharState::Recover:     return 0;  // set from the tackle that caused it
@@ -265,11 +265,13 @@ void sysCharState(World& w) {
                                            ? state.stateArg
                                            : stateDuration(state.state, tuning);
             if (state.ticksInState < duration) {
-                // A tackle and a dodge keep their committed momentum; the rest
-                // plant the character.
-                const bool keepsMomentum = state.state == CharState::Dodge ||
-                                           state.state == CharState::TackleLunge ||
-                                           state.state == CharState::SlideTackle;
+                // A dodge and a slide carry their momentum the whole way: both are
+                // travelling moves. A heavy lunges and then plants — the burst is
+                // the commitment, the swing happens where it lands.
+                const bool keepsMomentum =
+                    state.state == CharState::Dodge || state.state == CharState::SlideTackle ||
+                    (state.state == CharState::TackleHeavy &&
+                     state.ticksInState < tuning.combat.heavyLungeTicks);
                 if (!keepsMomentum) controller.velocity = Vec3{};
                 continue;
             }
@@ -442,30 +444,37 @@ void sysCharState(World& w) {
         // set, which is what makes a dodge feel directed rather than arbitrary.
         // --- tackling -------------------------------------------------------------
         // Only meaningful without the ball: dispossessing the carrier is the
-        // point. Slide is the committed version — more reach, far worse whiff.
-        if (input.buffer.hasBufferedPress(Button::Tackle) && !carrying && !receiving) {
+        // point. Two challenges on two buttons, doing two different jobs — a light
+        // slide takes the ball, a heavy takes the player — so which one happens is
+        // a decision the player makes rather than a side effect of whether they
+        // were holding sprint.
+        const bool slidePressed = input.buffer.hasBufferedPress(Button::Slide);
+        const bool heavyPressed = input.buffer.hasBufferedPress(Button::Tackle);
+        if ((slidePressed || heavyPressed) && !carrying && !receiving) {
+            input.buffer.consume(Button::Slide);
             input.buffer.consume(Button::Tackle);
             const CombatTuning& ct = tuning.combat;
-            // Sprinting into a challenge slides; a standing challenge lunges.
-            const bool slide = input.frame.isHeld(Button::Sprint);
+            // Both at once resolves to the slide: it is the one with a windup
+            // short enough that the press was probably meant for it.
+            const bool slide = slidePressed;
 
             CTackle tackle;
             tackle.slide = slide;
-            tackle.windup = slide ? ct.slideWindupTicks : ct.lungeWindupTicks;
-            tackle.active = slide ? ct.slideActiveTicks : ct.lungeActiveTicks;
-            tackle.recover = slide ? ct.slideRecoverTicks : ct.lungeRecoverTicks;
-            tackle.reach = slide ? ct.slideReach : ct.lungeReach;
+            tackle.windup = slide ? ct.slideWindupTicks : ct.heavyWindupTicks;
+            tackle.active = slide ? ct.slideActiveTicks : ct.heavyActiveTicks;
+            tackle.recover = slide ? ct.slideRecoverTicks : ct.heavyRecoverTicks;
+            tackle.reach = slide ? ct.slideReach : ct.heavyReach;
             w.registry.emplace_or_replace<CTackle>(entity, tackle);
 
             // Commits to the direction it started in — that commitment is what
             // makes a dodge able to beat it.
             const Vec3 dir = moving ? normalized(stickToWorld(stick)) : facingOfController;
-            controller.velocity = dir * (slide ? ct.slideSpeed : ct.lungeSpeed);
+            controller.velocity = dir * (slide ? ct.slideSpeed : ct.heavySpeed);
             controller.yaw = yawFromDirection(dir);
 
-            enterState(state, slide ? CharState::SlideTackle : CharState::TackleLunge);
+            enterState(state, slide ? CharState::SlideTackle : CharState::TackleHeavy);
             w.bus.emit(OnTackle{id, kNoEntity,
-                                slide ? TackleKind::Slide : TackleKind::Lunge, false});
+                                slide ? TackleKind::Slide : TackleKind::Heavy, false});
             continue;
         }
 

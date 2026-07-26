@@ -112,26 +112,32 @@ struct BallTuning {
 // fouls — there are none — so the frame counts here are the whole risk/reward
 // balance of committing to a challenge.
 struct CombatTuning {
-    // Lunge: quick, short reach, cheap to whiff.
-    TickCount lungeWindupTicks = 6;
-    TickCount lungeActiveTicks = 8;
-    TickCount lungeRecoverTicks = 10;
-    float lungeSpeed = 11.0f;
-    float lungeReach = 1.15f;
+    // Two challenges that do different jobs, chosen by which button you press
+    // rather than by stats or by whether you happened to be sprinting.
+    //
+    // Heavy: always a knockdown, and the ball spills into a scramble rather than
+    // arriving at your feet. Short reach and a long recovery, so it is the
+    // committed read — including the answer to a charging captain.
+    TickCount heavyWindupTicks = 8;
+    TickCount heavyActiveTicks = 8;
+    TickCount heavyRecoverTicks = 22;
+    // A dodge-speed burst up front rather than a constant shove through the whole
+    // swing. At 11 m/s spread over the move it covered nearly three metres and
+    // still read as a step, because a running player is already doing 6-9; the
+    // launch has to be visibly faster than running to read as a lunge at all.
+    // Roughly half a dodge in distance, then the character plants for the swing.
+    float heavySpeed = 14.0f;
+    TickCount heavyLungeTicks = 9;
+    float heavyReach = 1.15f;
 
-    // Slide: longer reach and steals cleanly, but a whiff leaves you on the
-    // floor for a long time.
+    // Light slide: takes the ball cleanly if it connects, and only staggers the
+    // victim. Longer reach and a faster approach, paid for with the worst whiff
+    // in the game — you are on the floor while play carries on.
     TickCount slideWindupTicks = 3;
     TickCount slideActiveTicks = 14;
     TickCount slideRecoverTicks = 30;
     float slideSpeed = 14.5f;
     float slideReach = 1.6f;
-
-    // A challenge is "hard" when the tackler's power sufficiently outweighs the
-    // victim's defense, or when the victim was charging a shot — interrupting a
-    // charge is meant to be brutal, since charging is the risk half of the
-    // charge/reward loop.
-    float hardHitPowerRatio = 1.25f;
     // Long enough that a landed challenge is worth making. At 22/50 a knockdown
     // was over in under a second including getting up, which read as a flinch
     // rather than a hit — and a tackle that costs the victim almost nothing makes

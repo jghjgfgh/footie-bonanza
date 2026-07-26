@@ -13,7 +13,7 @@ const char* charStateName(CharState state) {
         case CharState::Run:          return "Run";
         case CharState::Sprint:       return "Sprint";
         case CharState::Dodge:        return "Dodge";
-        case CharState::TackleLunge:  return "TackleLunge";
+        case CharState::TackleHeavy:  return "TackleHeavy";
         case CharState::SlideTackle:  return "SlideTackle";
         case CharState::Trapping:     return "Trapping";
         case CharState::Pass:         return "Pass";

@@ -365,7 +365,7 @@ void sysKeeper(World& w) {
                     keeper.hasDecision = false;
                     enterState(keeper, KeeperState::Smothering);
 
-                    w.bus.emit(OnTackle{keeperId, World::toId(carrier), TackleKind::Slide, true});
+                    w.bus.emit(OnTackle{keeperId, World::toId(carrier), TackleKind::Heavy, true});
                     w.bus.emit(OnKnockdown{World::toId(carrier), keeperId, kNoContent,
                                            t.smotherStunTicks});
                     w.bus.emit(OnBallTouch{keeperId, previous, BallMode::Carried});

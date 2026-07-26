@@ -201,22 +201,15 @@ void sysCombat(World& w) {
 
         tackle->hasHit = true;
 
-        const auto* tacklerStats = w.registry.try_get<CStats>(hit.tackler);
-        const auto* victimStats = w.registry.try_get<CStats>(hit.victim);
-        const float power = tacklerStats ? tacklerStats->power : 5.0f;
-        const float defense = victimStats ? victimStats->defense : 5.0f;
-
-        const bool victimCharging = [&] {
-            const auto* charge = w.registry.try_get<CChargeMeter>(hit.victim);
-            return charge && charge->charging;
-        }();
         const bool victimCarrying = ball && ball->mode == BallMode::Carried &&
                                     ball->carrier == hit.victimId;
 
-        // Hard when power outweighs defense, on a slide, or when it interrupts a
-        // charge. That last one is the point of charging being slow: the punish
-        // has to be worth the read.
-        const bool hard = hit.slide || victimCharging || (power >= defense * t.hardHitPowerRatio);
+        // Which challenge it was decides what it does, full stop. A heavy always
+        // knocks the victim down; a light slide always only staggers them and
+        // takes the ball. Previously this was a stat comparison, which meant the
+        // same button did different things to different players and neither
+        // outcome was something you could set out to cause.
+        const bool hard = !hit.slide;
 
         Vec3 away{1.0f, 0.0f, 0.0f};
         const auto* tacklerTransform = w.registry.try_get<CTransform>(hit.tackler);
@@ -258,7 +251,7 @@ void sysCombat(World& w) {
         }
 
         w.bus.emit(OnTackle{hit.tacklerId, hit.victimId,
-                            hit.slide ? TackleKind::Slide : TackleKind::Lunge, true});
+                            hit.slide ? TackleKind::Slide : TackleKind::Heavy, true});
         if (hard) {
             w.bus.emit(OnKnockdown{hit.victimId, hit.tacklerId, kNoContent,
                                    hard ? t.knockdownTicks : t.softStunTicks});

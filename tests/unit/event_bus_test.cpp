@@ -137,7 +137,7 @@ TEST_CASE("frame events accumulate across several ticks and drain once") {
 
     for (int tick = 0; tick < 3; ++tick) {
         bus.setCurrentTick(static_cast<Tick>(tick));
-        bus.emit(OnTackle{1, 2, TackleKind::Lunge, true});
+        bus.emit(OnTackle{1, 2, TackleKind::Heavy, true});
         bus.dispatchSim();
     }
 

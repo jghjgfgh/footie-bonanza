@@ -108,11 +108,12 @@ bool readBool(lua_State* L, const char* key, bool& out) {
 }
 
 void readCombat(lua_State* L, CombatTuning& t) {
-    readTicks(L, "lunge_windup_ticks", t.lungeWindupTicks);
-    readTicks(L, "lunge_active_ticks", t.lungeActiveTicks);
-    readTicks(L, "lunge_recover_ticks", t.lungeRecoverTicks);
-    readFloat(L, "lunge_speed", t.lungeSpeed);
-    readFloat(L, "lunge_reach", t.lungeReach);
+    readTicks(L, "heavy_windup_ticks", t.heavyWindupTicks);
+    readTicks(L, "heavy_active_ticks", t.heavyActiveTicks);
+    readTicks(L, "heavy_recover_ticks", t.heavyRecoverTicks);
+    readFloat(L, "heavy_speed", t.heavySpeed);
+    readTicks(L, "heavy_lunge_ticks", t.heavyLungeTicks);
+    readFloat(L, "heavy_reach", t.heavyReach);
 
     readTicks(L, "slide_windup_ticks", t.slideWindupTicks);
     readTicks(L, "slide_active_ticks", t.slideActiveTicks);
@@ -120,7 +121,6 @@ void readCombat(lua_State* L, CombatTuning& t) {
     readFloat(L, "slide_speed", t.slideSpeed);
     readFloat(L, "slide_reach", t.slideReach);
 
-    readFloat(L, "hard_hit_power_ratio", t.hardHitPowerRatio);
     readTicks(L, "soft_stun_ticks", t.softStunTicks);
     readTicks(L, "knockdown_ticks", t.knockdownTicks);
     readTicks(L, "fence_slam_stun_ticks", t.fenceSlamStunTicks);

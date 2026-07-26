@@ -4,27 +4,33 @@
 -- counts are the entire risk/reward balance of committing to a challenge: a
 -- whiffed slide should hurt because you are on the floor, not because a referee
 -- said so.
+--
+-- Two challenges, on two buttons, doing two jobs. Which one you get is the button
+-- you pressed — not your stats, and not whether you were sprinting.
 
 return {
-    -- Lunge: quick, short reach, cheap to miss.
-    lunge_windup_ticks = 6,
-    lunge_active_ticks = 8,
-    lunge_recover_ticks = 10,
-    lunge_speed = 11.0,
-    lunge_reach = 1.15,
+    -- Heavy (L / B): always knocks the victim down, and the ball spills loose
+    -- into a scramble rather than arriving at your feet. Short reach and a long
+    -- recovery: this is the committed read, and the answer to a charging captain.
+    heavy_windup_ticks = 8,
+    heavy_active_ticks = 8,
+    heavy_recover_ticks = 22,
+    -- The launch is a burst, not a shove: dodge speed for the first few ticks and
+    -- then the character plants to swing. At 11 m/s spread across the whole move
+    -- it covered nearly three metres and still felt like a step, because running
+    -- is already 6-9 m/s. This is about half a dodge's distance, up front.
+    heavy_speed = 14.0,
+    heavy_lunge_ticks = 9,
+    heavy_reach = 1.15,
 
-    -- Slide: reaches further and steals the ball outright, but a miss leaves you
-    -- grounded long enough for the carrier to be gone.
+    -- Light slide (O / d-pad up): takes the ball cleanly if it connects, and only
+    -- staggers the victim. Reaches further and closes faster, paid for with the
+    -- worst whiff in the game — you are on the floor while play carries on.
     slide_windup_ticks = 3,
     slide_active_ticks = 14,
     slide_recover_ticks = 30,
     slide_speed = 14.5,
     slide_reach = 1.6,
-
-    -- A challenge lands "hard" when power sufficiently outweighs defense, or
-    -- when the victim was charging a shot. Interrupting a charge is deliberately
-    -- brutal: charging is slow and vulnerable, and that has to be why.
-    hard_hit_power_ratio = 1.25,
     -- How long a challenge takes the victim out of the game. These were 22 and 50,
     -- which including the get-up was under a second even for a knockdown: it read
     -- as a flinch, and a tackle whose victim barely loses anything is not worth

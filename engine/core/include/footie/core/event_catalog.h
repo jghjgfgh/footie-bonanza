@@ -42,7 +42,9 @@ enum class ShotKind : std::uint8_t { Normal, Charged, Super, OneTimer };
 
 enum class PassKind : std::uint8_t { Ground, Lob };
 
-enum class TackleKind : std::uint8_t { Lunge, Slide };
+// Which challenge was made. They are different moves, not degrees of the same
+// one: a slide takes the ball, a heavy takes the player.
+enum class TackleKind : std::uint8_t { Heavy, Slide };
 
 enum class StunKind : std::uint8_t { Soft, Knockdown, FenceSlam };
 
@@ -173,7 +175,7 @@ struct OnSuperStrikeMeter {
 struct OnTackle {
     EntityId tackler = kNoEntity;
     EntityId victim = kNoEntity;
-    TackleKind kind = TackleKind::Lunge;
+    TackleKind kind = TackleKind::Heavy;
     bool hit = false;
 };
 
