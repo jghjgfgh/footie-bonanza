@@ -27,7 +27,11 @@ struct Duel {
         w.initPhysics();
         attacker = spawnCharacter(w, 0, Vec3{0.0f, 0.0f, 0.0f}, 0, Role::Mid);
         victim = spawnCharacter(w, kNoHumanSlot, Vec3{gap, 0.0f, 0.0f}, 1, Role::Mid);
-        ball = spawnBall(w, Vec3{40.0f, w.tuning.ball.radius, 40.0f});  // parked away
+        // Parked in a far corner but still *inside* the arena: putting it
+        // outside trips the ball-escape safety net every tick, and a warning
+        // that always fires is a warning nobody reads.
+        ball = spawnBall(w, Vec3{w.arena.halfExtents.x - 2.0f, w.tuning.ball.radius,
+                                 w.arena.halfExtents.z - 2.0f});
 
         // Attacker faces +x, toward the victim. The victim faces the same way,
         // i.e. away from the attacker, so the ball can be placed in front of them

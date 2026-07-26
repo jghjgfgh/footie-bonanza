@@ -256,12 +256,44 @@ struct KeeperTuning {
     float smotherKnockbackSpeed = 8.0f;
 };
 
+// Match camera (DESIGN.md 5.1). Pure feel, so it is hot-reloadable like the
+// ball: framing is something you judge by looking at it, not by reasoning.
+struct CameraTuning {
+    float pitchDegrees = 36.0f;
+    float fovY = 45.0f;
+
+    float margin = 1.25f;
+    float minDistance = 26.0f;
+    float maxDistance = 52.0f;
+
+    // Time to close most of the gap. Position tracks faster than zoom: a camera
+    // that lags the ball reads as broken, while a zoom that lags reads as
+    // deliberate.
+    float positionSmoothing = 0.18f;
+    float zoomSmoothing = 0.45f;
+
+    // Seconds of ball velocity to lead by, so a shot does not outrun the frame.
+    float lookAhead = 0.35f;
+
+    // Players within this of the ball are kept on screen too. Without it the
+    // camera frames only the ball and whoever is on it, and the teammate you
+    // want to pass to is off the edge of the screen.
+    float includePlayersWithin = 17.0f;
+
+    // How far the look-at may stray from the centre, as a fraction of the
+    // arena. Stops the camera drifting off the end of the pitch and showing
+    // mostly empty space when play reaches a corner.
+    float targetClampX = 0.55f;
+    float targetClampZ = 0.35f;
+};
+
 struct TuningTables {
     MovementTuning movement;
     BallTuning ball;
     CombatTuning combat;
     RulesTuning rules;
     KeeperTuning keeper;
+    CameraTuning camera;
 };
 
 // Loads and watches tuning/*.lua. One instance is owned by the host; the

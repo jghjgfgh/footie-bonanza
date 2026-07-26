@@ -156,6 +156,11 @@ int main(int argc, char** argv) {
             fb::logInfo("auto-switch mode -> {}", static_cast<int>(mode));
         }
 
+        // Slow motion is applied here, in the outer loop, never inside the
+        // simulation: it changes how much real time feeds the accumulator, so
+        // the tick sequence is untouched and a replay still holds.
+        timestep.setTimeScale(renderer.timeScale());
+
         const fb::FixedTimestep::Step step = timestep.advance(realDt);
         for (int i = 0; i < step.ticks; ++i) {
             sim.tick();

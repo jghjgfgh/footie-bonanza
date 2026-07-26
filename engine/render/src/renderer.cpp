@@ -43,6 +43,10 @@ Color teamColor(TeamId team) {
 
 }  // namespace
 
+double Renderer::timeScale() const {
+    return slowMoRemaining_ > 0.0f ? static_cast<double>(slowMoScale_) : 1.0;
+}
+
 void Renderer::subscribeJuice(World& world) {
     // Presentation lane only. The simulation has already decided what happened;
     // this decides how it feels, and cannot alter the outcome.
@@ -55,6 +59,39 @@ void Renderer::subscribeJuice(World& world) {
     world.bus.subscribePresentation<OnFenceSlam>([this](const OnFenceSlam&) {
         // The biggest hit in the game gets the biggest shake.
         trauma_ = std::min(1.0f, trauma_ + 0.8f);
+    });
+    // Slow motion on the shots that are meant to feel like events. Deliberately
+    // not on ordinary passes or taps, or it stops reading as emphasis.
+    world.bus.subscribePresentation<OnShot>([this](const OnShot& e) {
+        if (e.kind == ShotKind::Super) {
+            slowMoRemaining_ = 1.1f;
+            slowMoScale_ = 0.25f;
+        } else if (e.kind == ShotKind::OneTimer && e.perfect) {
+            slowMoRemaining_ = 0.45f;
+            slowMoScale_ = 0.4f;
+        } else if (e.kind == ShotKind::Charged && e.charge > 0.75f) {
+            slowMoRemaining_ = 0.3f;
+            slowMoScale_ = 0.55f;
+        }
+    });
+    world.bus.subscribePresentation<OnGoal>([this](const OnGoal&) {
+        trauma_ = 1.0f;
+        flashRemaining_ = 0.35f;
+        flashR_ = 255; flashG_ = 240; flashB_ = 190;
+        // A goal ends the phase anyway, so the dip is pure punctuation.
+        slowMoRemaining_ = 0.5f;
+        slowMoScale_ = 0.45f;
+    });
+    world.bus.subscribePresentation<OnSave>([this](const OnSave&) {
+        trauma_ = std::min(1.0f, trauma_ + 0.3f);
+    });
+    world.bus.subscribePresentation<OnParry>([this](const OnParry&) {
+        trauma_ = std::min(1.0f, trauma_ + 0.35f);
+    });
+    world.bus.subscribePresentation<OnHitstop>([this](const OnHitstop&) {
+        // Paired with the sim-side freeze so the two land together.
+        flashRemaining_ = 0.06f;
+        flashR_ = 255; flashG_ = 255; flashB_ = 255;
     });
     world.bus.subscribePresentation<OnOffBallTackle>([this](const OnOffBallTackle& e) {
         // The player needs to know they just funded the opposition, since there
@@ -354,6 +391,11 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
                     world.match.clockRemaining / 60u));
     line(TextFormat("items owed  team0 %u  team1 %u",
                     world.pendingItemAwards[0], world.pendingItemAwards[1]));
+    if (slowMoRemaining_ > 0.0f) {
+        line(TextFormat("SLOW-MO x%.2f  (%.2fs)", static_cast<double>(slowMoScale_),
+                        static_cast<double>(slowMoRemaining_)),
+             Color{255, 210, 120, 255});
+    }
     line(TextFormat("tuning reloads %d", stats.tuningReloads));
     line(TextFormat("F1 fence [%s]  F2 controls [%s]  F3 debug",
                     showNearFence_ ? "on" : "off", showControls_ ? "on" : "off"),
@@ -489,73 +531,137 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
     if (IsKeyPressed(KEY_F2)) showControls_ = !showControls_;
     if (IsKeyPressed(KEY_F3)) showDebug_ = !showDebug_;
 
-    const float pitchRad = camera_.pitchDegrees * (kPi / 180.0f);
+    // Camera settings come from tuning so framing can be judged by eye while
+    // playing rather than by rebuilding.
+    const CameraTuning& ct = world.tuning.camera;
+    const float pitchRad = ct.pitchDegrees * (kPi / 180.0f);
 
     // Trauma decays in real time rather than per tick: it is presentation, so
     // slow-motion should stretch it like everything else visual.
-    trauma_ = std::max(0.0f, trauma_ - GetFrameTime() * 1.6f);
+    // Decayed in real time rather than per tick: these are presentation, so slow
+    // motion should stretch them like everything else visual.
+    const float realDt = GetFrameTime();
+    trauma_ = std::max(0.0f, trauma_ - realDt * 1.6f);
+    slowMoRemaining_ = std::max(0.0f, slowMoRemaining_ - realDt);
+    flashRemaining_ = std::max(0.0f, flashRemaining_ - realDt);
     const float shake = trauma_ * trauma_;
 
-    // Fit the arena to the actual viewport.
-    //
-    // Solved by searching for the closest distance at which all four pitch
-    // corners project inside the frustum, rather than with a closed-form
-    // estimate. A closed form has to assume the region is centred on the look-at
-    // point, and with a tilted camera it is not: the near edge sits far below
-    // centre and falls off the bottom of the screen long before the maths says it
-    // should. That is exactly how the bottom corners went missing.
+    // --- framing ------------------------------------------------------------
+    // Follow the play rather than showing the whole arena. The framing target is
+    // a weighted centroid — the ball matters most, then whoever is carrying it,
+    // then the players a human is controlling (DESIGN.md 5.1) — and the zoom
+    // comes from how spread out those same points are, so a tight scramble gets
+    // close and a counter-attack pulls back.
     const float viewportWidth = static_cast<float>(GetScreenWidth());
     const float viewportHeight = static_cast<float>(GetScreenHeight());
     const float aspect = viewportHeight > 0.0f ? viewportWidth / viewportHeight : 1.777f;
 
-    const float tanVertical = std::tan(camera_.fovY * 0.5f * (kPi / 180.0f));
+    const float tanVertical = std::tan(ct.fovY * 0.5f * (kPi / 180.0f));
     const float tanHorizontal = tanVertical * aspect;
 
-    const Vec3 arenaHalf = world.arena.halfExtents;
-    const Vec3 corners[] = {
-        {-arenaHalf.x, 0.0f, -arenaHalf.z}, {arenaHalf.x, 0.0f, -arenaHalf.z},
-        {-arenaHalf.x, 0.0f, arenaHalf.z},  {arenaHalf.x, 0.0f, arenaHalf.z},
+    framed_.clear();
+    Vec3 weightedSum{};
+    float totalWeight = 0.0f;
+
+    const auto frame = [&](Vec3 point, float weight) {
+        framed_.push_back(point);
+        weightedSum += point * weight;
+        totalWeight += weight;
     };
 
-    const auto framesEverything = [&](float d) {
-        const Vec3 position = camera_.target + Vec3{0.0f, d * std::sin(pitchRad),
-                                                    d * std::cos(pitchRad)};
-        const Vec3 forward = normalized(camera_.target - position);
+    if (world.registry.valid(world.ball)) {
+        const Vec3 ballPos = world.registry.get<CTransform>(world.ball).pos;
+        Vec3 lead{};
+        if (world.physics) {
+            const auto& ball = world.registry.get<CBall>(world.ball);
+            if (ball.body != kNoBody) lead = world.physics->bodyVelocity(ball.body);
+        }
+        // Lead the ball so a shot does not outrun the frame.
+        frame(ballPos + lead * ct.lookAhead, 3.0f);
+
+        const auto& ball = world.registry.get<CBall>(world.ball);
+        const entt::entity carrier = World::fromId(ball.carrier);
+        if (world.registry.valid(carrier)) {
+            frame(world.registry.get<CTransform>(carrier).pos, 2.0f);
+        }
+    }
+    for (auto [entity, transform, human] :
+         world.registry.view<CTransform, CHumanControlled>().each()) {
+        frame(transform.pos, 1.0f);
+    }
+
+    // Players near the ball are kept visible but pull the centre only slightly:
+    // they are pass options, and a pass target you cannot see is not an option.
+    if (world.registry.valid(world.ball)) {
+        const Vec3 ballPos = world.registry.get<CTransform>(world.ball).pos;
+        for (auto [entity, transform, team] : world.registry.view<CTransform, CTeam>().each()) {
+            if (distance(transform.pos, ballPos) > ct.includePlayersWithin) continue;
+            frame(transform.pos, 0.15f);
+        }
+    }
+
+    if (totalWeight <= 0.0f) {
+        // Nothing to follow (an empty scene): fall back to the pitch centre.
+        frame(Vec3{}, 1.0f);
+    }
+
+    const Vec3 wantTarget = weightedSum / std::max(totalWeight, 0.001f);
+
+    // Distance that keeps every framed point on screen, found by bisection over
+    // the actual projection. A closed form has to assume the points are centred
+    // on the look-at, and with a tilted camera they are not.
+    const auto framesAll = [&](float d, Vec3 at) {
+        const Vec3 position = at + Vec3{0.0f, d * std::sin(pitchRad), d * std::cos(pitchRad)};
+        const Vec3 forward = normalized(at - position);
         const Vec3 right = normalized(cross(forward, Vec3{0.0f, 1.0f, 0.0f}));
         const Vec3 up = normalized(cross(right, forward));
 
-        for (const Vec3& corner : corners) {
-            const Vec3 toCorner = corner - position;
-            const float along = dot(toCorner, forward);
+        for (const Vec3& point : framed_) {
+            const Vec3 toPoint = point - position;
+            const float along = dot(toPoint, forward);
             if (along <= 0.1f) return false;
-            // Margin applied to the projected offsets, so the boards are not
-            // flush against the screen edge.
-            if (std::abs(dot(toCorner, right)) * camera_.margin > along * tanHorizontal) {
-                return false;
-            }
-            if (std::abs(dot(toCorner, up)) * camera_.margin > along * tanVertical) {
-                return false;
-            }
+            if (std::abs(dot(toPoint, right)) * ct.margin > along * tanHorizontal) return false;
+            if (std::abs(dot(toPoint, up)) * ct.margin > along * tanVertical) return false;
         }
         return true;
     };
 
-    // Bisection: framing improves monotonically with distance, so 24 steps over a
-    // generous bracket lands well inside a pixel.
-    float near = camera_.minDistance;
-    float far = 400.0f;
-    if (!framesEverything(far)) {
-        far = 400.0f;  // give up gracefully rather than looping forever
-    }
-    for (int i = 0; i < 24; ++i) {
-        const float mid = (near + far) * 0.5f;
-        if (framesEverything(mid)) {
-            far = mid;
-        } else {
-            near = mid;
+    float near = ct.minDistance;
+    float far = ct.maxDistance;
+    if (!framesAll(far, wantTarget)) {
+        near = far;  // even fully zoomed out cannot hold it; accept the cap
+    } else {
+        for (int i = 0; i < 20; ++i) {
+            const float mid = (near + far) * 0.5f;
+            if (framesAll(mid, wantTarget)) {
+                far = mid;
+            } else {
+                near = mid;
+            }
         }
     }
-    const float fitDistance = std::max(camera_.minDistance, far);
+    const float wantDistance = clampf(far, ct.minDistance, ct.maxDistance);
+
+    // Exponential smoothing toward both targets, framerate independent so the
+    // camera behaves the same at 30 and 240fps.
+    const float dt = std::min(GetFrameTime(), 0.1f);
+    const auto approach = [&](float current, float want, float smoothing) {
+        const float rate = 1.0f - std::exp(-dt / std::max(smoothing, 0.001f));
+        return current + (want - current) * rate;
+    };
+    camera_.target = Vec3{approach(camera_.target.x, wantTarget.x, ct.positionSmoothing), 0.0f,
+                          approach(camera_.target.z, wantTarget.z, ct.positionSmoothing)};
+    camera_.distance = approach(camera_.distance, wantDistance, ct.zoomSmoothing);
+
+    // Keep the view inside the arena, or the camera drifts off the end of the
+    // pitch when play reaches a corner and shows mostly empty space.
+    const Vec3 arenaHalf = world.arena.halfExtents;
+    camera_.target.x = clampf(camera_.target.x, -arenaHalf.x * ct.targetClampX,
+                              arenaHalf.x * ct.targetClampX);
+    camera_.target.z = clampf(camera_.target.z, -arenaHalf.z * ct.targetClampZ,
+                              arenaHalf.z * ct.targetClampZ);
+
+    const float fitDistance = camera_.distance;
 
     Camera3D cam{};
     // Side-on: the camera sits off the pitch's long side and never yaws, so the
@@ -579,7 +685,7 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
 
     cam.target = toRay(camera_.target);
     cam.up = Vector3{0.0f, 1.0f, 0.0f};
-    cam.fovy = camera_.fovY;
+    cam.fovy = ct.fovY;
     cam.projection = CAMERA_PERSPECTIVE;
 
     BeginDrawing();
@@ -590,6 +696,14 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
     drawEntities(world, alpha);
     drawBallDebug(world);
     EndMode3D();
+
+    // Impact flash, under the HUD so it never washes out the score.
+    if (flashRemaining_ > 0.0f) {
+        const float strength = clampf(flashRemaining_ * 3.0f, 0.0f, 1.0f);
+        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
+                      Color{flashR_, flashG_, flashB_,
+                            static_cast<unsigned char>(70.0f * strength)});
+    }
 
     drawMatchHud(world);
 

@@ -7,6 +7,7 @@
 // different rates, why the simulation builds headless, and why juice can never
 // alter a match outcome.
 
+#include <cstdint>
 #include <vector>
 
 #include "footie/core/event_bus.h"
@@ -25,15 +26,31 @@ namespace fb {
 struct MatchCamera {
     float pitchDegrees = 36.0f;   // downward tilt
     float fovY = 45.0f;
+
+    // Where the camera is looking, and how far back it sits. Both are smoothed
+    // toward their targets rather than snapped: an unsmoothed camera on a ball
+    // that changes hands every second is unwatchable.
     Vec3 target{0.0f, 0.0f, 0.0f};
+    float distance = 34.0f;
 
-    // Fraction of the arena's half-extent kept visible beyond the fence, so the
-    // boards are not flush against the screen edge.
-    float margin = 1.12f;
+    // Fraction of margin kept around the framed actors, so nothing important
+    // sits flush against the screen edge.
+    float margin = 1.25f;
 
-    // Never pull closer than this, so a very wide window does not end up inside
-    // the pitch.
-    float minDistance = 18.0f;
+    // Zoom range. The lower bound stops the camera ending up inside the play on
+    // a tight scramble; the upper bound stops it retreating so far that
+    // characters become specks.
+    float minDistance = 22.0f;
+    float maxDistance = 46.0f;
+
+    // Critically damped smoothing, expressed as the time to close most of the
+    // gap. Position tracks faster than zoom, because a camera that lags the ball
+    // reads as broken while a zoom that lags reads as deliberate.
+    float positionSmoothing = 0.18f;
+    float zoomSmoothing = 0.45f;
+
+    // Seconds of ball velocity to lead by, so a shot does not outrun the frame.
+    float lookAhead = 0.35f;
 };
 
 struct RenderStats {
@@ -60,6 +77,12 @@ public:
     // the world exists; nothing here can write simulation state (DESIGN.md 5.2).
     void subscribeJuice(World& world);
 
+    // How fast wall-clock time should feed the fixed-timestep accumulator this
+    // frame. Slow motion lives in the outer loop, never in the simulation: it
+    // stretches how long a tick takes in real time without altering the tick
+    // sequence, which is why it cannot desync a replay (DESIGN.md 3.1).
+    double timeScale() const;
+
 private:
     void drawArena(const ArenaDesc& arena);
     void drawEntities(const World& world, float alpha);
@@ -77,8 +100,20 @@ private:
     float offBallAwardShownFor_ = 0.0f;
     TeamId offBallAwardTeam_ = kTeamNone;
 
+    // Slow-motion, as remaining real seconds and how deep the dip goes.
+    float slowMoRemaining_ = 0.0f;
+    float slowMoScale_ = 1.0f;
+    // Flash overlay for impacts and goals. Stored as plain bytes rather than a
+    // raylib Color so this header stays free of raylib, which keeps it usable
+    // from anywhere that only wants the interface.
+    float flashRemaining_ = 0.0f;
+    std::uint8_t flashR_ = 255;
+    std::uint8_t flashG_ = 255;
+    std::uint8_t flashB_ = 255;
+
     MatchCamera camera_;
     std::vector<EntitySnapshot> interpolated_;
+    std::vector<Vec3> framed_;   // points the camera must keep on screen
     bool initialised_ = false;
     bool showNearFence_ = false;  // hidden by default; it occludes the pitch
     bool showDebug_ = true;       // on during Phase 2: this is the tuning instrument

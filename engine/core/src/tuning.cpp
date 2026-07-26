@@ -180,6 +180,20 @@ void readKeeper(lua_State* L, KeeperTuning& t) {
     readFloat(L, "smother_knockback_speed", t.smotherKnockbackSpeed);
 }
 
+void readCamera(lua_State* L, CameraTuning& t) {
+    readFloat(L, "pitch_degrees", t.pitchDegrees);
+    readFloat(L, "fov_y", t.fovY);
+    readFloat(L, "margin", t.margin);
+    readFloat(L, "min_distance", t.minDistance);
+    readFloat(L, "max_distance", t.maxDistance);
+    readFloat(L, "position_smoothing", t.positionSmoothing);
+    readFloat(L, "zoom_smoothing", t.zoomSmoothing);
+    readFloat(L, "look_ahead", t.lookAhead);
+    readFloat(L, "include_players_within", t.includePlayersWithin);
+    readFloat(L, "target_clamp_x", t.targetClampX);
+    readFloat(L, "target_clamp_z", t.targetClampZ);
+}
+
 std::int64_t fileWriteTime(const std::string& path) {
     std::error_code ec;
     const auto time = fs::last_write_time(path, ec);
@@ -236,6 +250,8 @@ bool TuningStore::loadFile(const std::string& path) {
         readRules(L, staged.rules);
     } else if (filename == "keeper.lua") {
         readKeeper(L, staged.keeper);
+    } else if (filename == "camera.lua") {
+        readCamera(L, staged.camera);
     } else {
         lastError_ = path + ": no parser registered for this tuning file";
         return false;
@@ -313,6 +329,7 @@ std::uint64_t TuningStore::contentHash() const {
     h.bytes(&tables_.combat, sizeof(tables_.combat));
     h.bytes(&tables_.rules, sizeof(tables_.rules));
     h.bytes(&tables_.keeper, sizeof(tables_.keeper));
+    h.bytes(&tables_.camera, sizeof(tables_.camera));
     return h.digest();
 }
 
