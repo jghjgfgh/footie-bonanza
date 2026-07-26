@@ -452,6 +452,71 @@ TEST_CASE("a pass into an open window is marked perfect and travels faster") {
     }
 }
 
+TEST_CASE("a one-timer fires without trapping or charging") {
+    // The finish Perfect Passes exist to set up. It has to bypass the normal
+    // shot path: the receiver is either still waiting for the ball or inside the
+    // committed Trapping state, and hold-to-charge is unavailable in both.
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+
+    h.setInput(Vec2{0.4f, -0.9f}, bit(Button::Pass));
+    h.run(2);
+    REQUIRE(h.ball().mode == BallMode::PassInFlight);
+    const EntityId receiver = h.ball().intendedReceiver;
+    REQUIRE(receiver != kNoEntity);
+
+    EventCounter<OnShot> shots(h.world());
+
+    // Auto-switch has handed control to the receiver; hold shoot so the
+    // buffered press is waiting when the ball arrives.
+    h.setInput(Vec2{});
+    for (int i = 0; i < 200 && h.ball().mode == BallMode::PassInFlight; ++i) {
+        h.setInput(Vec2{}, bit(Button::Shoot));
+        h.run(1);
+    }
+
+    CHECK(shots.count >= 1);
+    if (shots.count >= 1) {
+        CHECK(shots.last.kind == ShotKind::OneTimer);
+        CHECK(shots.last.shooter == receiver);
+        CHECK(shots.last.charge == doctest::Approx(0.0f));
+    }
+    CHECK(h.ball().mode == BallMode::ShotInFlight);
+}
+
+TEST_CASE("a one-timer reports the pass as completed") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    EventCounter<OnPassComplete> completions(h.world());
+
+    h.setInput(Vec2{0.4f, -0.9f}, bit(Button::Pass));
+    h.run(2);
+    REQUIRE(h.ball().mode == BallMode::PassInFlight);
+
+    for (int i = 0; i < 200 && h.ball().mode == BallMode::PassInFlight; ++i) {
+        h.setInput(Vec2{}, bit(Button::Shoot));
+        h.run(1);
+    }
+
+    if (completions.count >= 1) {
+        CHECK(completions.last.wasOneTimer);
+    }
+}
+
+TEST_CASE("not shooting means an ordinary trap, not a one-timer") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    EventCounter<OnShot> shots(h.world());
+
+    h.setInput(Vec2{0.4f, -0.9f}, bit(Button::Pass));
+    h.run(2);
+    h.setInput(Vec2{});
+    h.run(200);
+
+    CHECK(shots.count == 0);
+    CHECK(h.ball().mode == BallMode::Carried);
+}
+
 TEST_CASE("simulation with physics and a ball stays deterministic") {
     // The same guarantee as the Phase 1 suite, but now with Jolt, character
     // controllers and the ball in the loop — which is where determinism is

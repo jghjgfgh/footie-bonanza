@@ -1,0 +1,200 @@
+// Player control handover, manual and automatic (DESIGN.md 3.6).
+//
+// Auto-switch is not a convenience toggle. Without it a solo player passes to an
+// AI teammate and is not controlling the receiver, so they cannot hit the
+// one-timer, so Perfect Passes — the game's central team-play mechanic — only
+// ever pay off in couch co-op. This is the system that connects the passing
+// game to the finishing game for one player.
+//
+// It runs after event dispatch so it can react to this tick's OnPass, and before
+// the snapshot so the handover is visible on the same frame.
+
+#include <algorithm>
+#include <vector>
+
+#include "footie/sim/systems.h"
+#include "footie/sim/world.h"
+
+namespace fb {
+namespace {
+
+// The entity a given human slot currently controls, or null.
+entt::entity controlledBy(const World& w, int slot) {
+    for (auto [entity, human] : w.registry.view<CHumanControlled>().each()) {
+        if (human.slot == slot) return entity;
+    }
+    return entt::null;
+}
+
+bool isClaimedByAnother(const World& w, entt::entity target, int slot) {
+    const auto* human = w.registry.try_get<CHumanControlled>(target);
+    return human != nullptr && human->slot != slot;
+}
+
+bool isSwitchable(const World& w, entt::entity target) {
+    if (!w.registry.valid(target)) return false;
+    // Keepers are never claimable (DESIGN.md assumption 2).
+    const auto* team = w.registry.try_get<CTeam>(target);
+    if (!team || team->role == Role::Keeper) return false;
+    return w.registry.all_of<CCharState, CPlayerInput, CCharController>(target);
+}
+
+// Moves a slot's control to `target`. Releasing the previous character clears
+// its input: otherwise it keeps acting on the last frame the human gave it, and
+// a player who was sprinting when they passed would sprint away forever.
+void giveControl(World& w, int slot, entt::entity target) {
+    const entt::entity previous = controlledBy(w, slot);
+    if (previous == target) return;
+
+    if (w.registry.valid(previous)) {
+        w.registry.remove<CHumanControlled>(previous);
+        if (auto* input = w.registry.try_get<CPlayerInput>(previous)) {
+            input->frame = InputFrame{};
+            input->buffer.clear();
+        }
+        if (auto* charge = w.registry.try_get<CChargeMeter>(previous)) {
+            // A charge in progress belongs to the player, not the character.
+            charge->charging = false;
+            charge->charge = 0.0f;
+            charge->heldTicks = 0;
+        }
+    }
+
+    if (w.registry.valid(target)) {
+        w.registry.emplace_or_replace<CHumanControlled>(
+            target, CHumanControlled{static_cast<std::int8_t>(slot)});
+        // Start clean on the new character too, so a press meant for the passer
+        // does not immediately fire on the receiver.
+        if (auto* input = w.registry.try_get<CPlayerInput>(target)) {
+            input->frame = InputFrame{};
+            input->buffer.clear();
+        }
+    }
+}
+
+// Nearest switchable, unclaimed teammate to the ball — the manual switch target.
+entt::entity bestManualTarget(const World& w, int slot, entt::entity current) {
+    const auto* currentTeam = w.registry.try_get<CTeam>(current);
+    if (!currentTeam) return entt::null;
+
+    Vec3 focus{};
+    if (w.registry.valid(w.ball)) {
+        if (const auto* ballTransform = w.registry.try_get<CTransform>(w.ball)) {
+            focus = ballTransform->pos;
+        }
+    }
+
+    struct Candidate {
+        entt::entity entity;
+        EntityId id;
+        float distance;
+    };
+    std::vector<Candidate> candidates;
+
+    for (auto [entity, transform, team] : w.registry.view<CTransform, CTeam>().each()) {
+        if (entity == current) continue;
+        if (team.team != currentTeam->team) continue;
+        if (!isSwitchable(w, entity) || isClaimedByAnother(w, entity, slot)) continue;
+        candidates.push_back(Candidate{entity, World::toId(entity), distance(focus, transform.pos)});
+    }
+    if (candidates.empty()) return entt::null;
+
+    // Nearest to the ball; entity id breaks ties so the choice is deterministic
+    // rather than dependent on iteration order.
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+        if (a.distance != b.distance) return a.distance < b.distance;
+        return a.id < b.id;
+    });
+    return candidates.front().entity;
+}
+
+}  // namespace
+
+void sysPlayerSwitching(World& w) {
+    // --- automatic handover, driven by this tick's events --------------------
+    // Reads the dispatched event list rather than subscribing, so the ordering
+    // is explicit in the tick and there is no registration to forget. Filtering
+    // on the envelope tick matters: the presentation queue can hold several
+    // ticks' events when the renderer is behind the simulation.
+    for (const EventEnvelope& envelope : w.bus.frameEvents()) {
+        if (envelope.tick != w.tick) continue;
+
+        if (const auto* pass = std::get_if<OnPass>(&envelope.payload)) {
+            // A pass into space has no receiver to follow.
+            if (pass->targetPlayer == kNoEntity) continue;
+
+            const entt::entity passer = World::fromId(pass->passer);
+            const entt::entity receiver = World::fromId(pass->targetPlayer);
+            const auto* human = w.registry.try_get<CHumanControlled>(passer);
+            if (!human) continue;  // an AI pass never moves a human's control
+
+            const int slot = human->slot;
+            if (slot < 0 || slot >= kMaxHumanSlots) continue;
+            if (w.humanSlots[static_cast<std::size_t>(slot)].mode == AutoSwitchMode::Off) continue;
+
+            // Never take a character another human is already playing: couch
+            // play must not yank someone's player out from under them.
+            if (!isSwitchable(w, receiver) || isClaimedByAnother(w, receiver, slot)) continue;
+
+            // Deliberately not deferred by the passer's committed state — the
+            // pass itself put them in Pass/Lob, so deferring would block every
+            // auto-switch. They play the release animation out under AI.
+            w.humanSlots[static_cast<std::size_t>(slot)].returnTo = pass->passer;
+            giveControl(w, slot, receiver);
+            continue;
+        }
+
+        if (const auto* intercepted = std::get_if<OnPassIntercepted>(&envelope.payload)) {
+            // The pass was cut out, so the receiver this slot followed will
+            // never get the ball. Hand control back rather than stranding the
+            // player on a character with nothing to do.
+            for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
+                HumanSlotState& slotState = w.humanSlots[static_cast<std::size_t>(slot)];
+                if (slotState.returnTo == kNoEntity) continue;
+                if (slotState.returnTo != intercepted->passer) continue;
+
+                const entt::entity target = World::fromId(slotState.returnTo);
+                slotState.returnTo = kNoEntity;
+                if (isSwitchable(w, target) && !isClaimedByAnother(w, target, slot)) {
+                    giveControl(w, slot, target);
+                }
+            }
+            continue;
+        }
+
+        // A completed pass means the handover stuck; there is nothing to revert.
+        if (std::holds_alternative<OnPassComplete>(envelope.payload)) {
+            for (auto& slotState : w.humanSlots) slotState.returnTo = kNoEntity;
+        }
+    }
+
+    // --- manual switch --------------------------------------------------------
+    // Processed in slot order so two humans pressing switch on the same tick
+    // resolve deterministically.
+    for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
+        const entt::entity current = controlledBy(w, slot);
+        if (!w.registry.valid(current)) continue;
+
+        auto* input = w.registry.try_get<CPlayerInput>(current);
+        if (!input || !input->buffer.hasBufferedPress(Button::Switch)) continue;
+
+        // Unlike auto-switch, manual switching waits for a committed action to
+        // finish; the buffered press survives until then.
+        if (const auto* state = w.registry.try_get<CCharState>(current)) {
+            const bool committed =
+                state->state == CharState::Pass || state->state == CharState::Lob ||
+                state->state == CharState::Shoot || state->state == CharState::Dodge ||
+                state->state == CharState::Trapping;
+            if (committed) continue;
+        }
+
+        const entt::entity target = bestManualTarget(w, slot, current);
+        if (target == entt::null) continue;
+
+        input->buffer.consume(Button::Switch);
+        w.humanSlots[static_cast<std::size_t>(slot)].returnTo = kNoEntity;
+        giveControl(w, slot, target);
+    }
+}
+
+}  // namespace fb

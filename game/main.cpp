@@ -132,6 +132,15 @@ int main(int argc, char** argv) {
             nextTuningPoll = now + 0.25;
         }
 
+        // Auto-switch mode is per-human match setup (DESIGN.md 3.6). Cycling it
+        // live matters during tuning: it is the difference between being able to
+        // play the pass-and-finish loop solo and not.
+        if (IsKeyPressed(KEY_F4)) {
+            auto& mode = sim.world().humanSlots[0].mode;
+            mode = static_cast<fb::AutoSwitchMode>((static_cast<int>(mode) + 1) % 3);
+            fb::logInfo("auto-switch mode -> {}", static_cast<int>(mode));
+        }
+
         const fb::FixedTimestep::Step step = timestep.advance(realDt);
         for (int i = 0; i < step.ticks; ++i) {
             sim.tick();

@@ -237,6 +237,96 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
     }
 }
 
+// One-timers (DESIGN.md 4.5): striking a pass first time, skipping the trap and
+// the charge entirely.
+//
+// This is the finish that Perfect Passes exist to set up, and it has to bypass
+// the normal shot path: the receiver is either still waiting for the ball or is
+// inside the committed Trapping state, and in both cases the ordinary
+// hold-to-charge route is unavailable. Returns true if a shot was fired.
+bool tryOneTimer(World& w, CBall& ball, CTransform& ballTransform) {
+    const BallTuning& t = w.tuning.ball;
+
+    // Two windows: just before the ball arrives, and just after it is taken
+    // down. The first is the clean first-time strike; the second forgives a
+    // player who was fractionally late.
+    entt::entity shooter = entt::null;
+
+    if (ball.mode == BallMode::PassInFlight && ball.intendedReceiver != kNoEntity) {
+        const TickCount elapsed = std::min(ball.trajTick, ball.trajectory.flightTicks);
+        const TickCount remaining = ball.trajectory.flightTicks - elapsed;
+        if (remaining <= t.oneTimerFlightWindow) shooter = World::fromId(ball.intendedReceiver);
+    } else if (ball.mode == BallMode::Carried) {
+        const entt::entity carrier = World::fromId(ball.carrier);
+        const auto* state = w.registry.try_get<CCharState>(carrier);
+        const auto* possession = w.registry.try_get<CPossession>(carrier);
+        // Only a player who has just received a pass. Trapping a loose ball and
+        // pressing shoot must start a charge instead, or charging becomes
+        // impossible whenever you pick the ball up.
+        if (state && possession && possession->trappedFromPass &&
+            state->state == CharState::Trapping &&
+            state->ticksInState <= t.oneTimerTrapWindow) {
+            shooter = carrier;
+        }
+    }
+
+    if (!w.registry.valid(shooter)) return false;
+
+    auto* input = w.registry.try_get<CPlayerInput>(shooter);
+    auto* state = w.registry.try_get<CCharState>(shooter);
+    const auto* stats = w.registry.try_get<CStats>(shooter);
+    const auto* team = w.registry.try_get<CTeam>(shooter);
+    if (!input || !state || !stats || !team) return false;
+
+    // Either a fresh press or the button already held. Requiring a press edge
+    // would make this close to frame-perfect: control only arrives at the
+    // receiver when the pass is played, and players hold shoot in anticipation
+    // rather than tapping on the exact tick of arrival.
+    const bool wantsShot = input->buffer.hasBufferedPress(Button::Shoot) ||
+                           input->frame.isHeld(Button::Shoot);
+    if (!wantsShot) return false;
+
+    input->buffer.consume(Button::Shoot);
+
+    // A one-timer cannot be charged — there is no time — so its power comes
+    // from the pass it redirects plus the striker's own power. That is what
+    // makes it a parallel scoring path to the charged shot rather than a
+    // strictly worse one (DESIGN.md 4.5).
+    const float incoming = length(trajectoryVelocity(ball.trajectory, ball.trajTick));
+    float speed = std::max(t.shotSpeedMin, incoming * 0.85f) + stats->power * t.shotSpeedPerPower;
+    if (ball.perfect) speed *= t.perfectPassSpeedScale;
+
+    const float goalX = (team->team == 0) ? w.arena.halfExtents.x : -w.arena.halfExtents.x;
+    const Vec2 stick = input->frame.move;
+    Vec3 aimPos{goalX, 1.0f, 0.0f};
+    if (lengthSq(stick) > 0.01f) aimPos.z += stickToWorld(stick).x * 3.0f;
+
+    const Vec3 origin = ballTransform.pos;
+    const bool wasPerfect = ball.perfect;
+    const EntityId passer = ball.lastToucher;
+
+    ball.trajectory = solveShot(origin, aimPos, speed, 0.0f, t.radius);
+    ball.trajTick = 0;
+    ball.intendedReceiver = kNoEntity;
+    ball.carrier = kNoEntity;
+    ball.lastToucher = World::toId(shooter);
+    ball.lastTouchTeam = team->team;
+    ball.captureCooldown = t.possessionCooldownTicks;
+    ball.perfect = false;
+    setBallMode(w, ball, BallMode::ShotInFlight);
+
+    state->state = CharState::Shoot;
+    state->ticksInState = 0;
+
+    // The pass did reach its man, even though he never controlled it.
+    if (passer != kNoEntity && passer != World::toId(shooter)) {
+        w.bus.emit(OnPassComplete{passer, World::toId(shooter), true});
+    }
+    w.bus.emit(OnBallTouch{World::toId(shooter), passer, BallMode::ShotInFlight});
+    w.bus.emit(OnShot{World::toId(shooter), ShotKind::OneTimer, 0.0f, aimPos, wasPerfect});
+    return true;
+}
+
 // Magnetized capture (DESIGN.md 4.1): a loose or in-flight ball is claimed by
 // the nearest eligible player who is facing it and not closing too fast.
 void tryCapture(World& w, CBall& ball, const CTransform& ballTransform, Vec3 ballVelocity) {
@@ -300,6 +390,7 @@ void tryCapture(World& w, CBall& ball, const CTransform& ballTransform, Vec3 bal
     }
     if (auto* possession = w.registry.try_get<CPossession>(winner.entity)) {
         possession->trapTicksRemaining = t.trappingTicks;
+        possession->trappedFromPass = wasIntendedReceiver;
     }
 
     const PossessionReason reason =
@@ -361,6 +452,11 @@ void sysBallControl(World& w) {
 
     const BallTuning& t = w.tuning.ball;
     if (ball->captureCooldown > 0) --ball->captureCooldown;
+
+    // Checked before the mode switch: a one-timer can fire either while the
+    // pass is still arriving or during the receiver's trap, and in both cases it
+    // replaces whatever that mode would otherwise have done this tick.
+    if (tryOneTimer(w, *ball, *transform)) return;
 
     switch (ball->mode) {
         case BallMode::Carried: {

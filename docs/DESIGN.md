@@ -220,7 +220,10 @@ simply doesn't compile the presentation components.
 13. SysScriptTick        – mod per-tick callbacks under budget (§6.6)
 14. SysEventDispatch     – deliver this tick's sim events to sim-side subscribers
                            (rules layer + mods), in deterministic order
-15. SysSnapshot          – copy CTransform (+ anim-relevant state) into the render
+15. SysPlayerSwitching   – manual and automatic control handover (§3.6); runs after
+                           dispatch so it can react to this tick's OnPass, and
+                           before the snapshot so the change is visible this frame
+16. SysSnapshot          – copy CTransform (+ anim-relevant state) into the render
                            snapshot ring buffer; move remaining events to the
                            presentation queue
 ```
@@ -366,8 +369,14 @@ Local multiplayer is first-class: 1–4 humans, any split across the two teams.
   - A pass into space (no resolved receiver, §4.8 pass targeting) does not switch.
   - On interception, `OnPass` reverts control to the passer; `Full` switches to the
     best defensive candidate instead.
-  - Auto-switch never fires while the human is mid-action in a committed state; the
-    switch is deferred to the first legal tick, reusing the input buffer's rule.
+  - Auto-switch is **not** deferred by the passer's committed state. Passing puts
+    the passer into `Pass`/`Lob`, so deferring on "mid-action" would block every
+    auto-switch there is. The passer plays their release animation out under AI
+    while control has already moved on. (Deferral still applies to *manual*
+    switching, which has no such self-cancelling relationship.)
+  - Releasing a character clears its input frame and buffer. Otherwise the
+    character keeps acting on the last input the human gave it — a player who was
+    sprinting when they passed would sprint away forever.
 
   **Determinism:** switching moves `CHumanControlled` between entities, so it is
   simulation state, not a UI convenience. It is driven off `OnPass` in the sim lane

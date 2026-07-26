@@ -28,7 +28,10 @@ void Simulation::tick() {
     sysStatus(world_);            // 12
     sysScriptTick(world_);        // 13
     sysEventDispatch(world_);     // 14
-    sysSnapshot(world_);          // 15
+    // After dispatch so it sees this tick's OnPass; before the snapshot so the
+    // handover is visible on the same frame (DESIGN.md 3.6).
+    sysPlayerSwitching(world_);   // 15
+    sysSnapshot(world_);          // 16
 
     ++world_.tick;
 }

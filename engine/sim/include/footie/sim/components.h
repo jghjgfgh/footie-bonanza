@@ -152,6 +152,12 @@ struct CBall {
 struct CPossession {
     TickCount trapTicksRemaining = 0;
     TickCount sinceLastTouch = 1000;
+
+    // True when the current possession came from a pass aimed at this player.
+    // Only that opens the post-trap one-timer window: trapping a loose ball and
+    // pressing shoot should charge a shot, not fire a weak first-timer
+    // (DESIGN.md 4.5).
+    bool trappedFromPass = false;
 };
 
 // Shot charge (DESIGN.md 4.4). The Super Strike states arrive in Phase 5.

@@ -27,6 +27,26 @@
 
 namespace fb {
 
+// Automatic control handover (DESIGN.md 3.6). Per human, because in couch play
+// one person may want it and another may not.
+enum class AutoSwitchMode : std::uint8_t {
+    Off,      // manual switch button only
+    OnPass,   // control follows a pass to its intended receiver
+    Full,     // also switches to the best defender when possession is lost
+};
+
+// Per-human-slot state the switching system owns.
+struct HumanSlotState {
+    AutoSwitchMode mode = AutoSwitchMode::OnPass;
+
+    // Where to hand control back if the pass this slot followed gets cut out.
+    // Snapshotted, because a rollback that forgot it would leave the player
+    // controlling someone they had already been switched away from.
+    EntityId returnTo = kNoEntity;
+};
+
+static_assert(std::is_trivially_copyable_v<HumanSlotState>);
+
 // Arena description the simulation needs. Geometry and visuals live in content;
 // this is only what the tick reasons about. Phase 4 grows it with goal mouths,
 // formations and hazard slots; Phase 7 sources it from arena mods.
@@ -69,6 +89,9 @@ public:
     // Processed input for local humans, latched once per tick by SysInputCollect.
     // AI slots never appear here — the AI writes CPlayerInput directly.
     std::array<InputFrame, kMaxHumanSlots> humanInput{};
+
+    // Control-handover state, one entry per local human (DESIGN.md 3.6).
+    std::array<HumanSlotState, kMaxHumanSlots> humanSlots{};
 
     // --- helpers ------------------------------------------------------------
 

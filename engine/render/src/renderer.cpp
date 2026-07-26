@@ -221,6 +221,10 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         line(TextFormat("p%d %s (%u)  charge %.2f%s", human.slot, charStateName(state.state),
                         state.ticksInState, static_cast<double>(charge.charge),
                         charge.charging ? " charging" : ""));
+        static constexpr const char* kModeNames[] = {"off", "on-pass", "full"};
+        line(TextFormat("auto-switch %s   (F4 cycles)",
+                        kModeNames[static_cast<int>(world.humanSlots[
+                            static_cast<std::size_t>(human.slot)].mode)]));
         break;
     }
 
@@ -243,8 +247,9 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         "dodge               ctrl          LB",
         "tackle   (phase 3)  L             B / circle",
         "use item (phase 6)  E             dpad down",
-        "switch   (phase 4)  Q             LT",
+        "switch player       Q             LT",
         "keeper   (phase 4)  R             start",
+        "auto-switch mode    F4",
         "quit                ESC",
     };
 
@@ -305,6 +310,21 @@ void Renderer::drawBallDebug(const World& world) {
 
     DrawSphereWires(toRay(transform.pos), world.tuning.ball.radius * 1.05f, 6, 6,
                     Color{255, 255, 255, 90});
+
+    // Mark the character the player currently controls. With auto-switch moving
+    // control on every pass, "which one am I?" is the first question the player
+    // has, and a capsule looks like every other capsule.
+    for (auto [entity, characterTransform, human] :
+         world.registry.view<CTransform, CHumanControlled>().each()) {
+        const Color marker = human.slot == 0 ? Color{255, 240, 120, 255}
+                                             : Color{120, 255, 180, 255};
+        for (const float radius : {0.62f, 0.68f}) {
+            DrawCircle3D(toRay(Vec3{characterTransform.pos.x, 0.06f, characterTransform.pos.z}),
+                         radius, Vector3{1.0f, 0.0f, 0.0f}, 90.0f, marker);
+        }
+        // A pip above the head, readable when capsules overlap.
+        DrawSphere(toRay(characterTransform.pos + Vec3{0.0f, 2.25f, 0.0f}), 0.14f, marker);
+    }
 }
 
 void Renderer::drawFrame(const World& world, float alpha, const RenderStats& stats) {

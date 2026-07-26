@@ -90,6 +90,10 @@ this loop.
   multiplier, tightened interception thresholds — exercised against a static dummy
   receiver (opportunity *detection* needs teammates and lands in Phase 4). This is
   feel-critical timing work, so it lives in the go/no-go phase.
+- **Auto-switch (§3.6), pulled forward from Phase 4.** Control has to follow a pass
+  to its receiver or a solo player cannot reach the one-timer at all, which makes
+  the pass-and-finish loop — the thing this phase exists to evaluate — unjudgeable.
+  Manual switching ships with it.
 - **Sim snapshot/restore (§3.7 prerequisite):** memcpy-per-pool registry snapshot
   (`static_assert` trivially-copyable on every sim component), Jolt
   `SaveState`/`RestoreState`, RNG/FSM state. CI test: snapshot at tick k, restore,

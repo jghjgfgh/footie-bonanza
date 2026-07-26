@@ -98,6 +98,7 @@ void saveSimState(const World& world, SimSnapshotState& out) {
     // Scalars first, in a fixed order matched exactly by the loader.
     archive(world.tick);
     archive(world.rng);
+    archive(world.humanSlots);
     const EntityId ballId = World::toId(world.ball);
     archive(ballId);
 
@@ -118,6 +119,7 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
 
     archive(world.tick);
     archive(world.rng);
+    archive(world.humanSlots);
     EntityId ballId = kNoEntity;
     archive(ballId);
     if (archive.failed) return false;

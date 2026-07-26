@@ -28,6 +28,7 @@ void sysItemsHazards(World& w);      // 11 pickups, item use, hazard phases   (P
 void sysStatus(World& w);            // 12 tick down stuns, i-frames, lifetimes
 void sysScriptTick(World& w);        // 13 mod per-tick callbacks under budget(Phase 6)
 void sysEventDispatch(World& w);     // 14 deliver this tick's events
-void sysSnapshot(World& w);          // 15 publish the render snapshot
+void sysPlayerSwitching(World& w);   // 15 manual + automatic control handover
+void sysSnapshot(World& w);          // 16 publish the render snapshot
 
 }  // namespace fb
