@@ -14,6 +14,7 @@ add_library(footie_sim STATIC
     src/systems.cpp
     src/scenario.cpp
     src/jolt_world.cpp
+    src/ball_trajectory.cpp
 )
 
 target_include_directories(footie_sim PUBLIC include)

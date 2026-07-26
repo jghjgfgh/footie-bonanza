@@ -17,6 +17,7 @@ add_executable(footie_tests
     unit/snapshot_test.cpp
     unit/input_test.cpp
     unit/tuning_test.cpp
+    unit/trajectory_test.cpp
 )
 
 target_link_libraries(footie_tests
