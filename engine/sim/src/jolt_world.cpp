@@ -17,6 +17,7 @@
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
 #include <Jolt/RegisterTypes.h>
 
 #include <cstdarg>
@@ -375,6 +376,35 @@ ShapeCastHit JoltWorld::sweepSphere(Vec3 from, Vec3 to, float radius,
     result.normal = fromJolt(-collector.mHit.mPenetrationAxis.Normalized());
     result.body = collector.mHit.mBodyID2.GetIndexAndSequenceNumber();
     return result;
+}
+
+void JoltWorld::saveState(std::vector<std::uint8_t>& out) const {
+    JPH::StateRecorderImpl recorder;
+    impl_->physics.SaveState(recorder);
+
+    // Character controllers are not part of PhysicsSystem state — they are
+    // virtual, not bodies — so they are saved alongside, in a fixed order.
+    for (const auto& character : impl_->characters) {
+        if (character) character->SaveState(recorder);
+    }
+
+    const std::string data = recorder.GetData();
+    out.assign(data.begin(), data.end());
+}
+
+bool JoltWorld::restoreState(const std::vector<std::uint8_t>& in) {
+    if (in.empty()) return false;
+
+    JPH::StateRecorderImpl recorder;
+    recorder.WriteBytes(in.data(), in.size());
+    recorder.Rewind();
+
+    if (!impl_->physics.RestoreState(recorder)) return false;
+
+    for (const auto& character : impl_->characters) {
+        if (character) character->RestoreState(recorder);
+    }
+    return !recorder.IsFailed();
 }
 
 }  // namespace fb

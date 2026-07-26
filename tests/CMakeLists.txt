@@ -31,12 +31,10 @@ target_compile_definitions(footie_tests
     PRIVATE FOOTIE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 
-# Phase 2 adds determinism/save_restore_test.cpp here, once the registry
-# snapshot/restore machinery exists (that is the rollback prerequisite the plan
-# front-loads so Phase 8 is an integration rather than a rewrite).
 add_executable(footie_determinism_tests
     unit/test_main.cpp
     determinism/replay_hash_test.cpp
+    determinism/save_restore_test.cpp
 )
 
 target_link_libraries(footie_determinism_tests

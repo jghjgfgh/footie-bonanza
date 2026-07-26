@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "footie/core/math.h"
 #include "footie/core/time.h"
@@ -105,6 +106,13 @@ public:
     // carrier on release.
     ShapeCastHit sweepSphere(Vec3 from, Vec3 to, float radius,
                              BodyHandle ignoreBody = kNoBody) const;
+
+    // --- save / restore (DESIGN.md 3.7) --------------------------------------
+    // Captures the physics world and every character controller. Jolt provides
+    // this for exactly this purpose; rollback would be impossible without it,
+    // since body state lives inside Jolt and not in our components.
+    void saveState(std::vector<std::uint8_t>& out) const;
+    bool restoreState(const std::vector<std::uint8_t>& in);
 
 private:
     struct Impl;

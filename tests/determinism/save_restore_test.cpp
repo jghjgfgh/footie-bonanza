@@ -1,0 +1,218 @@
+// Save/restore invariance (DESIGN.md 7.4 test 4).
+//
+// The property: snapshot at tick k, keep simulating, restore, re-simulate the
+// same inputs, and the state hash must match the uninterrupted run exactly.
+//
+// This is the Phase 8 rollback prerequisite, tested from Phase 2 so that it is
+// exercised by CI throughout development rather than trusted on first use. It
+// is also a sharper determinism check than the replay-hash suite on its own: it
+// catches simulation state that lives somewhere saveSimState does not look,
+// which a plain replay would never reveal.
+
+#include <doctest/doctest.h>
+
+#include <vector>
+
+#include "footie/sim/scenario.h"
+#include "footie/sim/sim_saveload.h"
+#include "footie/sim/simulation.h"
+
+using namespace fb;
+
+namespace {
+
+// Deterministic pseudo-input that exercises movement, passing and shooting.
+InputFrame scriptedInput(Tick tick) {
+    InputFrame frame;
+    const float phase = static_cast<float>(tick % 90) / 90.0f;
+    frame.move = Vec2{std::sin(phase * 6.2831853f), std::cos(phase * 6.2831853f)};
+    if (tick % 37 == 0) frame.held |= bit(Button::Pass);
+    if (tick % 61 == 0) frame.held |= bit(Button::Shoot);
+    if (tick % 23 == 0) frame.held |= bit(Button::Sprint);
+    if (tick % 71 == 0) frame.held |= bit(Button::Dodge);
+    return frame;
+}
+
+void step(Simulation& sim) {
+    sim.world().humanInput[0] = scriptedInput(sim.currentTick());
+    sim.tick();
+    sim.world().bus.clearFrameEvents();
+}
+
+}  // namespace
+
+TEST_CASE("a saved state restores to an identical hash") {
+    Simulation sim(0x120FBACCULL);
+    spawnBallScene(sim.world(), 1);
+
+    for (int i = 0; i < 120; ++i) step(sim);
+
+    SimSnapshotState saved;
+    saveSimState(sim.world(), saved);
+    const std::uint64_t hashAtSave = sim.world().stateHash();
+    CHECK_FALSE(saved.empty());
+
+    // Diverge.
+    for (int i = 0; i < 60; ++i) step(sim);
+    REQUIRE(sim.world().stateHash() != hashAtSave);
+
+    REQUIRE(restoreSimState(sim.world(), saved));
+    CHECK(sim.world().stateHash() == hashAtSave);
+    CHECK(sim.currentTick() == saved.tick);
+}
+
+TEST_CASE("re-simulating after a restore reproduces the original future") {
+    // The actual rollback operation: rewind, replay the same inputs, arrive at
+    // the same place. Without this, a mispredicted input could never be
+    // corrected.
+    const auto runTo = [](Tick ticks) {
+        Simulation sim(0xBEEF1234ULL);
+        spawnBallScene(sim.world(), 1);
+        for (Tick i = 0; i < ticks; ++i) step(sim);
+        return sim.world().stateHash();
+    };
+    const std::uint64_t uninterrupted = runTo(300);
+
+    Simulation sim(0xBEEF1234ULL);
+    spawnBallScene(sim.world(), 1);
+    for (int i = 0; i < 150; ++i) step(sim);
+
+    SimSnapshotState saved;
+    saveSimState(sim.world(), saved);
+
+    // Simulate ahead on wrong inputs, as a client does while predicting.
+    for (int i = 0; i < 40; ++i) {
+        sim.world().humanInput[0] = InputFrame{};
+        sim.tick();
+        sim.world().bus.clearFrameEvents();
+    }
+
+    // Roll back and replay with the correct inputs.
+    REQUIRE(restoreSimState(sim.world(), saved));
+    while (sim.currentTick() < 300) step(sim);
+
+    CHECK(sim.world().stateHash() == uninterrupted);
+}
+
+TEST_CASE("repeated rollbacks do not accumulate drift") {
+    // Phase 8 rolls back many times a second; error that accrues per restore
+    // would surface as a slow desync rather than an obvious break.
+    Simulation reference(0xA5A5ULL);
+    spawnBallScene(reference.world(), 1);
+    for (int i = 0; i < 400; ++i) step(reference);
+    const std::uint64_t expected = reference.world().stateHash();
+
+    Simulation sim(0xA5A5ULL);
+    spawnBallScene(sim.world(), 1);
+
+    SimSnapshotState saved;
+    for (int block = 0; block < 40; ++block) {
+        saveSimState(sim.world(), saved);
+        // Predict eight ticks, throw them away, replay them. This is exactly
+        // the shape of a rollback at the design's maximum window.
+        for (int i = 0; i < 8; ++i) step(sim);
+        REQUIRE(restoreSimState(sim.world(), saved));
+        for (int i = 0; i < 10; ++i) step(sim);
+    }
+
+    CHECK(sim.currentTick() == 400);
+    CHECK(sim.world().stateHash() == expected);
+}
+
+TEST_CASE("entity handles survive a restore") {
+    // Rollback must not renumber entities: the ball handle, and any handle a
+    // mod is holding (Phase 6), have to mean the same thing afterwards.
+    Simulation sim(0x1234ULL);
+    const BallScene scene = spawnBallScene(sim.world(), 1);
+    for (int i = 0; i < 60; ++i) step(sim);
+
+    SimSnapshotState saved;
+    saveSimState(sim.world(), saved);
+    const EntityId ballId = World::toId(scene.ball);
+    const EntityId playerId = World::toId(scene.player);
+
+    for (int i = 0; i < 30; ++i) step(sim);
+    REQUIRE(restoreSimState(sim.world(), saved));
+
+    CHECK(World::toId(sim.world().ball) == ballId);
+    CHECK(sim.world().valid(ballId));
+    CHECK(sim.world().valid(playerId));
+    CHECK(sim.world().registry.all_of<CBall>(World::fromId(ballId)));
+    CHECK(sim.world().registry.all_of<CCharState>(World::fromId(playerId)));
+}
+
+TEST_CASE("ball possession state survives a restore") {
+    Simulation sim(0x77ULL);
+    const BallScene scene = spawnBallScene(sim.world(), 1);
+
+    // Run until the ball has been picked up at least once.
+    for (int i = 0; i < 400; ++i) {
+        step(sim);
+        if (sim.world().registry.get<CBall>(scene.ball).mode == BallMode::Carried) break;
+    }
+
+    SimSnapshotState saved;
+    saveSimState(sim.world(), saved);
+    const CBall before = sim.world().registry.get<CBall>(scene.ball);
+
+    for (int i = 0; i < 45; ++i) step(sim);
+    REQUIRE(restoreSimState(sim.world(), saved));
+
+    const CBall after = sim.world().registry.get<CBall>(World::fromId(World::toId(scene.ball)));
+    CHECK(after.mode == before.mode);
+    CHECK(after.carrier == before.carrier);
+    CHECK(after.trajTick == before.trajTick);
+    CHECK(after.perfect == before.perfect);
+}
+
+TEST_CASE("physics state survives a restore") {
+    // The ball's position lives inside Jolt while it is free, so this is the
+    // half of the state that our components do not hold.
+    Simulation sim(0x99ULL);
+    const BallScene scene = spawnBallScene(sim.world(), 1);
+    for (int i = 0; i < 200; ++i) step(sim);
+
+    SimSnapshotState saved;
+    saveSimState(sim.world(), saved);
+    const Vec3 ballPos = sim.world().registry.get<CTransform>(scene.ball).pos;
+
+    for (int i = 0; i < 60; ++i) step(sim);
+    REQUIRE(restoreSimState(sim.world(), saved));
+
+    // One more tick reads the position back out of Jolt; if physics had not
+    // been restored, it would diverge here.
+    step(sim);
+    const Vec3 restored = sim.world().registry.get<CTransform>(scene.ball).pos;
+    CHECK(distance(restored, ballPos) < 1.0f);
+}
+
+TEST_CASE("a snapshot fits the rollback budget") {
+    // DESIGN.md 3.7 budgets a full snapshot at well under a millisecond, which
+    // requires it to stay small. This is a canary, not a benchmark: a sudden
+    // jump means something non-trivial crept into a component.
+    Simulation sim(0x2024ULL);
+    spawnBallScene(sim.world(), 4);
+    for (int i = 0; i < 60; ++i) step(sim);
+
+    SimSnapshotState saved;
+    saveSimState(sim.world(), saved);
+
+    CAPTURE(saved.sizeBytes());
+    CHECK(saved.sizeBytes() > 0);
+    CHECK(saved.sizeBytes() < 256u * 1024u);
+}
+
+TEST_CASE("restoring rubbish fails instead of corrupting the world") {
+    Simulation sim(0x5ULL);
+    spawnBallScene(sim.world(), 1);
+    for (int i = 0; i < 30; ++i) step(sim);
+
+    SimSnapshotState empty;
+    CHECK_FALSE(restoreSimState(sim.world(), empty));
+
+    SimSnapshotState truncated;
+    saveSimState(sim.world(), truncated);
+    truncated.bytes.resize(truncated.bytes.size() / 3);
+    // Must report failure rather than leaving a half-loaded registry behind.
+    CHECK_FALSE(restoreSimState(sim.world(), truncated));
+}
