@@ -48,4 +48,13 @@ return {
 
     loose_ball_pop_speed = 5.5,
     loose_ball_pop_lift = 2.5,
+
+    -- Tackling a player who is not carrying gives the OTHER team an item. This
+    -- is the original's stand-in for a referee: play never stops, but hacking
+    -- down people off the ball funds your opponent's powerups. Without it,
+    -- off-ball tackling is free and the optimal play is to tackle constantly.
+    award_item_on_off_ball_tackle = true,
+    -- Whether that also applies when the ball is loose. Literally it should, but
+    -- contesting a free ball is not the same as fouling someone off the play.
+    award_item_when_ball_loose = false,
 }

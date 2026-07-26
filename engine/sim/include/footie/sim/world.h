@@ -82,6 +82,12 @@ public:
     // The ball. Cached because nearly every system needs it and it is unique.
     entt::entity ball = entt::null;
 
+    // Items each team has earned but not yet been handed, per DESIGN.md 4.3.1.
+    // The rule lives in the simulation now; the item system (Phase 6) is what
+    // turns an award into something in a player's hand, so until then this
+    // accumulates and the debug overlay shows it.
+    std::array<std::uint8_t, 2> pendingItemAwards{};
+
     // Creates the physics world and arena collision. Call once per match,
     // before spawning anything.
     void initPhysics();

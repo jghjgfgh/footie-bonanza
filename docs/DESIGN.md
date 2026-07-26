@@ -279,6 +279,7 @@ common path). Payload entity references are `entt::entity` in C++, opaque handle
 | `OnGetUp` | `player` | Char state |
 | `OnDodge` | `player, dodgedTackler?` | Char state |
 | `OnSave` / `OnParry` | `keeper, shooter, shotKind` | Keeper |
+| `OnOffBallTackle` | `tackler, victim, awardedTeam` | Combat |
 | `OnItemSpawn` | `pickupEntity, itemDefId, pos` | Items |
 | `OnItemPickup` | `player, itemDefId` | Items |
 | `OnItemUse` | `player, itemDefId, aimPos?` | Items |
@@ -563,8 +564,21 @@ snapshot.) Overlaps collect victims → sort by entity id → resolve each:
 - Damage tier by move + `power` vs `defense` stats: **Soft** → `Stunned`; **Hard** →
   `KnockedDown` + knockback arc away from tackler.
 
-Tackling a non-carrier is *legal and encouraged* (no fouls) but leaves the tackler in
-recovery — the cost model is time, not penalties.
+**Tackling a non-carrier hands the opposing team an item.** This is the original's
+substitute for a referee, and it is the thing that makes "no fouls" work: play is never
+stopped, but hacking down players who are nowhere near the ball is self-punishing,
+because the victim's team gets a powerup out of it. Without it, off-ball tackling is
+free and the correct strategy is to tackle constantly.
+
+So the cost of a challenge is time *plus*, when it lands on someone not carrying, an
+item for the opposition. `OnOffBallTackle` carries the award, and the item system
+(Phase 6) is what turns it into something in a player's hand — the engine states the
+rule, content decides what the reward is.
+
+Open question for playtesting: whether this should fire during a loose-ball scramble.
+Taken literally — "the victim was not carrying" — it does, which may be harsh when two
+players are legitimately contesting a free ball. Faithful to the original is the
+starting point; `combat.award_item_on_off_ball_tackle` can gate it.
 
 **4.3.2 Fence slams.** The arena wall is two colliders: the physical fence and, at
 knockback time, the slam detector described in §4.2. A slam applies `FenceSlammed`
@@ -1036,6 +1050,11 @@ raises an error if called outside a sim-side callback. This split is what keeps
 determinism intact with mods installed.
 
 ### 6.5 Content categories
+
+**How items are earned.** Two routes, both from the original: a team is awarded an item
+when one of its players is tackled without the ball (§4.3.1), and shooting hard at goal
+earns one. Both arrive as events, so the item system decides *what* is granted while the
+engine only says *that* it was earned.
 
 **Items/powerups** — `register_item`:
 

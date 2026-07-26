@@ -157,6 +157,15 @@ struct CombatTuning {
     // outright instead.
     float looseBallPopSpeed = 5.5f;
     float looseBallPopLift = 2.5f;
+
+    // Tackling someone who is not carrying awards the opposing team an item —
+    // the original's substitute for a referee, and what stops off-ball tackling
+    // being free (DESIGN.md 4.3.1).
+    bool awardItemOnOffBallTackle = true;
+    // Whether that also applies while the ball is loose. Taken literally it
+    // does, but two players legitimately contesting a free ball is a different
+    // situation from hacking down someone off the play. Open playtest question.
+    bool awardItemWhenBallLoose = false;
 };
 
 struct TuningTables {

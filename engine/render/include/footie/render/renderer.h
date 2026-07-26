@@ -60,6 +60,11 @@ private:
     // events compose instead of one cancelling the other (DESIGN.md 5.2).
     float trauma_ = 0.0f;
 
+    // Banner for the off-ball tackle penalty: with no referee, the game itself
+    // has to say that a challenge just cost you something.
+    float offBallAwardShownFor_ = 0.0f;
+    TeamId offBallAwardTeam_ = kTeamNone;
+
     MatchCamera camera_;
     std::vector<EntitySnapshot> interpolated_;
     bool initialised_ = false;

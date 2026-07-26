@@ -1,8 +1,10 @@
 // Contact and combat (DESIGN.md 4.3).
 //
-// Tackling is legal and encouraged — there are no fouls — so the cost of a
-// challenge is time. A whiffed slide leaves you on the floor while the carrier
-// walks away; that is the entire penalty system.
+// There is no referee, so a challenge is never whistled — but it is not free
+// either. It costs time (a whiffed slide leaves you on the floor while the
+// carrier walks away) and, when it lands on someone who was not carrying, it
+// awards the opposing team an item. That second half is the original's substitute
+// for fouls, and without it the optimal strategy is to tackle constantly.
 //
 // Runs after sysMovement, which matters twice over: tackle hitboxes sweep along
 // the motion the tackler actually achieved this tick, and knockback that was
@@ -223,6 +225,21 @@ void sysCombat(World& w) {
         if (victimCarrying) {
             // A slide takes the ball; a lunge knocks it into the scramble.
             dispossess(w, hit.tackler, /*steal=*/hit.slide);
+        } else if (t.awardItemOnOffBallTackle) {
+            // Hitting someone who was not carrying funds the opposition. This is
+            // the whole reason "no fouls" is playable: the challenge is legal and
+            // play continues, but it is not free (DESIGN.md 4.3.1).
+            const bool ballLoose = !ball || ball->mode != BallMode::Carried;
+            if (!ballLoose || t.awardItemWhenBallLoose) {
+                const auto* victimTeam = w.registry.try_get<CTeam>(hit.victim);
+                if (victimTeam && victimTeam->team < 2) {
+                    auto& awarded = w.pendingItemAwards[static_cast<std::size_t>(victimTeam->team)];
+                    // Saturate rather than wrap: a team cannot bank an unbounded
+                    // stack of items from being repeatedly fouled.
+                    if (awarded < 9) ++awarded;
+                    w.bus.emit(OnOffBallTackle{hit.tacklerId, hit.victimId, victimTeam->team});
+                }
+            }
         }
 
         w.bus.emit(OnTackle{hit.tacklerId, hit.victimId,

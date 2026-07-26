@@ -360,6 +360,92 @@ TEST_CASE("a stunned player cannot be tackled again mid-stun") {
     }
 }
 
+TEST_CASE("tackling a player without the ball awards the other team an item") {
+    // The original's substitute for a referee: play never stops, but hacking
+    // down someone off the ball funds your opponent (DESIGN.md 4.3.1).
+    Duel d;
+    World& w = d.world();
+    const TeamId victimTeam = w.registry.get<CTeam>(d.victim).team;
+
+    // A third player carries the ball, well clear of the duel. The attacker
+    // cannot be the carrier — you cannot tackle while holding the ball — so
+    // testing this needs someone else on it, which is also the real situation.
+    const entt::entity bystander =
+        spawnCharacter(w, kNoHumanSlot, Vec3{-10.0f, 0.0f, 6.0f}, 0, Role::Striker);
+    auto& ball = w.registry.get<CBall>(d.ball);
+    const Vec3 atBystander = w.registry.get<CTransform>(bystander).pos + Vec3{0.0f, 0.22f, 0.6f};
+    w.registry.get<CTransform>(d.ball).pos = atBystander;
+    if (w.physics) w.physics->teleportBody(ball.body, atBystander, Vec3{});
+    ball.mode = BallMode::Carried;
+    ball.carrier = World::toId(bystander);
+    w.tuning.combat.awardItemWhenBallLoose = false;
+
+    EventCounter<OnOffBallTackle> awards(w);
+    const std::uint8_t before = w.pendingItemAwards[victimTeam];
+
+    d.tackle(/*slide=*/false, 8);
+
+    CHECK(awards.count == 1);
+    CHECK(awards.last.awardedTeam == victimTeam);
+    CHECK(w.pendingItemAwards[victimTeam] == before + 1);
+}
+
+TEST_CASE("dispossessing the carrier awards nothing") {
+    // A fair challenge on the ball must not be penalised, or defending becomes
+    // impossible.
+    Duel d;
+    REQUIRE(d.giveBallToVictim());
+    EventCounter<OnOffBallTackle> awards(d.world());
+
+    d.tackle(/*slide=*/true, 8);
+
+    CHECK(awards.count == 0);
+    const TeamId victimTeam = d.world().registry.get<CTeam>(d.victim).team;
+    CHECK(d.world().pendingItemAwards[victimTeam] == 0);
+}
+
+TEST_CASE("the off-ball award can be switched off") {
+    Duel d;
+    d.world().tuning.combat.awardItemOnOffBallTackle = false;
+    EventCounter<OnOffBallTackle> awards(d.world());
+
+    d.tackle(/*slide=*/false, 8);
+
+    CHECK(awards.count == 0);
+}
+
+TEST_CASE("a loose ball does not count as off-ball by default") {
+    // Two players contesting a free ball is a different situation from fouling
+    // someone off the play; gated behind award_item_when_ball_loose.
+    Duel d;  // ball is parked far away and uncarried
+    EventCounter<OnOffBallTackle> awards(d.world());
+
+    d.tackle(/*slide=*/false, 8);
+    CHECK(awards.count == 0);
+
+    Duel loose;
+    loose.world().tuning.combat.awardItemWhenBallLoose = true;
+    EventCounter<OnOffBallTackle> looseAwards(loose.world());
+    loose.tackle(/*slide=*/false, 8);
+    CHECK(looseAwards.count == 1);
+}
+
+TEST_CASE("awards saturate rather than wrapping") {
+    // A team being repeatedly fouled must not bank an unbounded stack, and the
+    // counter is a byte.
+    Duel d;
+    d.world().tuning.combat.awardItemWhenBallLoose = true;
+    const TeamId victimTeam = d.world().registry.get<CTeam>(d.victim).team;
+
+    for (int i = 0; i < 40; ++i) {
+        // Clear the stun so the next challenge can connect.
+        d.world().registry.remove<CStun>(d.victim);
+        d.world().registry.remove<CIFrames>(d.victim);
+        d.tackle(/*slide=*/false, 20);
+    }
+    CHECK(d.world().pendingItemAwards[victimTeam] <= 9);
+}
+
 TEST_CASE("combat keeps the simulation deterministic") {
     const auto runOnce = [](std::uint64_t seed) {
         Simulation sim(seed);

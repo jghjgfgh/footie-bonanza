@@ -20,6 +20,7 @@ constexpr std::array<std::string_view, kEventTypeCount> kEventNames{
     "OnItemSpawn", "OnItemPickup", "OnItemUse",
     "OnHazardActivate", "OnHazardDeactivate", "OnHazardHit",
     "OnStatusApplied", "OnStatusExpired",
+    "OnOffBallTackle",
 };
 
 static_assert(kEventNames[eventIndex<OnMatchStart>] == "OnMatchStart");
@@ -27,6 +28,7 @@ static_assert(kEventNames[eventIndex<OnGoal>] == "OnGoal");
 static_assert(kEventNames[eventIndex<OnPerfectPass>] == "OnPerfectPass");
 static_assert(kEventNames[eventIndex<OnHitstop>] == "OnHitstop");
 static_assert(kEventNames[eventIndex<OnStatusExpired>] == "OnStatusExpired");
+static_assert(kEventNames[eventIndex<OnOffBallTackle>] == "OnOffBallTackle");
 
 }  // namespace
 

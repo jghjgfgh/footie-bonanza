@@ -98,6 +98,14 @@ void readBall(lua_State* L, BallTuning& t) {
     readTicks(L, "perfect_carry_decay_ticks", t.perfectCarryDecayTicks);
 }
 
+bool readBool(lua_State* L, const char* key, bool& out) {
+    lua_getfield(L, -1, key);
+    const bool ok = lua_isboolean(L, -1);
+    if (ok) out = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return ok;
+}
+
 void readCombat(lua_State* L, CombatTuning& t) {
     readTicks(L, "lunge_windup_ticks", t.lungeWindupTicks);
     readTicks(L, "lunge_active_ticks", t.lungeActiveTicks);
@@ -128,6 +136,9 @@ void readCombat(lua_State* L, CombatTuning& t) {
 
     readFloat(L, "loose_ball_pop_speed", t.looseBallPopSpeed);
     readFloat(L, "loose_ball_pop_lift", t.looseBallPopLift);
+
+    readBool(L, "award_item_on_off_ball_tackle", t.awardItemOnOffBallTackle);
+    readBool(L, "award_item_when_ball_loose", t.awardItemWhenBallLoose);
 }
 
 std::int64_t fileWriteTime(const std::string& path) {

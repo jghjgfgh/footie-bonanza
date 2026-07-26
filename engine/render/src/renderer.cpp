@@ -55,6 +55,12 @@ void Renderer::subscribeJuice(World& world) {
         // The biggest hit in the game gets the biggest shake.
         trauma_ = std::min(1.0f, trauma_ + 0.8f);
     });
+    world.bus.subscribePresentation<OnOffBallTackle>([this](const OnOffBallTackle& e) {
+        // The player needs to know they just funded the opposition, since there
+        // is no referee to tell them.
+        offBallAwardTeam_ = e.awardedTeam;
+        offBallAwardShownFor_ = 1.6f;
+    });
 }
 
 bool Renderer::init(int width, int height, const char* title) {
@@ -253,10 +259,23 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         break;
     }
 
+    line(TextFormat("items owed  team0 %u  team1 %u",
+                    world.pendingItemAwards[0], world.pendingItemAwards[1]));
     line(TextFormat("tuning reloads %d", stats.tuningReloads));
     line(TextFormat("F1 fence [%s]  F2 controls [%s]  F3 debug",
                     showNearFence_ ? "on" : "off", showControls_ ? "on" : "off"),
          Color{150, 200, 255, 255});
+
+    if (offBallAwardShownFor_ > 0.0f) {
+        offBallAwardShownFor_ -= GetFrameTime();
+        const char* text = TextFormat("OFF-BALL TACKLE  -  ITEM TO TEAM %u", offBallAwardTeam_);
+        const Vector2 size = MeasureTextEx(font, text, kFontSize, kSpacing);
+        const float x = (static_cast<float>(GetScreenWidth()) - size.x) * 0.5f;
+        DrawRectangle(static_cast<int>(x) - 14, 96, static_cast<int>(size.x) + 28,
+                      static_cast<int>(kFontSize) + 16, Color{120, 30, 20, 220});
+        DrawTextEx(font, text, Vector2{x, 104.0f}, kFontSize, kSpacing,
+                   Color{255, 220, 200, 255});
+    }
 
     if (!showControls_) return;
 

@@ -200,6 +200,15 @@ struct OnHitstop {
     TickCount ticks = 0;
 };
 
+// A tackle that landed on someone who was not carrying the ball. The original's
+// substitute for a referee: play never stops, but the victim's team is awarded an
+// item, which is what stops off-ball tackling being free (DESIGN.md 4.3.1).
+struct OnOffBallTackle {
+    EntityId tackler = kNoEntity;
+    EntityId victim = kNoEntity;
+    TeamId awardedTeam = kTeamNone;
+};
+
 // --- keeper -----------------------------------------------------------------------
 
 struct OnSave {
@@ -275,7 +284,9 @@ using Event = std::variant<
     OnSave, OnParry,
     OnItemSpawn, OnItemPickup, OnItemUse,
     OnHazardActivate, OnHazardDeactivate, OnHazardHit,
-    OnStatusApplied, OnStatusExpired
+    OnStatusApplied, OnStatusExpired,
+    // Appended: the variant order is part of the replay format.
+    OnOffBallTackle
 >;
 
 inline constexpr std::size_t kEventTypeCount = std::variant_size_v<Event>;
