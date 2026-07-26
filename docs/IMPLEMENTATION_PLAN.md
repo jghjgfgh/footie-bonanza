@@ -304,7 +304,9 @@ item and hazard prototypes onto it (they get thrown away and rebuilt as mods).
   now and into rollback snapshots in Phase 8. The mod-facing contract is documented
   and enforced from day one so base content is born rollback-safe.
 - Item pickup/spawn engine plumbing (`CItemHolder`, `CItemPickup`, spawn cadence)
-  and AI `UseItem` utility hook.
+  and AI `UseItem` utility hook. The spawner draws from `World::pendingItemAwards`,
+  the per-team pool that off-ball tackles have been filling since Phase 3
+  (§4.3.1) — the rule already exists, this phase is what pays it out.
 - Hot reload (§6.7): watcher, full mod teardown/rebuild mid-match, asset mtime
   reload through `ContentIndex`.
 - **Ports:** 2 items (bomb, speed boots) and 1 hazard (fence electric shock — the

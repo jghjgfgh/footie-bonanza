@@ -575,6 +575,13 @@ item for the opposition. `OnOffBallTackle` carries the award, and the item syste
 (Phase 6) is what turns it into something in a player's hand — the engine states the
 rule, content decides what the reward is.
 
+**Awards go to a team pool, not to the fouled player's hand.** `pendingItemAwards[team]`
+accrues (saturating, so repeated fouls cannot bank an unbounded stack) and the item
+system draws from it when it next grants that team an item. Two reasons this beats
+arming the victim instantly: item *pacing* stays owned by the item system rather than
+being dictated by whenever a tackle happens, and the reward reaches whoever is actually
+in a position to use it instead of a player who is at that moment lying on the floor.
+
 Open question for playtesting: whether this should fire during a loose-ball scramble.
 Taken literally — "the victim was not carrying" — it does, which may be harsh when two
 players are legitimately contesting a free ball. Faithful to the original is the
@@ -1054,7 +1061,8 @@ determinism intact with mods installed.
 **How items are earned.** Two routes, both from the original: a team is awarded an item
 when one of its players is tackled without the ball (§4.3.1), and shooting hard at goal
 earns one. Both arrive as events, so the item system decides *what* is granted while the
-engine only says *that* it was earned.
+engine only says *that* it was earned. Awards accrue to a per-team pool that the spawner
+draws from, which keeps item pacing under the item system's control.
 
 **Items/powerups** — `register_item`:
 
@@ -1364,5 +1372,6 @@ status. This is the primary mitigation for "ball feel is wrong" risk.
 | 20 | ENet for transport | Small, proven, vcpkg port; encryption/relay-class features deferred with matchmaking |
 | 21 | Online capped at 4 humans (2v2), couch+online mixing allowed | Bounds rollback CPU/bandwidth; matches the original's competitive format; input slots were already device-agnostic |
 | 22 | Mod rollback contract = host-owned `strikers.state`, never Lua VM snapshots | The only tractable way to make Lua mods rollback-safe; doubles as hot-reload state survival |
+| 23a | Off-ball tackle awards go to a team pool, not straight into the fouled player's hand | Keeps item pacing owned by the item system, and the reward reaches someone able to use it rather than a player currently on the floor |
 | 23 | Auto-switch hands control over at pass *release*, not arrival | Flight time is when the receiver needs positioning; switching on arrival makes one-timers a reflex test rather than a positioning one, and leaves solo players unable to use Perfect Passes at all |
 | 24 | Perfect Pass = positional window + voice telegraph + one-timer finish (original SMS style), not the Wii sequel's ball-charge meter | Faithful to the GameCube original; a pass-count meter would double-count with the charge-shot system |

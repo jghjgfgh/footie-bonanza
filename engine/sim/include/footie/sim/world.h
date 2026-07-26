@@ -83,9 +83,9 @@ public:
     entt::entity ball = entt::null;
 
     // Items each team has earned but not yet been handed, per DESIGN.md 4.3.1.
-    // The rule lives in the simulation now; the item system (Phase 6) is what
-    // turns an award into something in a player's hand, so until then this
-    // accumulates and the debug overlay shows it.
+    // A team pool rather than a grant to the fouled player: item pacing stays
+    // owned by the item system (Phase 6), which draws from here, and the reward
+    // reaches someone able to use it rather than a player lying on the floor.
     std::array<std::uint8_t, 2> pendingItemAwards{};
 
     // Creates the physics world and arena collision. Call once per match,
