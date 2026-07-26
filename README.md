@@ -65,7 +65,8 @@ player slot; the press-to-join flow lands in Phase 4):
 | Pass / Lob | J / K | X / Y |
 | Shoot (hold to charge) | space | A |
 | Dodge | ctrl | LB |
-| Tackle *(Phase 3)* | L | B / circle |
+| Tackle | L | B / circle |
+| Slide tackle | sprint + tackle | RB + B |
 | Use item *(Phase 6)* | E | d-pad down |
 | Switch player *(Phase 4)* | Q | LT |
 | Call keeper *(Phase 4)* | R | start |

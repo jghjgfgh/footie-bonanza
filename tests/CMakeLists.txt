@@ -20,6 +20,7 @@ add_executable(footie_tests
     unit/trajectory_test.cpp
     unit/ball_control_test.cpp
     unit/player_switching_test.cpp
+    unit/combat_test.cpp
 )
 
 target_link_libraries(footie_tests

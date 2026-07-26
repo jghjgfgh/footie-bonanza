@@ -159,6 +159,13 @@ struct JoltWorld::Impl {
     std::vector<JPH::Ref<JPH::CharacterVirtual>> characters;
     JPH::Ref<JPH::Shape> characterShape;
 
+    // CharacterVirtual is not a body, so it collides with the world but NOT with
+    // other virtual characters unless they are explicitly introduced to each
+    // other. Without this every player walks straight through every other
+    // player: tackles pass through their target, and there is no such thing as
+    // shielding the ball or being blocked off.
+    JPH::CharacterVsCharacterCollisionSimple characterVsCharacter;
+
     Impl() {
         physics.Init(kMaxBodies, kNumBodyMutexes, kMaxBodyPairs, kMaxContactConstraints,
                      broadPhaseLayers, objectVsBroadPhase, objectLayerPairs);
@@ -298,6 +305,11 @@ BodyHandle JoltWorld::createCharacter(Vec3 position, float radius, float height)
     JPH::Ref<JPH::CharacterVirtual> character = new JPH::CharacterVirtual(
         settings, JPH::RVec3(toJolt(position)), JPH::Quat::sIdentity(), &impl_->physics);
 
+    // Register both ways round: the new character must see the existing ones and
+    // they must see it.
+    character->SetCharacterVsCharacterCollision(&impl_->characterVsCharacter);
+    impl_->characterVsCharacter.Add(character);
+
     impl_->characters.push_back(character);
     return static_cast<BodyHandle>(impl_->characters.size() - 1);
 }
@@ -305,7 +317,9 @@ BodyHandle JoltWorld::createCharacter(Vec3 position, float radius, float height)
 void JoltWorld::destroyCharacter(BodyHandle character) {
     // Slots are not reused: an index remains stable for the life of the match,
     // so a stale handle can never silently address a different character.
-    if (character < impl_->characters.size()) impl_->characters[character] = nullptr;
+    if (character >= impl_->characters.size() || !impl_->characters[character]) return;
+    impl_->characterVsCharacter.Remove(impl_->characters[character]);
+    impl_->characters[character] = nullptr;
 }
 
 bool JoltWorld::moveCharacter(BodyHandle character, Vec3 velocity, bool& hitWall) {
@@ -317,6 +331,9 @@ bool JoltWorld::moveCharacter(BodyHandle character, Vec3 velocity, bool& hitWall
 
     c.SetLinearVelocity(toJolt(velocity));
     JPH::CharacterVirtual::ExtendedUpdateSettings updateSettings;
+    // Walking into another player should stop you rather than slide you around
+    // them, so the character is not treated as pushable here; the tackle system
+    // decides what contact means.
     c.ExtendedUpdate(kTickDtF, JPH::Vec3(0.0f, -9.81f, 0.0f), updateSettings,
                      impl_->physics.GetDefaultBroadPhaseLayerFilter(Layers::kMoving),
                      impl_->physics.GetDefaultLayerFilter(Layers::kMoving), {}, {},

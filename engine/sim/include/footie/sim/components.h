@@ -110,6 +110,16 @@ struct CPlayerInput {
     TickCount chargeHeldTicks = 0;
 };
 
+// A deliberately minimal opponent: run at the ball, challenge when close.
+//
+// Not the AI. The real thing — role zones, ball-relative offsets, utility action
+// selection — is Phase 4 (DESIGN.md 4.8). This exists only so contact has
+// something to happen against before then, and is replaced wholesale.
+struct CChaseBrain {
+    float tackleRange = 2.0f;
+    TickCount cooldown = 0;
+};
+
 // Present only on characters a local human currently controls.
 struct CHumanControlled {
     std::int8_t slot = kNoHumanSlot;
@@ -201,6 +211,52 @@ struct CPerfectWindow {
     Tick rearmTick = 0;
 };
 
+// --- contact & combat (DESIGN.md 4.3) ------------------------------------------------
+
+// Present while the character is stunned; its presence is the condition, so
+// there is no "is stunned" flag to fall out of step with a counter.
+struct CStun {
+    TickCount remaining = 0;
+    StunKind kind = StunKind::Soft;
+};
+
+// Present while immune to tackles. Hazards and items decide for themselves
+// whether to respect it (DESIGN.md 4.3.3).
+struct CIFrames {
+    TickCount remaining = 0;
+};
+
+// Entity-scoped gameplay freeze. Sim-side and therefore deterministic: hitstop
+// changes when things happen, so it cannot live in presentation (DESIGN.md
+// 4.3.4). Systems skip entities carrying it.
+struct CHitstop {
+    TickCount remaining = 0;
+};
+
+// An explicit displacement curve rather than a physics impulse. Characters are
+// kinematic, so knockback is fed through the controller and collides with the
+// fence like any other motion — which is how a fence slam is detected at all.
+struct CKnockback {
+    Vec3 direction{};
+    float speed = 0.0f;
+    TickCount remaining = 0;
+    TickCount total = 0;
+    bool hard = false;
+};
+
+// The active window of a tackle. Kept on the tackler rather than spawned as a
+// separate hitbox entity: it is swept from the tackler either way, and this
+// avoids per-tackle entity churn in the registry that rollback would have to
+// snapshot.
+struct CTackle {
+    bool slide = false;
+    TickCount windup = 0;
+    TickCount active = 0;
+    TickCount recover = 0;
+    float reach = 1.0f;
+    bool hasHit = false;   // one tackle connects at most once
+};
+
 // --- lifetime ----------------------------------------------------------------------
 
 struct CLifetime {
@@ -238,5 +294,11 @@ FOOTIE_ASSERT_COMPONENT(CBall);
 FOOTIE_ASSERT_COMPONENT(CPossession);
 FOOTIE_ASSERT_COMPONENT(CChargeMeter);
 FOOTIE_ASSERT_COMPONENT(CPerfectWindow);
+FOOTIE_ASSERT_COMPONENT(CStun);
+FOOTIE_ASSERT_COMPONENT(CIFrames);
+FOOTIE_ASSERT_COMPONENT(CHitstop);
+FOOTIE_ASSERT_COMPONENT(CKnockback);
+FOOTIE_ASSERT_COMPONENT(CTackle);
+FOOTIE_ASSERT_COMPONENT(CChaseBrain);
 
 }  // namespace fb

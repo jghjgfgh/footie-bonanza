@@ -108,9 +108,61 @@ struct BallTuning {
     TickCount perfectCarryDecayTicks = 30;
 };
 
+// Contact and combat (DESIGN.md 4.3). Tackling is costed in time rather than
+// fouls — there are none — so the frame counts here are the whole risk/reward
+// balance of committing to a challenge.
+struct CombatTuning {
+    // Lunge: quick, short reach, cheap to whiff.
+    TickCount lungeWindupTicks = 6;
+    TickCount lungeActiveTicks = 8;
+    TickCount lungeRecoverTicks = 10;
+    float lungeSpeed = 11.0f;
+    float lungeReach = 1.15f;
+
+    // Slide: longer reach and steals cleanly, but a whiff leaves you on the
+    // floor for a long time.
+    TickCount slideWindupTicks = 3;
+    TickCount slideActiveTicks = 14;
+    TickCount slideRecoverTicks = 30;
+    float slideSpeed = 14.5f;
+    float slideReach = 1.6f;
+
+    // A challenge is "hard" when the tackler's power sufficiently outweighs the
+    // victim's defense, or when the victim was charging a shot — interrupting a
+    // charge is meant to be brutal, since charging is the risk half of the
+    // charge/reward loop.
+    float hardHitPowerRatio = 1.25f;
+    TickCount softStunTicks = 22;
+    TickCount knockdownTicks = 50;
+    TickCount fenceSlamStunTicks = 90;
+    TickCount getUpTicks = 15;
+    TickCount getUpIFrames = 30;
+
+    // Knockback is an explicit displacement curve, not an impulse: characters
+    // are kinematic, so this is fed through the controller and therefore
+    // collides with the fence like anything else.
+    float knockbackSoftSpeed = 4.0f;
+    float knockbackHardSpeed = 9.0f;
+    TickCount knockbackTicks = 14;
+    // Knockback still carrying this much speed when the controller is blocked is
+    // a fence slam rather than a shove into a wall.
+    float fenceSlamSpeedThreshold = 4.5f;
+
+    // Hitstop is sim-side because it changes gameplay timing, so it has to be
+    // deterministic (DESIGN.md 4.3.4).
+    TickCount hitstopSoftTicks = 3;
+    TickCount hitstopHardTicks = 6;
+
+    // How hard the ball pops out of a dispossessed carrier. A slide steals it
+    // outright instead.
+    float looseBallPopSpeed = 5.5f;
+    float looseBallPopLift = 2.5f;
+};
+
 struct TuningTables {
     MovementTuning movement;
     BallTuning ball;
+    CombatTuning combat;
 };
 
 // Loads and watches tuning/*.lua. One instance is owned by the host; the

@@ -1,0 +1,382 @@
+// Contact and combat (DESIGN.md 4.3).
+//
+// The resolution matrix is where this system goes wrong: i-frames, dodges,
+// carrying, and the two tackle kinds all interact, and a missed case shows up as
+// a tackle that inexplicably does nothing.
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+
+#include "footie/sim/scenario.h"
+#include "footie/sim/simulation.h"
+
+using namespace fb;
+
+namespace {
+
+// Two opposing characters facing each other, close enough to tackle.
+struct Duel {
+    Simulation sim{0xC0117D3ULL};
+    entt::entity attacker = entt::null;
+    entt::entity victim = entt::null;
+    entt::entity ball = entt::null;
+
+    explicit Duel(float gap = 1.0f) {
+        World& w = sim.world();
+        w.initPhysics();
+        attacker = spawnCharacter(w, 0, Vec3{0.0f, 0.0f, 0.0f}, 0, Role::Mid);
+        victim = spawnCharacter(w, kNoHumanSlot, Vec3{gap, 0.0f, 0.0f}, 1, Role::Mid);
+        ball = spawnBall(w, Vec3{40.0f, w.tuning.ball.radius, 40.0f});  // parked away
+
+        // Attacker faces +x, toward the victim. The victim faces the same way,
+        // i.e. away from the attacker, so the ball can be placed in front of them
+        // without it landing between the two — where the attacker would simply
+        // pick it up before any tackle happened.
+        w.registry.get<CCharController>(attacker).yaw = yawFromDirection(Vec3{1.0f, 0.0f, 0.0f});
+        w.registry.get<CCharController>(victim).yaw = yawFromDirection(Vec3{1.0f, 0.0f, 0.0f});
+    }
+
+    World& world() { return sim.world(); }
+
+    void setInput(Vec2 move, std::uint32_t held = 0) {
+        InputFrame frame;
+        frame.move = move;
+        frame.held = held;
+        world().humanInput[0] = frame;
+    }
+
+    void run(TickCount ticks) {
+        for (TickCount i = 0; i < ticks; ++i) {
+            sim.tick();
+            world().bus.clearFrameEvents();
+        }
+    }
+
+    CharState victimState() { return world().registry.get<CCharState>(victim).state; }
+    CharState attackerState() { return world().registry.get<CCharState>(attacker).state; }
+
+    // Presses tackle (optionally sprinting, which slides) and lets it play out.
+    void tackle(bool slide, TickCount settle = 6) {
+        setInput(Vec2{1.0f, 0.0f}, bit(Button::Tackle) | (slide ? bit(Button::Sprint) : 0u));
+        run(1);
+        setInput(Vec2{});
+        run(settle);
+    }
+
+    // Puts the ball in the victim's possession, on their far side so the
+    // attacker cannot capture it first.
+    bool giveBallToVictim() {
+        World& w = world();
+        auto& b = w.registry.get<CBall>(ball);
+        const Vec3 front = w.registry.get<CTransform>(victim).pos +
+                           Vec3{0.7f, w.tuning.ball.radius, 0.0f};
+        w.registry.get<CTransform>(ball).pos = front;
+        if (w.physics && b.body != kNoBody) w.physics->teleportBody(b.body, front, Vec3{});
+        b.captureCooldown = 0;
+        for (int i = 0; i < 60; ++i) {
+            run(1);
+            const auto& current = w.registry.get<CBall>(ball);
+            if (current.mode == BallMode::Carried) {
+                return current.carrier == World::toId(victim);
+            }
+        }
+        return false;
+    }
+};
+
+template <typename T>
+struct EventCounter {
+    int count = 0;
+    T last{};
+    explicit EventCounter(World& w) {
+        w.bus.subscribeSim<T>([this](const T& e) {
+            ++count;
+            last = e;
+        });
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a lunge tackle stuns a nearby opponent") {
+    Duel d;
+    EventCounter<OnTackle> tackles(d.world());
+
+    d.tackle(/*slide=*/false, 12);
+
+    // Two events: the attempt, then the connection.
+    CHECK(tackles.count >= 1);
+    CHECK(tackles.last.hit);
+    CHECK(tackles.last.kind == TackleKind::Lunge);
+    CHECK(d.world().registry.all_of<CStun>(d.victim));
+}
+
+TEST_CASE("a tackle knocks the victim away from the tackler") {
+    Duel d;
+    const float before = d.world().registry.get<CTransform>(d.victim).pos.x;
+    d.tackle(/*slide=*/false, 20);
+    CHECK(d.world().registry.get<CTransform>(d.victim).pos.x > before + 0.3f);
+}
+
+TEST_CASE("a tackle out of range does nothing") {
+    Duel d(/*gap=*/6.0f);
+    EventCounter<OnTackle> tackles(d.world());
+
+    d.tackle(/*slide=*/false, 12);
+
+    CHECK_FALSE(d.world().registry.all_of<CStun>(d.victim));
+    CHECK(tackles.last.hit == false);
+}
+
+TEST_CASE("a tackle cannot catch someone behind the tackler") {
+    // A challenge commits to a direction, which is what makes it beatable.
+    Duel d;
+    World& w = d.world();
+    w.registry.get<CCharController>(d.attacker).yaw = yawFromDirection(Vec3{-1.0f, 0.0f, 0.0f});
+
+    d.setInput(Vec2{-1.0f, 0.0f}, bit(Button::Tackle));
+    d.run(1);
+    d.setInput(Vec2{});
+    d.run(12);
+
+    CHECK_FALSE(w.registry.all_of<CStun>(d.victim));
+}
+
+TEST_CASE("i-frames make a tackle whiff") {
+    Duel d;
+    d.world().registry.emplace<CIFrames>(d.victim, CIFrames{60});
+
+    d.tackle(/*slide=*/false, 12);
+
+    CHECK_FALSE(d.world().registry.all_of<CStun>(d.victim));
+}
+
+TEST_CASE("a teammate cannot be tackled") {
+    Duel d;
+    d.world().registry.get<CTeam>(d.victim).team = 0;  // same side now
+
+    d.tackle(/*slide=*/false, 12);
+
+    CHECK_FALSE(d.world().registry.all_of<CStun>(d.victim));
+}
+
+TEST_CASE("a slide tackle steals the ball outright") {
+    // The reward for the longer recovery: clean possession rather than a
+    // scramble.
+    Duel d;
+    REQUIRE(d.giveBallToVictim());
+    EventCounter<OnPossessionChange> possession(d.world());
+
+    d.tackle(/*slide=*/true, 8);
+
+    const auto& ball = d.world().registry.get<CBall>(d.ball);
+    CHECK(ball.mode == BallMode::Carried);
+    CHECK(ball.carrier == World::toId(d.attacker));
+    CHECK(possession.last.reason == PossessionReason::Steal);
+}
+
+TEST_CASE("a lunge pops the ball loose instead of stealing it") {
+    Duel d;
+    REQUIRE(d.giveBallToVictim());
+
+    d.tackle(/*slide=*/false, 8);
+
+    const auto& ball = d.world().registry.get<CBall>(d.ball);
+    CHECK(ball.mode == BallMode::Free);
+    CHECK(ball.carrier == kNoEntity);
+}
+
+TEST_CASE("a hard tackle knocks down; a weak one only stuns") {
+    // Power against defense decides the tier.
+    {
+        Duel strong;
+        strong.world().registry.get<CStats>(strong.attacker).power = 10.0f;
+        strong.world().registry.get<CStats>(strong.victim).defense = 1.0f;
+        strong.tackle(/*slide=*/false, 8);
+        REQUIRE(strong.world().registry.all_of<CStun>(strong.victim));
+        CHECK(strong.world().registry.get<CStun>(strong.victim).kind == StunKind::Knockdown);
+    }
+    {
+        Duel weak;
+        weak.world().registry.get<CStats>(weak.attacker).power = 1.0f;
+        weak.world().registry.get<CStats>(weak.victim).defense = 10.0f;
+        weak.tackle(/*slide=*/false, 8);
+        REQUIRE(weak.world().registry.all_of<CStun>(weak.victim));
+        CHECK(weak.world().registry.get<CStun>(weak.victim).kind == StunKind::Soft);
+    }
+}
+
+TEST_CASE("interrupting a charge is always a hard hit") {
+    // Charging is slow and vulnerable, and this is why: even a weak challenge
+    // that would normally only flinch its target knocks a charging player down.
+    Duel d;
+    REQUIRE(d.giveBallToVictim());
+
+    // The victim has to genuinely hold the button, not just have the flag set:
+    // sysCharState correctly cancels a charge whose button is not down, and it
+    // runs before combat resolves.
+    d.world().registry.emplace<CHumanControlled>(d.victim, CHumanControlled{1});
+    InputFrame victimInput;
+    victimInput.held = bit(Button::Shoot);
+    d.world().humanInput[1] = victimInput;
+
+    d.world().registry.get<CStats>(d.attacker).power = 1.0f;
+    d.world().registry.get<CStats>(d.victim).defense = 10.0f;
+
+    d.run(20);
+    REQUIRE(d.world().registry.get<CChargeMeter>(d.victim).charging);
+
+    d.tackle(/*slide=*/false, 8);
+
+    REQUIRE(d.world().registry.all_of<CStun>(d.victim));
+    CHECK(d.world().registry.get<CStun>(d.victim).kind == StunKind::Knockdown);
+    // And the charge is gone.
+    CHECK_FALSE(d.world().registry.get<CChargeMeter>(d.victim).charging);
+}
+
+TEST_CASE("a hit applies hitstop to both players") {
+    Duel d;
+    d.setInput(Vec2{1.0f, 0.0f}, bit(Button::Tackle));
+    d.run(1);
+    d.setInput(Vec2{});
+
+    // Step until the active window connects.
+    bool sawHitstop = false;
+    for (int i = 0; i < 20; ++i) {
+        d.run(1);
+        if (d.world().registry.all_of<CHitstop>(d.victim) &&
+            d.world().registry.all_of<CHitstop>(d.attacker)) {
+            sawHitstop = true;
+            break;
+        }
+    }
+    CHECK(sawHitstop);
+}
+
+TEST_CASE("hitstop expires rather than freezing the match forever") {
+    Duel d;
+    d.tackle(/*slide=*/false, 60);
+    CHECK_FALSE(d.world().registry.all_of<CHitstop>(d.attacker));
+    CHECK_FALSE(d.world().registry.all_of<CHitstop>(d.victim));
+}
+
+TEST_CASE("a whiffed slide is punished far harder than a whiffed lunge") {
+    // The entire cost model: no fouls, so a bad challenge costs time.
+    const auto recoveryTicks = [](bool slide) {
+        Duel d(/*gap=*/8.0f);  // out of range, so it whiffs
+        d.tackle(slide, 1);
+        int ticks = 0;
+        for (; ticks < 200; ++ticks) {
+            const CharState state = d.attackerState();
+            if (state != CharState::TackleLunge && state != CharState::SlideTackle &&
+                state != CharState::Recover) {
+                break;
+            }
+            d.run(1);
+        }
+        return ticks;
+    };
+
+    CHECK(recoveryTicks(true) > recoveryTicks(false));
+}
+
+TEST_CASE("a knocked-down player gets up and is briefly invulnerable") {
+    Duel d;
+    d.world().registry.get<CStats>(d.attacker).power = 10.0f;
+    d.world().registry.get<CStats>(d.victim).defense = 1.0f;
+    EventCounter<OnGetUp> getUps(d.world());
+
+    d.tackle(/*slide=*/false, 8);
+    REQUIRE(d.victimState() == CharState::KnockedDown);
+
+    // Long enough to cover the knockdown plus rising.
+    d.run(d.world().tuning.combat.knockdownTicks +
+          d.world().tuning.combat.getUpTicks + 20);
+
+    CHECK(getUps.count >= 1);
+    CHECK(d.victimState() != CharState::KnockedDown);
+    CHECK(d.world().registry.all_of<CIFrames>(d.victim));
+}
+
+TEST_CASE("one tackle connects at most once") {
+    Duel d;
+    EventCounter<OnKnockdown> knockdowns(d.world());
+    d.world().registry.get<CStats>(d.attacker).power = 10.0f;
+    d.world().registry.get<CStats>(d.victim).defense = 1.0f;
+
+    d.tackle(/*slide=*/false, 30);
+
+    CHECK(knockdowns.count == 1);
+}
+
+TEST_CASE("being driven into the fence is a slam, with the longest stun") {
+    Duel d;
+    World& w = d.world();
+
+    // Stand the victim against the fence with the attacker facing into it.
+    const float halfZ = w.arena.halfExtents.z;
+    w.registry.get<CTransform>(d.victim).pos = Vec3{0.0f, 0.0f, halfZ - 0.6f};
+    w.registry.get<CTransform>(d.attacker).pos = Vec3{0.0f, 0.0f, halfZ - 1.7f};
+    if (w.physics) {
+        w.physics->setCharacterPosition(w.registry.get<CCharController>(d.victim).body,
+                                        w.registry.get<CTransform>(d.victim).pos);
+        w.physics->setCharacterPosition(w.registry.get<CCharController>(d.attacker).body,
+                                        w.registry.get<CTransform>(d.attacker).pos);
+    }
+    w.registry.get<CCharController>(d.attacker).yaw = yawFromDirection(Vec3{0.0f, 0.0f, 1.0f});
+    w.registry.get<CStats>(d.attacker).power = 10.0f;
+    w.registry.get<CStats>(d.victim).defense = 1.0f;
+
+    EventCounter<OnFenceSlam> slams(w);
+
+    d.setInput(Vec2{0.0f, -1.0f}, bit(Button::Tackle));  // stick "down" is +z
+    d.run(1);
+    d.setInput(Vec2{});
+    d.run(30);
+
+    CHECK(slams.count >= 1);
+    if (slams.count >= 1) {
+        REQUIRE(w.registry.all_of<CStun>(d.victim));
+        CHECK(w.registry.get<CStun>(d.victim).kind == StunKind::FenceSlam);
+        CHECK(d.victimState() == CharState::FenceSlammed);
+    }
+}
+
+TEST_CASE("a stunned player cannot be tackled again mid-stun") {
+    Duel d;
+    d.tackle(/*slide=*/false, 8);
+    REQUIRE(d.world().registry.all_of<CStun>(d.victim));
+    const TickCount remaining = d.world().registry.get<CStun>(d.victim).remaining;
+
+    EventCounter<OnTackle> tackles(d.world());
+    d.tackle(/*slide=*/false, 4);
+
+    // The second challenge may be attempted, but it must not connect and
+    // re-apply a stun.
+    CHECK(d.world().registry.get<CStun>(d.victim).remaining <= remaining);
+    for (int i = 0; i < tackles.count; ++i) {
+        // Nothing to assert per event beyond the stun not being refreshed.
+    }
+}
+
+TEST_CASE("combat keeps the simulation deterministic") {
+    const auto runOnce = [](std::uint64_t seed) {
+        Simulation sim(seed);
+        spawnContactScene(sim.world(), 1, 2);
+        for (TickCount i = 0; i < 900; ++i) {
+            InputFrame frame;
+            const float phase = static_cast<float>(i % 70) / 70.0f;
+            frame.move = Vec2{std::sin(phase * 6.2831853f), std::cos(phase * 6.2831853f)};
+            if (i % 29 == 0) frame.held |= bit(Button::Tackle);
+            if (i % 43 == 0) frame.held |= bit(Button::Sprint) | bit(Button::Tackle);
+            if (i % 37 == 0) frame.held |= bit(Button::Pass);
+            sim.world().humanInput[0] = frame;
+            sim.tick();
+            sim.world().bus.clearFrameEvents();
+        }
+        return sim.world().stateHash();
+    };
+
+    CHECK(runOnce(0xF19871ULL) == runOnce(0xF19871ULL));
+}

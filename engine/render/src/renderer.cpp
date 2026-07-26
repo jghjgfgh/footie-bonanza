@@ -42,6 +42,21 @@ Color teamColor(TeamId team) {
 
 }  // namespace
 
+void Renderer::subscribeJuice(World& world) {
+    // Presentation lane only. The simulation has already decided what happened;
+    // this decides how it feels, and cannot alter the outcome.
+    world.bus.subscribePresentation<OnTackle>([this](const OnTackle& e) {
+        if (e.hit) trauma_ = std::min(1.0f, trauma_ + 0.35f);
+    });
+    world.bus.subscribePresentation<OnKnockdown>([this](const OnKnockdown&) {
+        trauma_ = std::min(1.0f, trauma_ + 0.25f);
+    });
+    world.bus.subscribePresentation<OnFenceSlam>([this](const OnFenceSlam&) {
+        // The biggest hit in the game gets the biggest shake.
+        trauma_ = std::min(1.0f, trauma_ + 0.8f);
+    });
+}
+
 bool Renderer::init(int width, int height, const char* title) {
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE);
     InitWindow(width, height, title);
@@ -221,6 +236,16 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         line(TextFormat("p%d %s (%u)  charge %.2f%s", human.slot, charStateName(state.state),
                         state.ticksInState, static_cast<double>(charge.charge),
                         charge.charging ? " charging" : ""));
+        const bool hitstopped = world.registry.all_of<CHitstop>(entity);
+        const auto* stun = world.registry.try_get<CStun>(entity);
+        if (hitstopped || stun) {
+            line(TextFormat("contact  %s%s", hitstopped ? "HITSTOP " : "",
+                            stun ? (stun->kind == StunKind::FenceSlam ? "FENCE SLAM"
+                                    : stun->kind == StunKind::Knockdown ? "knocked down"
+                                                                        : "stunned")
+                                 : ""),
+                 Color{255, 170, 120, 255});
+        }
         static constexpr const char* kModeNames[] = {"off", "on-pass", "full"};
         line(TextFormat("auto-switch %s   (F4 cycles)",
                         kModeNames[static_cast<int>(world.humanSlots[
@@ -247,7 +272,8 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         "shoot lofted (chip) I             RT",
         "  (hold either shot button to charge)",
         "dodge               ctrl          LB",
-        "tackle   (phase 3)  L             B / circle",
+        "tackle              L             B / circle",
+        "  (sprint + tackle = slide tackle)",
         "use item (phase 6)  E             dpad down",
         "switch player       Q             LT",
         "keeper   (phase 4)  R             start",
@@ -336,6 +362,11 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
 
     const float pitchRad = camera_.pitchDegrees * (kPi / 180.0f);
 
+    // Trauma decays in real time rather than per tick: it is presentation, so
+    // slow-motion should stretch it like everything else visual.
+    trauma_ = std::max(0.0f, trauma_ - GetFrameTime() * 1.6f);
+    const float shake = trauma_ * trauma_;
+
     Camera3D cam{};
     // Side-on: the camera sits off the pitch's long side and never yaws, so the
     // playfield reads left-to-right the way Strikers framed it.
@@ -347,6 +378,15 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
     cam.position = Vector3{camera_.target.x,
                            camera_.target.y + camera_.height,
                            camera_.target.z + camera_.distance * std::cos(pitchRad)};
+    if (shake > 0.0f) {
+        // Deterministic-looking wobble from the frame clock; presentation-only,
+        // so it deliberately does not draw from the simulation's RNG.
+        const float t = static_cast<float>(GetTime());
+        const float amplitude = shake * 0.9f;
+        cam.position.x += std::sin(t * 47.0f) * amplitude;
+        cam.position.y += std::sin(t * 61.0f) * amplitude * 0.6f;
+    }
+
     cam.target = toRay(camera_.target);
     cam.up = Vector3{0.0f, 1.0f, 0.0f};
     cam.fovy = camera_.fovY;

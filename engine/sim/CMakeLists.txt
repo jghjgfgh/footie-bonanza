@@ -19,6 +19,7 @@ add_library(footie_sim STATIC
     src/sys_ball_control.cpp
     src/sim_saveload.cpp
     src/sys_player_switching.cpp
+    src/sys_combat.cpp
 )
 
 target_include_directories(footie_sim PUBLIC include)
@@ -30,3 +31,19 @@ target_link_libraries(footie_sim
 )
 
 add_library(footie::sim ALIAS footie_sim)
+
+# Guard against a system having two definitions.
+#
+# When a system graduates from its placeholder in systems.cpp to its own
+# translation unit, the stub has to be deleted. Leaving both is an ODR violation
+# that links without complaint — the linker simply picks one, and if it picks the
+# stub the entire system becomes dead code that still appears to run. That
+# happened to sysCombat, and only a behavioural test caught it.
+add_custom_target(footie_sim_check_systems ALL
+    COMMAND ${CMAKE_COMMAND}
+        -DSIM_SRC_DIR=${CMAKE_CURRENT_SOURCE_DIR}/src
+        -P ${CMAKE_SOURCE_DIR}/cmake/FootieCheckSystems.cmake
+    COMMENT "Checking each simulation system is defined exactly once"
+    VERBATIM
+)
+add_dependencies(footie_sim footie_sim_check_systems)

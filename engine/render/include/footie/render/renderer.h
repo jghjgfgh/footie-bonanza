@@ -45,11 +45,20 @@ public:
 
     MatchCamera& camera() { return camera_; }
 
+    // Subscribes the juice systems to the presentation lane. Called once after
+    // the world exists; nothing here can write simulation state (DESIGN.md 5.2).
+    void subscribeJuice(World& world);
+
 private:
     void drawArena(const ArenaDesc& arena);
     void drawEntities(const World& world, float alpha);
     void drawDebugOverlay(const World& world, const RenderStats& stats);
     void drawBallDebug(const World& world);
+
+    // Trauma-based shake: accumulate, square it, decay. Squaring makes small
+    // knocks subtle and big ones violent, and accumulating means overlapping
+    // events compose instead of one cancelling the other (DESIGN.md 5.2).
+    float trauma_ = 0.0f;
 
     MatchCamera camera_;
     std::vector<EntitySnapshot> interpolated_;

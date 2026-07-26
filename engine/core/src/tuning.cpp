@@ -98,6 +98,38 @@ void readBall(lua_State* L, BallTuning& t) {
     readTicks(L, "perfect_carry_decay_ticks", t.perfectCarryDecayTicks);
 }
 
+void readCombat(lua_State* L, CombatTuning& t) {
+    readTicks(L, "lunge_windup_ticks", t.lungeWindupTicks);
+    readTicks(L, "lunge_active_ticks", t.lungeActiveTicks);
+    readTicks(L, "lunge_recover_ticks", t.lungeRecoverTicks);
+    readFloat(L, "lunge_speed", t.lungeSpeed);
+    readFloat(L, "lunge_reach", t.lungeReach);
+
+    readTicks(L, "slide_windup_ticks", t.slideWindupTicks);
+    readTicks(L, "slide_active_ticks", t.slideActiveTicks);
+    readTicks(L, "slide_recover_ticks", t.slideRecoverTicks);
+    readFloat(L, "slide_speed", t.slideSpeed);
+    readFloat(L, "slide_reach", t.slideReach);
+
+    readFloat(L, "hard_hit_power_ratio", t.hardHitPowerRatio);
+    readTicks(L, "soft_stun_ticks", t.softStunTicks);
+    readTicks(L, "knockdown_ticks", t.knockdownTicks);
+    readTicks(L, "fence_slam_stun_ticks", t.fenceSlamStunTicks);
+    readTicks(L, "get_up_ticks", t.getUpTicks);
+    readTicks(L, "get_up_iframes", t.getUpIFrames);
+
+    readFloat(L, "knockback_soft_speed", t.knockbackSoftSpeed);
+    readFloat(L, "knockback_hard_speed", t.knockbackHardSpeed);
+    readTicks(L, "knockback_ticks", t.knockbackTicks);
+    readFloat(L, "fence_slam_speed_threshold", t.fenceSlamSpeedThreshold);
+
+    readTicks(L, "hitstop_soft_ticks", t.hitstopSoftTicks);
+    readTicks(L, "hitstop_hard_ticks", t.hitstopHardTicks);
+
+    readFloat(L, "loose_ball_pop_speed", t.looseBallPopSpeed);
+    readFloat(L, "loose_ball_pop_lift", t.looseBallPopLift);
+}
+
 std::int64_t fileWriteTime(const std::string& path) {
     std::error_code ec;
     const auto time = fs::last_write_time(path, ec);
@@ -148,6 +180,8 @@ bool TuningStore::loadFile(const std::string& path) {
         readMovement(L, staged.movement);
     } else if (filename == "ball.lua") {
         readBall(L, staged.ball);
+    } else if (filename == "combat.lua") {
+        readCombat(L, staged.combat);
     } else {
         lastError_ = path + ": no parser registered for this tuning file";
         return false;
@@ -222,6 +256,7 @@ std::uint64_t TuningStore::contentHash() const {
     StateHasher h;
     h.bytes(&tables_.movement, sizeof(tables_.movement));
     h.bytes(&tables_.ball, sizeof(tables_.ball));
+    h.bytes(&tables_.combat, sizeof(tables_.combat));
     return h.digest();
 }
 

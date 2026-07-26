@@ -25,20 +25,37 @@ bool isCommitted(CharState state) {
         case CharState::Lob:
         case CharState::Shoot:
         case CharState::Trapping:
+        case CharState::TackleLunge:
+        case CharState::SlideTackle:
+        case CharState::Recover:
+        case CharState::GetUp:
             return true;
         default:
             return false;
     }
 }
 
+// Stun states are driven by CStun's countdown rather than a fixed duration, so
+// they are handled separately from committed states.
+bool isStunState(CharState state) {
+    return state == CharState::Stunned || state == CharState::KnockedDown ||
+           state == CharState::FenceSlammed;
+}
+
 TickCount stateDuration(CharState state, const TuningTables& tuning) {
     switch (state) {
-        case CharState::Dodge:    return tuning.movement.dodgeTicks;
-        case CharState::Pass:     return 8;
-        case CharState::Lob:      return 8;
-        case CharState::Shoot:    return 10;
-        case CharState::Trapping: return tuning.ball.trappingTicks;
-        default:                  return 0;
+        case CharState::Dodge:       return tuning.movement.dodgeTicks;
+        case CharState::Pass:        return 8;
+        case CharState::Lob:         return 8;
+        case CharState::Shoot:       return 10;
+        case CharState::Trapping:    return tuning.ball.trappingTicks;
+        case CharState::TackleLunge: return tuning.combat.lungeWindupTicks +
+                                            tuning.combat.lungeActiveTicks;
+        case CharState::SlideTackle: return tuning.combat.slideWindupTicks +
+                                            tuning.combat.slideActiveTicks;
+        case CharState::Recover:     return 0;  // set from the tackle that caused it
+        case CharState::GetUp:       return tuning.combat.getUpTicks;
+        default:                     return 0;
     }
 }
 
@@ -70,20 +87,80 @@ void sysCharState(World& w) {
         const EntityId id = World::toId(entity);
         const bool carrying = ball && ball->mode == BallMode::Carried && ball->carrier == id;
 
-        // --- committed states run to completion --------------------------------
-        if (isCommitted(state.state)) {
-            const TickCount duration = stateDuration(state.state, tuning);
-            if (state.ticksInState < duration) {
-                // Dodge keeps its burst velocity; the other committed states
-                // plant the character.
-                if (state.state == CharState::Dodge) {
-                    controller.velocity = controller.velocity;
-                } else {
-                    controller.velocity = Vec3{};
-                }
+        // --- hitstop -------------------------------------------------------------
+        // Frozen entities do nothing at all. This is sim-side because it changes
+        // when actions resolve, not merely how they look (DESIGN.md 4.3.4).
+        if (w.registry.all_of<CHitstop>(entity)) {
+            controller.velocity = Vec3{};
+            continue;
+        }
+
+        // --- knockback ------------------------------------------------------------
+        // An explicit ease-out displacement rather than an impulse. Driving it
+        // through the controller is what makes it collide with the fence, which
+        // is in turn how sysCombat detects a slam.
+        if (auto* knockback = w.registry.try_get<CKnockback>(entity)) {
+            if (knockback->remaining > 0) {
+                --knockback->remaining;
+                const float progress =
+                    knockback->total > 0
+                        ? static_cast<float>(knockback->remaining) /
+                              static_cast<float>(knockback->total)
+                        : 0.0f;
+                controller.velocity = knockback->direction * (knockback->speed * progress);
                 continue;
             }
+        }
+
+        // --- stunned --------------------------------------------------------------
+        // CStun's countdown owns the duration; sysStatus removes it and moves the
+        // character to GetUp, so there is one source of truth for "how long".
+        if (isStunState(state.state)) {
+            controller.velocity = Vec3{};
+            continue;
+        }
+
+        // --- tackle windows ------------------------------------------------------
+        // Windup counts down, then the active window; when the active window
+        // closes the character drops into Recover for the whiff cost.
+        if (auto* tackle = w.registry.try_get<CTackle>(entity)) {
+            if (tackle->windup > 0) {
+                --tackle->windup;
+            } else if (tackle->active > 0) {
+                --tackle->active;
+                if (tackle->active == 0) {
+                    state.stateArg = tackle->recover;
+                    enterState(state, CharState::Recover);
+                    w.registry.remove<CTackle>(entity);
+                }
+            }
+        }
+
+        // --- committed states run to completion --------------------------------
+        if (isCommitted(state.state)) {
+            // Recover's length comes from the tackle that caused it, so a
+            // whiffed slide is punished far harder than a whiffed lunge.
+            const TickCount duration = state.state == CharState::Recover
+                                           ? state.stateArg
+                                           : stateDuration(state.state, tuning);
+            if (state.ticksInState < duration) {
+                // A tackle and a dodge keep their committed momentum; the rest
+                // plant the character.
+                const bool keepsMomentum = state.state == CharState::Dodge ||
+                                           state.state == CharState::TackleLunge ||
+                                           state.state == CharState::SlideTackle;
+                if (!keepsMomentum) controller.velocity = Vec3{};
+                continue;
+            }
+            const bool wasGetUp = state.state == CharState::GetUp;
             enterState(state, CharState::Idle);
+            if (wasGetUp) {
+                // Briefly invulnerable on rising, so a knockdown in a crowd is
+                // not an endless loop of being re-hit (DESIGN.md 4.3.3).
+                w.registry.get_or_emplace<CIFrames>(entity).remaining =
+                    tuning.combat.getUpIFrames;
+                w.bus.emit(OnGetUp{id});
+            }
         }
 
         auto* charge = w.registry.try_get<CChargeMeter>(entity);
@@ -163,6 +240,7 @@ void sysCharState(World& w) {
         const bool receiving = state.state == CharState::Receiving;
 
         // --- locomotion ---------------------------------------------------------
+        const Vec3 facingOfController{std::sin(controller.yaw), 0.0f, std::cos(controller.yaw)};
         const Vec2 stick = input.frame.move;
         const bool moving = lengthSq(stick) > 0.01f;
         const bool sprinting = input.frame.isHeld(Button::Sprint) && moving && !carrying;
@@ -226,6 +304,35 @@ void sysCharState(World& w) {
         // --- dodge --------------------------------------------------------------
         // Checked after locomotion so the burst uses the facing the player just
         // set, which is what makes a dodge feel directed rather than arbitrary.
+        // --- tackling -------------------------------------------------------------
+        // Only meaningful without the ball: dispossessing the carrier is the
+        // point. Slide is the committed version — more reach, far worse whiff.
+        if (input.buffer.hasBufferedPress(Button::Tackle) && !carrying && !receiving) {
+            input.buffer.consume(Button::Tackle);
+            const CombatTuning& ct = tuning.combat;
+            // Sprinting into a challenge slides; a standing challenge lunges.
+            const bool slide = input.frame.isHeld(Button::Sprint);
+
+            CTackle tackle;
+            tackle.slide = slide;
+            tackle.windup = slide ? ct.slideWindupTicks : ct.lungeWindupTicks;
+            tackle.active = slide ? ct.slideActiveTicks : ct.lungeActiveTicks;
+            tackle.recover = slide ? ct.slideRecoverTicks : ct.lungeRecoverTicks;
+            tackle.reach = slide ? ct.slideReach : ct.lungeReach;
+            w.registry.emplace_or_replace<CTackle>(entity, tackle);
+
+            // Commits to the direction it started in — that commitment is what
+            // makes a dodge able to beat it.
+            const Vec3 dir = moving ? normalized(stickToWorld(stick)) : facingOfController;
+            controller.velocity = dir * (slide ? ct.slideSpeed : ct.lungeSpeed);
+            controller.yaw = yawFromDirection(dir);
+
+            enterState(state, slide ? CharState::SlideTackle : CharState::TackleLunge);
+            w.bus.emit(OnTackle{id, kNoEntity,
+                                slide ? TackleKind::Slide : TackleKind::Lunge, false});
+            continue;
+        }
+
         if (input.buffer.hasBufferedPress(Button::Dodge) && !isCharging) {
             input.buffer.consume(Button::Dodge);
             const Vec3 dir = moving ? normalized(stickToWorld(stick))

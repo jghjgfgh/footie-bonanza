@@ -95,6 +95,21 @@ BallScene spawnBallScene(World& w, int humanSlots) {
     return scene;
 }
 
+BallScene spawnContactScene(World& w, int humanSlots, int opponents) {
+    BallScene scene = spawnBallScene(w, humanSlots);
+
+    for (int i = 0; i < opponents; ++i) {
+        const float z = -5.0f + 5.0f * static_cast<float>(i);
+        const entt::entity e =
+            spawnCharacter(w, kNoHumanSlot, Vec3{8.0f + 3.0f * static_cast<float>(i), 0.0f, z},
+                           /*team=*/1, Role::Defender);
+        w.registry.emplace<CChaseBrain>(e);
+    }
+
+    logInfo("contact scene: {} opponent(s) chasing", opponents);
+    return scene;
+}
+
 entt::entity spawnDebugScene(World& w, int humanSlots, int driftingCapsules) {
     entt::entity first = entt::null;
 

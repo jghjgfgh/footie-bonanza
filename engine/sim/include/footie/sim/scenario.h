@@ -38,6 +38,11 @@ struct BallScene {
 
 BallScene spawnBallScene(World& w, int humanSlots);
 
+// The Phase 3 practice pitch: the ball scene plus opponents that chase and
+// challenge, so tackling, knockback and fence slams have something to happen
+// against before the real AI arrives in Phase 4.
+BallScene spawnContactScene(World& w, int humanSlots, int opponents = 2);
+
 // The ball. Created as a Jolt dynamic body; its control mode decides whether
 // Jolt or a trajectory actually drives it.
 entt::entity spawnBall(World& w, Vec3 pos);

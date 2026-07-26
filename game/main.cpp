@@ -93,14 +93,11 @@ int main(int argc, char** argv) {
     sim.world().tuning = tuning.tables();
 
     const int humanSlots = static_cast<int>(devices.assignments().size());
-    fb::spawnBallScene(sim.world(), humanSlots);
+    fb::spawnContactScene(sim.world(), humanSlots);
 
-    // A presentation-lane subscriber, wired now so the two-lane split is
-    // exercised from Phase 1 rather than being taken on faith until Phase 5.
-    sim.world().bus.subscribePresentation<fb::OnPossessionChange>(
-        [](const fb::OnPossessionChange& e) {
-            fb::logDebug("possession -> {}", e.newCarrier);
-        });
+    // Juice subscribes on the presentation lane and can never write simulation
+    // state — the split that makes it safe to add feel freely (DESIGN.md 5.2).
+    renderer.subscribeJuice(sim.world());
 
     fb::FixedTimestep timestep;
     double lastTime = GetTime();

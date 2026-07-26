@@ -304,7 +304,10 @@ Rules every contributor (and the mod API) must obey — enforced by tests, not v
    resolving cross-entity interactions (§3.3).
 4. Jolt: compiled with `JPH_CROSS_PLATFORM_DETERMINISTIC`, fixed update of exactly
    `TICK_DT`, single collision step, deterministic body-creation order (bodies created
-   in entity-id order at arena load).
+   in entity-id order at arena load). `CharacterVirtual` is not a body, so every
+   controller must be registered with a shared `CharacterVsCharacterCollision` —
+   without it players pass straight through one another and there is no such thing as
+   being blocked off or shielding the ball.
 5. Floating point: same compiler flags per platform (`/fp:precise`, `-ffp-contract=off`
    on the sim library); no `-ffast-math` in `sim/` ever.
 6. Lua: sim-side scripts get no `os`, no `io`, no `math.random`; table iteration order
@@ -547,9 +550,11 @@ collider with remaining knockback energy above a threshold → `FenceSlammed`).
 
 ### 4.3 Contact / combat system
 
-**4.3.1 Tackle hitboxes.** During a tackle's active frames, a `CTackleHitbox` entity
-(box for lunge, elongated capsule for slide) is swept along the tackler's motion each
-tick. Overlaps collect victims → sort by entity id → resolve each:
+**4.3.1 Tackle hitboxes.** During a tackle's active frames, a `CTackle` component on
+the tackler defines a reach that is tested along the tackler's motion each tick. (Kept
+on the tackler rather than spawned as a separate hitbox entity: it is swept from the
+tackler either way, and this avoids per-tackle entity churn that rollback would have to
+snapshot.) Overlaps collect victims → sort by entity id → resolve each:
 
 - Victim has `CIFrames` → whiff (no event).
 - Victim dodging → `OnDodge` with `dodgedTackler`.
