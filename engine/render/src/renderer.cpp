@@ -64,6 +64,9 @@ void Renderer::subscribeJuice(World& world) {
 }
 
 bool Renderer::init(int width, int height, const char* title) {
+    // On a short window the controls list covers most of the playfield, so it
+    // starts hidden there and F2 brings it up.
+    showControls_ = height >= 800;
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE);
     InitWindow(width, height, title);
     if (!IsWindowReady()) {
@@ -200,11 +203,27 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
     // unreadable. Render at an exact integer multiple of the base size so every
     // texel maps to a whole pixel, and add letter spacing, which that font badly
     // needs at small sizes.
+    // The default font has a 10px base, so the size must stay an integer multiple
+    // of it or the glyphs are resampled into mush. The multiple is chosen from the
+    // viewport: fixed pixel sizes made these panels swallow most of the pitch at
+    // 1024x768 while looking thin at 2560 wide.
     const Font font = GetFontDefault();
-    constexpr float kFontSize = 20.0f;  // 2x the 10px base — no resampling
-    constexpr float kSpacing = 2.0f;
-    constexpr float kLineHeight = 24.0f;
-    constexpr float kPadding = 12.0f;
+    const int viewport = GetScreenHeight();
+    const float scale = viewport >= 1300 ? 3.0f : (viewport >= 760 ? 2.0f : 1.0f);
+    const float kFontSize = 10.0f * scale;
+    const float kSpacing = scale;
+    const float kLineHeight = kFontSize + 4.0f * scale;
+    const float kPadding = 6.0f * scale;
+
+    // Panels are sized from the text they hold rather than hardcoded, so they
+    // cannot end up too small to read or larger than they need to be.
+    const auto panelWidth = [&](const char* const* lines, std::size_t count) {
+        float widest = 0.0f;
+        for (std::size_t i = 0; i < count; ++i) {
+            widest = std::max(widest, MeasureTextEx(font, lines[i], kFontSize, kSpacing).x);
+        }
+        return widest + kPadding * 2.0f;
+    };
 
     float y = kPadding;
     const auto line = [&](const char* text, Color color = RAYWHITE) {
@@ -216,14 +235,20 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         y += kLineHeight;
     };
 
-    DrawRectangle(0, 0, 470, 250, Color{10, 12, 16, 205});
-    DrawRectangleLines(0, 0, 470, 250, Color{90, 110, 140, 180});
+    // Widest line the stats block can produce, measured rather than guessed.
+    static const char* kStatsWidest[] = {"sim ticks this frame 5  (CLAMPED)",
+                                         "state hash 0123456789abcdef"};
+    const int statsWidth = static_cast<int>(panelWidth(kStatsWidest, 2));
+    const int statsHeight = static_cast<int>(kLineHeight * 10.0f + kPadding * 2.0f);
+    DrawRectangle(0, 0, statsWidth, statsHeight, Color{10, 12, 16, 205});
+    DrawRectangleLines(0, 0, statsWidth, statsHeight, Color{90, 110, 140, 180});
     line(TextFormat("fps %d   frame %.2f ms", GetFPS(), GetFrameTime() * 1000.0f));
     line(TextFormat("tick %llu   alpha %.3f", static_cast<unsigned long long>(world.tick),
                     static_cast<double>(stats.alpha)));
     line(TextFormat("sim ticks this frame %d%s", stats.simTicksThisFrame,
                     stats.clamped ? "  (CLAMPED)" : ""));
-    line(TextFormat("entities drawn %d", stats.entitiesDrawn));
+    line(TextFormat("entities drawn %d   view %dx%d", stats.entitiesDrawn,
+                    GetScreenWidth(), GetScreenHeight()));
     line(TextFormat("state hash %016llx",
                     static_cast<unsigned long long>(world.stateHash())));
 
@@ -281,7 +306,7 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
 
     // The bindings are not discoverable otherwise, and they are not yet
     // rebindable, so the game had better say what they are.
-    static constexpr const char* kControls[] = {
+    static const char* kControls[] = {
         "CONTROLS            keyboard      pad",
         "move                WASD          L stick",
         "sprint              shift         RB",
@@ -297,16 +322,19 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         "switch player       Q             LT",
         "keeper   (phase 4)  R             start",
         "auto-switch mode    F4",
+        "reset ball          F5",
+        "restart match       F6",
         "quit                ESC",
     };
 
-    constexpr float kPanelWidth = 560.0f;
-    const float panelHeight = kLineHeight * static_cast<float>(std::size(kControls)) + kPadding * 2.0f;
+    const float controlsWidth = panelWidth(kControls, std::size(kControls));
+    const float panelHeight =
+        kLineHeight * static_cast<float>(std::size(kControls)) + kPadding * 2.0f;
     const float panelY = static_cast<float>(GetScreenHeight()) - panelHeight - kPadding;
 
-    DrawRectangle(0, static_cast<int>(panelY), static_cast<int>(kPanelWidth),
+    DrawRectangle(0, static_cast<int>(panelY), static_cast<int>(controlsWidth),
                   static_cast<int>(panelHeight), Color{10, 12, 16, 205});
-    DrawRectangleLines(0, static_cast<int>(panelY), static_cast<int>(kPanelWidth),
+    DrawRectangleLines(0, static_cast<int>(panelY), static_cast<int>(controlsWidth),
                        static_cast<int>(panelHeight), Color{90, 110, 140, 180});
 
     y = panelY + kPadding;
@@ -386,6 +414,67 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
     trauma_ = std::max(0.0f, trauma_ - GetFrameTime() * 1.6f);
     const float shake = trauma_ * trauma_;
 
+    // Fit the arena to the actual viewport.
+    //
+    // Solved by searching for the closest distance at which all four pitch
+    // corners project inside the frustum, rather than with a closed-form
+    // estimate. A closed form has to assume the region is centred on the look-at
+    // point, and with a tilted camera it is not: the near edge sits far below
+    // centre and falls off the bottom of the screen long before the maths says it
+    // should. That is exactly how the bottom corners went missing.
+    const float viewportWidth = static_cast<float>(GetScreenWidth());
+    const float viewportHeight = static_cast<float>(GetScreenHeight());
+    const float aspect = viewportHeight > 0.0f ? viewportWidth / viewportHeight : 1.777f;
+
+    const float tanVertical = std::tan(camera_.fovY * 0.5f * (kPi / 180.0f));
+    const float tanHorizontal = tanVertical * aspect;
+
+    const Vec3 arenaHalf = world.arena.halfExtents;
+    const Vec3 corners[] = {
+        {-arenaHalf.x, 0.0f, -arenaHalf.z}, {arenaHalf.x, 0.0f, -arenaHalf.z},
+        {-arenaHalf.x, 0.0f, arenaHalf.z},  {arenaHalf.x, 0.0f, arenaHalf.z},
+    };
+
+    const auto framesEverything = [&](float d) {
+        const Vec3 position = camera_.target + Vec3{0.0f, d * std::sin(pitchRad),
+                                                    d * std::cos(pitchRad)};
+        const Vec3 forward = normalized(camera_.target - position);
+        const Vec3 right = normalized(cross(forward, Vec3{0.0f, 1.0f, 0.0f}));
+        const Vec3 up = normalized(cross(right, forward));
+
+        for (const Vec3& corner : corners) {
+            const Vec3 toCorner = corner - position;
+            const float along = dot(toCorner, forward);
+            if (along <= 0.1f) return false;
+            // Margin applied to the projected offsets, so the boards are not
+            // flush against the screen edge.
+            if (std::abs(dot(toCorner, right)) * camera_.margin > along * tanHorizontal) {
+                return false;
+            }
+            if (std::abs(dot(toCorner, up)) * camera_.margin > along * tanVertical) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    // Bisection: framing improves monotonically with distance, so 24 steps over a
+    // generous bracket lands well inside a pixel.
+    float near = camera_.minDistance;
+    float far = 400.0f;
+    if (!framesEverything(far)) {
+        far = 400.0f;  // give up gracefully rather than looping forever
+    }
+    for (int i = 0; i < 24; ++i) {
+        const float mid = (near + far) * 0.5f;
+        if (framesEverything(mid)) {
+            far = mid;
+        } else {
+            near = mid;
+        }
+    }
+    const float fitDistance = std::max(camera_.minDistance, far);
+
     Camera3D cam{};
     // Side-on: the camera sits off the pitch's long side and never yaws, so the
     // playfield reads left-to-right the way Strikers framed it.
@@ -395,8 +484,8 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
     // which the goal sides assume (team 0 attacks +X, i.e. the right-hand goal).
     // Flipping the camera to -Z silently inverts left/right for the player.
     cam.position = Vector3{camera_.target.x,
-                           camera_.target.y + camera_.height,
-                           camera_.target.z + camera_.distance * std::cos(pitchRad)};
+                           camera_.target.y + fitDistance * std::sin(pitchRad),
+                           camera_.target.z + fitDistance * std::cos(pitchRad)};
     if (shake > 0.0f) {
         // Deterministic-looking wobble from the frame clock; presentation-only,
         // so it deliberately does not draw from the simulation's RNG.

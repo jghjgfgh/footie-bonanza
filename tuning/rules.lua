@@ -1,0 +1,20 @@
+-- Match rules (DESIGN.md 4.7).
+--
+-- No fouls, no offside, no out of bounds — the arena is fully walled. What is
+-- left is the shape of a match: kickoff, goals, halves, and golden goal.
+
+return {
+    -- Two halves. Short, because arena soccer is meant to be frantic.
+    half_length_ticks = 10800,   -- 3:00 at 60Hz
+    kickoff_countdown_ticks = 100,
+
+    -- Celebration length is a pacing decision, not an animation length: the goal
+    -- has already been scored, this is how long the game dwells on it.
+    goal_celebration_ticks = 200,
+    half_time_ticks = 120,
+    match_intro_ticks = 90,
+
+    -- Goal dimensions are arena geometry, not rules tuning: collision, goal
+    -- detection and rendering all read them from the arena so they cannot
+    -- disagree. Phase 7 sources them from arena content.
+}

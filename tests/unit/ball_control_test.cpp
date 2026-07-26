@@ -164,13 +164,16 @@ TEST_CASE("sprinting is faster than running") {
 
 TEST_CASE("a character cannot leave the arena") {
     // The fence is solid: there is no out of bounds (DESIGN.md assumption 3).
+    // The goal mouth is an opening, though, so "inside" includes the net recess —
+    // players can be driven into the goal, which the design relies on for a
+    // perfect Super Strike putting the keeper in with the ball.
     Harness h;
     h.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
     h.run(600);
 
-    const float halfX = h.world().arena.halfExtents.x;
-    CHECK(h.playerTransform().pos.x < halfX);
-    CHECK(std::isfinite(h.playerTransform().pos.x));
+    const Vec3 pos = h.playerTransform().pos;
+    CHECK(std::isfinite(pos.x));
+    CHECK(h.world().arena.contains(pos, 1.0f));
 }
 
 TEST_CASE("a loose ball is captured when a player faces it up close") {

@@ -24,6 +24,7 @@
 #include "footie/sim/components.h"
 #include "footie/sim/input.h"
 #include "footie/sim/jolt_world.h"
+#include "footie/sim/rules.h"
 
 namespace fb {
 
@@ -53,6 +54,38 @@ static_assert(std::is_trivially_copyable_v<HumanSlotState>);
 struct ArenaDesc {
     Vec3 halfExtents{20.0f, 4.0f, 13.0f};  // pitch is 40m x 26m, fence 4m tall
     float fenceRestitution = 0.6f;
+
+    // Goal geometry. The single source of truth: collision, goal detection and
+    // rendering all read these, so a goal cannot be drawn somewhere other than
+    // where it can be scored.
+    float goalHalfWidth = 4.0f;
+    float goalHeight = 3.0f;
+    // Depth of the recess behind the line. The ball has to be able to travel
+    // past the line to score, so the end wall has an opening and this box is
+    // what stops the ball leaving the world through it.
+    float goalDepth = 2.5f;
+
+    // True if the position is somewhere the ball is allowed to be: on the pitch,
+    // or inside one of the goal recesses.
+    bool contains(Vec3 p, float margin = 0.0f) const {
+        const bool onPitch = std::abs(p.x) <= halfExtents.x + margin &&
+                             std::abs(p.z) <= halfExtents.z + margin;
+        if (onPitch) return true;
+
+        const bool inMouth = std::abs(p.z) <= goalHalfWidth + margin &&
+                             p.y <= goalHeight + margin &&
+                             std::abs(p.x) <= halfExtents.x + goalDepth + margin;
+        return inMouth;
+    }
+
+    // Nearest point that is definitely legal. Used to recover a ball that has
+    // escaped: losing the ball is unrecoverable, so a cheap safety net is worth
+    // having even once the causes are fixed.
+    Vec3 clampInside(Vec3 p, float radius) const {
+        return Vec3{clampf(p.x, -halfExtents.x + radius, halfExtents.x - radius),
+                    clampf(p.y, radius, halfExtents.y),
+                    clampf(p.z, -halfExtents.z + radius, halfExtents.z - radius)};
+    }
 };
 
 class World {
@@ -81,6 +114,18 @@ public:
 
     // The ball. Cached because nearly every system needs it and it is unique.
     entt::entity ball = entt::null;
+
+    // Where the ball was at the end of the previous tick. Goal detection tests a
+    // line crossing between the two, because a hard shot covers half a metre per
+    // tick and containment testing would miss it entirely.
+    Vec3 ballPreviousPos{};
+
+    MatchState match;
+
+    // Plumbing, not simulation state: the rules layer's OnGoal subscription.
+    // Subscriptions live in the bus and are not snapshotted, so this is not part
+    // of the rollback payload.
+    SubscriptionId goalSubscription = kInvalidSubscription;
 
     // Items each team has earned but not yet been handed, per DESIGN.md 4.3.1.
     // A team pool rather than a grant to the fouled player: item pacing stays

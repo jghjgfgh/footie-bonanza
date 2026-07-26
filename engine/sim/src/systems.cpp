@@ -29,7 +29,6 @@ void sysInputCollect(World& w) {
     }
 }
 
-void sysRules(World&) {}            // Phase 4
 
 void sysAI(World& w) {
     // Placeholder opponent behaviour, not the AI (DESIGN.md 4.8 lands in Phase
@@ -90,7 +89,6 @@ void sysJoltStep(World& w) {
     // their kinematic controllers.
     if (w.physics) w.physics->step();
 }
-void sysBallTransitions(World&) {}  // Phase 2
 void sysKeeper(World&) {}           // Phase 4
 void sysItemsHazards(World&) {}     // Phase 6
 void sysScriptTick(World&) {}       // Phase 6
@@ -174,6 +172,12 @@ void sysEventDispatch(World& w) {
 }
 
 void sysSnapshot(World& w) {
+    // Latched here, at the end of the tick, so the rules layer's line-crossing
+    // test next tick compares two consecutive settled positions.
+    if (w.registry.valid(w.ball)) {
+        w.ballPreviousPos = w.registry.get<CTransform>(w.ball).pos;
+    }
+
     // Publish the frame's drawable state. Sorted by entity id because the
     // renderer's interpolation pairs the two most recent snapshots with a linear
     // merge, and because a stable order keeps the state hash stable.

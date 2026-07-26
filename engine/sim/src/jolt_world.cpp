@@ -196,15 +196,46 @@ void JoltWorld::buildArena(const ArenaDesc& arena) {
         Vec3 center;
         Vec3 halfExtent;
     };
-    const Slab slabs[] = {
-        // Floor, sunk so its top surface sits at y = 0.
-        {{0.0f, -kWallThickness, 0.0f}, {halfX, kWallThickness, halfZ}},
-        // Fence: four walls. There is no out of bounds (DESIGN.md assumption 3).
+    const float goalHalf = arena.goalHalfWidth;
+    const float goalHeight = arena.goalHeight;
+    const float goalDepth = arena.goalDepth;
+    // Width of end wall either side of the goal mouth.
+    const float sidePanel = (halfZ - goalHalf) * 0.5f;
+
+    std::vector<Slab> slabs = {
+        // Floor, extended behind each goal so the recess has something to roll
+        // on, sunk so its top surface sits at y = 0.
+        {{0.0f, -kWallThickness, 0.0f}, {halfX + goalDepth, kWallThickness, halfZ}},
+        // Side fences. There is no out of bounds (DESIGN.md assumption 3).
         {{0.0f, halfY, -halfZ - kWallThickness}, {halfX, halfY, kWallThickness}},
         {{0.0f, halfY, halfZ + kWallThickness}, {halfX, halfY, kWallThickness}},
-        {{-halfX - kWallThickness, halfY, 0.0f}, {kWallThickness, halfY, halfZ}},
-        {{halfX + kWallThickness, halfY, 0.0f}, {kWallThickness, halfY, halfZ}},
     };
+
+    // Each end wall has an opening for the goal, or the ball could never cross
+    // the line and no goal could ever be scored. The opening is boxed in behind
+    // so the ball still cannot leave the world.
+    for (const float side : {-1.0f, 1.0f}) {
+        const float x = side * (halfX + kWallThickness);
+        // Panels either side of the mouth.
+        for (const float across : {-1.0f, 1.0f}) {
+            slabs.push_back({{x, halfY, across * (goalHalf + sidePanel)},
+                             {kWallThickness, halfY, sidePanel}});
+        }
+        // Crossbar span above the mouth.
+        slabs.push_back({{x, (halfY + goalHeight) * 0.5f + goalHeight * 0.5f, 0.0f},
+                         {kWallThickness, (halfY - goalHeight) * 0.5f, goalHalf}});
+        // Back of the net, and its two sides.
+        slabs.push_back({{side * (halfX + goalDepth + kWallThickness), goalHeight * 0.5f, 0.0f},
+                         {kWallThickness, goalHeight * 0.5f, goalHalf}});
+        for (const float across : {-1.0f, 1.0f}) {
+            slabs.push_back({{side * (halfX + goalDepth * 0.5f), goalHeight * 0.5f,
+                              across * (goalHalf + kWallThickness)},
+                             {goalDepth * 0.5f, goalHeight * 0.5f, kWallThickness}});
+        }
+        // Roof over the recess, so a lofted shot cannot leave through the top.
+        slabs.push_back({{side * (halfX + goalDepth * 0.5f), goalHeight + kWallThickness, 0.0f},
+                         {goalDepth * 0.5f, kWallThickness, goalHalf}});
+    }
 
     for (const Slab& slab : slabs) {
         JPH::BodyCreationSettings settings(

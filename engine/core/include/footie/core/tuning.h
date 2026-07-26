@@ -168,10 +168,29 @@ struct CombatTuning {
     bool awardItemWhenBallLoose = false;
 };
 
+// The rules layer (DESIGN.md 4.7). A flat FSM above the simulation systems that
+// gates them — during a celebration, character states are forced and input is
+// ignored.
+struct RulesTuning {
+    // Two halves and golden-goal overtime (DESIGN.md assumption 3).
+    TickCount halfLengthTicks = 60 * 180;   // 3:00
+    TickCount kickoffCountdownTicks = 100;  // 3-2-1 gate
+    // Fixed rather than derived from the celebration animation, so pacing is a
+    // tuning decision rather than an art decision.
+    TickCount goalCelebrationTicks = 200;
+    TickCount halfTimeTicks = 120;
+    TickCount matchIntroTicks = 90;
+
+    // Goal dimensions deliberately live in ArenaDesc, not here: collision, goal
+    // detection and rendering must all agree, and two sources of truth for the
+    // same geometry is how a goal ends up drawn where it cannot be scored.
+};
+
 struct TuningTables {
     MovementTuning movement;
     BallTuning ball;
     CombatTuning combat;
+    RulesTuning rules;
 };
 
 // Loads and watches tuning/*.lua. One instance is owned by the host; the

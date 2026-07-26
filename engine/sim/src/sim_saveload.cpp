@@ -110,6 +110,8 @@ void saveSimState(const World& world, SimSnapshotState& out) {
     archive(world.rng);
     archive(world.humanSlots);
     archive(world.pendingItemAwards);
+    archive(world.match);
+    archive(world.ballPreviousPos);
     const EntityId ballId = World::toId(world.ball);
     archive(ballId);
 
@@ -192,6 +194,10 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
     archive(humanSlots);
     std::array<std::uint8_t, 2> pendingItemAwards{};
     archive(pendingItemAwards);
+    MatchState match;
+    Vec3 ballPreviousPos{};
+    archive(match);
+    archive(ballPreviousPos);
     archive(ballId);
     if (archive.failed) return false;
 
@@ -207,6 +213,8 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
     world.rng = rng;
     world.humanSlots = humanSlots;
     world.pendingItemAwards = pendingItemAwards;
+    world.match = match;
+    world.ballPreviousPos = ballPreviousPos;
     world.ball = World::fromId(ballId);
 
     // snapshot_loader restores onto a cleared registry. Entity identities are

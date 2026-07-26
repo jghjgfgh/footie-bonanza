@@ -10,6 +10,9 @@
 #include <algorithm>
 #include <vector>
 
+#include <cmath>
+
+#include "footie/core/log.h"
 #include "footie/sim/ball_trajectory.h"
 #include "footie/sim/systems.h"
 #include "footie/sim/world.h"
@@ -30,10 +33,18 @@ Vec3 facingOf(const CCharController& controller) {
 // Where the ball rides while carried: a fixed offset in front of the carrier.
 // The authoritative position is this offset — any visual wobble is cosmetic, so
 // possession never depends on the spring settling.
-Vec3 dribblePosition(const CTransform& carrier, const CCharController& controller,
-                     const BallTuning& tuning) {
+Vec3 dribblePosition(const World& w, const CTransform& carrier,
+                     const CCharController& controller, const BallTuning& tuning) {
     const Vec3 forward = facingOf(controller);
-    return carrier.pos + forward * tuning.dribbleDistance + Vec3{0.0f, tuning.radius, 0.0f};
+    const Vec3 offset =
+        carrier.pos + forward * tuning.dribbleDistance + Vec3{0.0f, tuning.radius, 0.0f};
+
+    // Clamped, because the offset alone puts the ball outside the pitch whenever
+    // the carrier faces a fence. That was invisible while carried, but a tackle
+    // in a corner then handed a dynamic body to physics from *outside* the walls
+    // with outward velocity, and the ball left the world for good.
+    if (w.arena.contains(offset, -tuning.radius)) return offset;
+    return w.arena.clampInside(offset, tuning.radius);
 }
 
 void setBallMode(World& w, CBall& ball, BallMode mode) {
@@ -49,6 +60,11 @@ void setBallMode(World& w, CBall& ball, BallMode mode) {
 // the trajectory's own derivative so motion is continuous across the handoff.
 void releaseToPhysics(World& w, CBall& ball, CTransform& transform, Vec3 position,
                       Vec3 velocity) {
+    // Never hand physics a position outside the world. Every route into Free
+    // mode goes through here, so this is the one place that has to hold.
+    if (!w.arena.contains(position, -w.tuning.ball.radius * 0.5f)) {
+        position = w.arena.clampInside(position, w.tuning.ball.radius);
+    }
     transform.pos = position;
     setBallMode(w, ball, BallMode::Free);
     ball.intendedReceiver = kNoEntity;
@@ -137,7 +153,7 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
     if (!input || !state || !controller || !transform || !stats || !team) return;
 
     const BallTuning& t = w.tuning.ball;
-    const Vec3 origin = dribblePosition(*transform, *controller, t);
+    const Vec3 origin = dribblePosition(w, *transform, *controller, t);
     const Vec2 stick = input->frame.move;
     const Vec3 aimDir =
         lengthSq(stick) > 0.01f ? stickToWorld(stick) : facingOf(*controller);
@@ -543,6 +559,105 @@ void updatePerfectWindows(World& w, const CBall& ball) {
 
 }  // namespace
 
+// Which goal a team attacks. Team 0 attacks +x.
+float attackingGoalX(const World& w, TeamId team) {
+    return (team == 0) ? w.arena.halfExtents.x : -w.arena.halfExtents.x;
+}
+
+// Did the ball cross a goal line this tick?
+//
+// Tested as a line crossing between the previous and current position rather
+// than by containment: a hard shot covers half a metre per tick and would
+// otherwise pass through the goal mouth entirely between two samples.
+//
+// This lives here, in the post-physics step, rather than in the rules layer.
+// The rules layer runs at step 2, before the ball's transform has been read back
+// out of Jolt, so it would always be comparing a position against itself and
+// could never see a crossing at all.
+bool checkGoalCrossing(World& w, TeamId& scoringTeam) {
+    if (!w.registry.valid(w.ball)) return false;
+    const auto& transform = w.registry.get<CTransform>(w.ball);
+    const ArenaDesc& arena = w.arena;
+
+    const Vec3 from = w.ballPreviousPos;
+    const Vec3 to = transform.pos;
+
+    for (const TeamId team : {TeamId{0}, TeamId{1}}) {
+        // Team 0 attacks +x, so a goal for team 0 is at +halfX.
+        const float lineX = attackingGoalX(w, team);
+        const float sign = (team == 0) ? 1.0f : -1.0f;
+
+        const float fromBeyond = (from.x - lineX) * sign;
+        const float toBeyond = (to.x - lineX) * sign;
+        if (fromBeyond >= 0.0f || toBeyond < 0.0f) continue;  // did not cross this tick
+
+        // Interpolate to the crossing point and test the mouth there.
+        const float span = toBeyond - fromBeyond;
+        const float fraction = span != 0.0f ? (-fromBeyond) / span : 0.0f;
+        const Vec3 at = lerp(from, to, clampf(fraction, 0.0f, 1.0f));
+
+        if (std::abs(at.z) > arena.goalHalfWidth) continue;
+        if (at.y > arena.goalHeight) continue;
+
+        scoringTeam = team;
+        return true;
+    }
+    return false;
+}
+
+
+// Post-physics safety net (tick step 9).
+//
+// The causes of a ball escaping are fixed above, but losing the ball is
+// unrecoverable — the match simply cannot continue — so it is worth a cheap
+// guard that puts it back and says so, rather than trusting that no future
+// change reintroduces the problem.
+void sysBallTransitions(World& w) {
+    if (!w.registry.valid(w.ball)) return;
+    auto* ball = w.registry.try_get<CBall>(w.ball);
+    auto* transform = w.registry.try_get<CTransform>(w.ball);
+    if (!ball || !transform) return;
+
+    if (ball->mode == BallMode::Free && w.physics && ball->body != kNoBody) {
+        transform->pos = w.physics->bodyPosition(ball->body);
+    }
+
+    // Goal detection, now that the ball has actually moved this tick.
+    if (w.match.isLive()) {
+        TeamId scoringTeam = kTeamNone;
+        if (checkGoalCrossing(w, scoringTeam)) {
+            const float speed = w.physics && ball->body != kNoBody
+                                    ? length(w.physics->bodyVelocity(ball->body))
+                                    : 0.0f;
+            w.bus.emit(OnGoal{scoringTeam, ball->lastToucher, kNoEntity, ShotKind::Normal,
+                              speed});
+        }
+    }
+
+    const float radius = w.tuning.ball.radius;
+    const bool lost = !w.arena.contains(transform->pos, radius * 2.0f) ||
+                      !std::isfinite(transform->pos.x) || !std::isfinite(transform->pos.y) ||
+                      !std::isfinite(transform->pos.z);
+    if (!lost) return;
+
+    const Vec3 recovered = w.arena.clampInside(
+        std::isfinite(transform->pos.x) ? transform->pos : Vec3{}, radius);
+    logWarn("ball escaped the arena at ({:.2f}, {:.2f}, {:.2f}); recovering to "
+            "({:.2f}, {:.2f}, {:.2f})",
+            transform->pos.x, transform->pos.y, transform->pos.z, recovered.x, recovered.y,
+            recovered.z);
+
+    transform->pos = recovered;
+    ball->carrier = kNoEntity;
+    ball->intendedReceiver = kNoEntity;
+    ball->oneTimerArmedBy = kNoEntity;
+    ball->trajTick = 0;
+    setBallMode(w, *ball, BallMode::Free);
+    if (w.physics && ball->body != kNoBody) {
+        w.physics->teleportBody(ball->body, recovered, Vec3{});
+    }
+}
+
 void sysBallControl(World& w) {
     if (!w.registry.valid(w.ball)) return;
 
@@ -570,7 +685,7 @@ void sysBallControl(World& w) {
             }
             const auto& carrierTransform = w.registry.get<CTransform>(carrier);
             const auto& controller = w.registry.get<CCharController>(carrier);
-            transform->pos = dribblePosition(carrierTransform, controller, t);
+            transform->pos = dribblePosition(w, carrierTransform, controller, t);
 
             // A Perfect Pass that is trapped rather than first-timed loses its
             // status after a moment, so the bonus rewards the quick finish.

@@ -17,6 +17,7 @@
 #include "footie/core/tuning.h"
 #include "footie/render/input_devices.h"
 #include "footie/render/renderer.h"
+#include "footie/sim/rules.h"
 #include "footie/sim/scenario.h"
 #include "footie/sim/simulation.h"
 
@@ -28,6 +29,8 @@ constexpr int kWindowHeight = 900;
 // Non-interactive options, used by the CI render smoke test and for capturing
 // reference frames when comparing feel changes between builds.
 struct Options {
+    int width = kWindowWidth;
+    int height = kWindowHeight;
     int exitAfterFrames = 0;         // 0 = run until the window closes
     const char* screenshotPath = nullptr;
     int screenshotFrame = 60;        // capture once the scene has settled
@@ -37,7 +40,11 @@ Options parseArgs(int argc, char** argv) {
     Options opts;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
-        if (arg == "--frames" && i + 1 < argc) {
+        if (arg == "--width" && i + 1 < argc) {
+            opts.width = std::atoi(argv[++i]);
+        } else if (arg == "--height" && i + 1 < argc) {
+            opts.height = std::atoi(argv[++i]);
+        } else if (arg == "--frames" && i + 1 < argc) {
             opts.exitAfterFrames = std::atoi(argv[++i]);
         } else if (arg == "--screenshot" && i + 1 < argc) {
             opts.screenshotPath = argv[++i];
@@ -76,7 +83,7 @@ int main(int argc, char** argv) {
     fb::setLogLevel(fb::LogLevel::Info);
 
     fb::Renderer renderer;
-    if (!renderer.init(kWindowWidth, kWindowHeight, "Footie Bonanza — Phase 1")) {
+    if (!renderer.init(opts.width, opts.height, "Footie Bonanza")) {
         return 1;
     }
 
@@ -127,6 +134,17 @@ int main(int argc, char** argv) {
                 sim.world().tuning = tuning.tables();
             }
             nextTuningPoll = now + 0.25;
+        }
+
+        // Practice affordances. Recovering from a ball stuck somewhere useless, or
+        // from a scrappy situation, should not mean restarting the game.
+        if (IsKeyPressed(KEY_F5)) {
+            fb::resetBallToCentre(sim.world());
+        }
+        if (IsKeyPressed(KEY_F6)) {
+            // Full restart: everyone back to formation, score cleared.
+            fb::startMatch(sim.world(), 0);
+            fb::logInfo("match restarted");
         }
 
         // Auto-switch mode is per-human match setup (DESIGN.md 3.6). Cycling it

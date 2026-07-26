@@ -103,7 +103,18 @@ void dispossess(World& w, entt::entity tackler, bool steal) {
     if (const auto* tacklerTransform = w.registry.try_get<CTransform>(tackler)) {
         away = normalized(ballTransform->pos - tacklerTransform->pos);
     }
-    const Vec3 velocity = away * ct.looseBallPopSpeed + Vec3{0.0f, ct.looseBallPopLift, 0.0f};
+    // Near a fence, popping "away from the tackler" can mean straight into the
+    // wall. Steer it back toward the pitch so a corner challenge produces a
+    // scramble rather than a ball wedged against the boards.
+    const Vec3 toCentre = normalized(Vec3{-ballTransform->pos.x, 0.0f, -ballTransform->pos.z});
+    const float halfX = w.arena.halfExtents.x;
+    const float halfZ = w.arena.halfExtents.z;
+    const float nearWall = std::max(std::abs(ballTransform->pos.x) / halfX,
+                                    std::abs(ballTransform->pos.z) / halfZ);
+    const float inward = clampf((nearWall - 0.7f) / 0.3f, 0.0f, 1.0f);
+    const Vec3 popDir = normalized(lerp(away, toCentre, inward));
+
+    const Vec3 velocity = popDir * ct.looseBallPopSpeed + Vec3{0.0f, ct.looseBallPopLift, 0.0f};
 
     ball->carrier = kNoEntity;
     ball->intendedReceiver = kNoEntity;

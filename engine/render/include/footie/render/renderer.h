@@ -15,14 +15,25 @@
 
 namespace fb {
 
-// Fixed angled side-on view (DESIGN.md 5.1). Phase 1 holds a static framing;
-// Phase 5 adds ball-weighted framing, spring-damped zoom and look-ahead.
+// Fixed angled side-on view (DESIGN.md 5.1). Phase 5 adds ball-weighted framing,
+// spring-damped zoom and look-ahead.
+//
+// The distance is *derived* from the viewport rather than fixed. A fixed distance
+// only frames correctly at one aspect ratio: at anything wider or narrower the
+// pitch corners fall outside the frustum, and the player simply cannot see part
+// of the playfield.
 struct MatchCamera {
     float pitchDegrees = 36.0f;   // downward tilt
-    float distance = 34.0f;       // metres from the framing target
-    float height = 19.0f;
-    Vec3 target{0.0f, 0.0f, 0.0f};
     float fovY = 45.0f;
+    Vec3 target{0.0f, 0.0f, 0.0f};
+
+    // Fraction of the arena's half-extent kept visible beyond the fence, so the
+    // boards are not flush against the screen edge.
+    float margin = 1.12f;
+
+    // Never pull closer than this, so a very wide window does not end up inside
+    // the pitch.
+    float minDistance = 18.0f;
 };
 
 struct RenderStats {

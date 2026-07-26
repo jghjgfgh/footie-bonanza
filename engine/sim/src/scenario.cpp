@@ -44,6 +44,35 @@ entt::entity spawnBall(World& w, Vec3 pos) {
     return e;
 }
 
+void resetBallToCentre(World& w) {
+    if (!w.registry.valid(w.ball)) return;
+    auto& ball = w.registry.get<CBall>(w.ball);
+    auto& transform = w.registry.get<CTransform>(w.ball);
+
+    const Vec3 spot{0.0f, w.tuning.ball.radius, 0.0f};
+    transform.pos = spot;
+    // Keep the physics handle: the body outlives possession state, and dropping
+    // the handle would orphan it inside Jolt.
+    const BodyHandle body = ball.body;
+    ball = CBall{};
+    ball.body = body;
+    ball.captureCooldown = w.tuning.ball.possessionCooldownTicks;
+
+    if (w.physics && body != kNoBody) {
+        w.physics->setBallSimulated(body, true);
+        w.physics->teleportBody(body, spot, Vec3{});
+    }
+    // Anyone mid-reception is no longer receiving anything.
+    for (auto [entity, state] : w.registry.view<CCharState>().each()) {
+        if (state.state == CharState::Receiving) {
+            state.state = CharState::Idle;
+            state.ticksInState = 0;
+        }
+    }
+    w.ballPreviousPos = spot;
+    logInfo("ball reset to centre");
+}
+
 entt::entity spawnCharacter(World& w, int humanSlot, Vec3 pos, TeamId team, Role role) {
     const entt::entity e = w.registry.create();
 

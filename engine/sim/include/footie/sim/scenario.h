@@ -43,6 +43,11 @@ BallScene spawnBallScene(World& w, int humanSlots);
 // against before the real AI arrives in Phase 4.
 BallScene spawnContactScene(World& w, int humanSlots, int opponents = 2);
 
+// Puts the ball back on the centre spot, loose and stationary, without touching
+// anything else. The practice affordance: recovering from a ball that has ended
+// up somewhere useless should not mean restarting the game.
+void resetBallToCentre(World& w);
+
 // The ball. Created as a Jolt dynamic body; its control mode decides whether
 // Jolt or a trajectory actually drives it.
 entt::entity spawnBall(World& w, Vec3 pos);

@@ -73,6 +73,8 @@ player slot; the press-to-join flow lands in Phase 4):
 | Near fence | F1 | — |
 | Controls panel | F2 | — |
 | Debug overlay | F3 | — |
+| Reset ball to centre | F5 | — |
+| Restart match | F6 | — |
 | Quit | ESC | — |
 
 The controls panel is shown in-game by default (F2 to hide). Actions marked with a

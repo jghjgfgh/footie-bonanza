@@ -141,6 +141,14 @@ void readCombat(lua_State* L, CombatTuning& t) {
     readBool(L, "award_item_when_ball_loose", t.awardItemWhenBallLoose);
 }
 
+void readRules(lua_State* L, RulesTuning& t) {
+    readTicks(L, "half_length_ticks", t.halfLengthTicks);
+    readTicks(L, "kickoff_countdown_ticks", t.kickoffCountdownTicks);
+    readTicks(L, "goal_celebration_ticks", t.goalCelebrationTicks);
+    readTicks(L, "half_time_ticks", t.halfTimeTicks);
+    readTicks(L, "match_intro_ticks", t.matchIntroTicks);
+}
+
 std::int64_t fileWriteTime(const std::string& path) {
     std::error_code ec;
     const auto time = fs::last_write_time(path, ec);
@@ -193,6 +201,8 @@ bool TuningStore::loadFile(const std::string& path) {
         readBall(L, staged.ball);
     } else if (filename == "combat.lua") {
         readCombat(L, staged.combat);
+    } else if (filename == "rules.lua") {
+        readRules(L, staged.rules);
     } else {
         lastError_ = path + ": no parser registered for this tuning file";
         return false;
@@ -268,6 +278,7 @@ std::uint64_t TuningStore::contentHash() const {
     h.bytes(&tables_.movement, sizeof(tables_.movement));
     h.bytes(&tables_.ball, sizeof(tables_.ball));
     h.bytes(&tables_.combat, sizeof(tables_.combat));
+    h.bytes(&tables_.rules, sizeof(tables_.rules));
     return h.digest();
 }
 
