@@ -3,10 +3,14 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <map>
+#include <vector>
 
 #include "footie/sim/ball_trajectory.h"
+#include "footie/core/tuning.h"
 #include "footie/sim/rules.h"
+#include "footie/sim/sim_saveload.h"
 #include "footie/sim/scenario.h"
 #include "footie/sim/simulation.h"
 
@@ -582,4 +586,85 @@ TEST_CASE("a full AI match stays deterministic") {
     };
     CHECK(runOnce(0xA11DE7ULL) == runOnce(0xA11DE7ULL));
     CHECK(runOnce(1) != runOnce(2));
+}
+
+// --- difficulty (DESIGN.md 4.8) ----------------------------------------------
+// The point of the lowest level is that rare mechanics can be rehearsed: if the
+// opponents still take the ball off you, you never get to the interesting part.
+
+namespace {
+
+// Loads the difficulty levels this repository actually ships, so these tests
+// describe what a player gets rather than what a fixture invented.
+bool loadShippedDifficulty(World& w) {
+    const std::filesystem::path repoTuning = std::filesystem::path(FOOTIE_SOURCE_DIR) / "tuning";
+    if (!std::filesystem::is_directory(repoTuning)) return false;
+    TuningStore store;
+    if (!store.loadAll(repoTuning.string())) return false;
+    w.tuning.difficulty = store.tables().difficulty;
+    return true;
+}
+
+}  // namespace
+
+TEST_CASE("the lowest difficulty never tackles and its keeper never smothers") {
+    Match match;
+    World& w = match.world();
+    if (!loadShippedDifficulty(w)) return;
+    w.aiDifficulty = 0;
+
+    EventCounter<OnTackle> tackles{w};
+    EventCounter<OnKnockdown> knockdowns{w};
+
+    match.run(1800);
+
+    CHECK(tackles.count == 0);
+    CHECK(knockdowns.count == 0);
+    for (auto [entity, keeper] : w.registry.view<CKeeper>().each()) {
+        CHECK(keeper.state != KeeperState::Smothering);
+    }
+}
+
+TEST_CASE("the highest difficulty does tackle") {
+    // The counterpart to the test above: it has to be the difficulty doing the
+    // work, not the fixture being too quiet for anything to happen.
+    Match match;
+    World& w = match.world();
+    if (!loadShippedDifficulty(w)) return;
+    w.aiDifficulty = w.tuning.difficulty.levelCount - 1;
+
+    EventCounter<OnTackle> tackles{w};
+    match.run(1800);
+
+    CHECK(tackles.count > 0);
+}
+
+TEST_CASE("the active difficulty defaults to the last level the file defines") {
+    Match match;
+    World& w = match.world();
+    if (!loadShippedDifficulty(w)) return;
+
+    // World::aiDifficulty starts past the end on purpose, so adding a level to
+    // difficulty.lua changes the default without touching any C++.
+    REQUIRE(w.tuning.difficulty.levelCount >= 2);
+    CHECK(w.difficulty().allowTackle ==
+          w.tuning.difficulty.level(w.tuning.difficulty.levelCount - 1).allowTackle);
+    CHECK(w.difficulty().pressNearest ==
+          doctest::Approx(w.tuning.difficulty.level(w.tuning.difficulty.levelCount - 1)
+                              .pressNearest));
+}
+
+TEST_CASE("difficulty survives a save and restore") {
+    // It changes match outcomes, so it is simulation state: a rollback that lost
+    // it would resimulate with different opponents.
+    Match match;
+    World& w = match.world();
+    w.aiDifficulty = 1;
+    match.run(30);
+
+    SimSnapshotState state;
+    saveSimState(w, state);
+    w.aiDifficulty = 0;
+    REQUIRE(restoreSimState(w, state));
+    CHECK(w.aiDifficulty == 1);
 }

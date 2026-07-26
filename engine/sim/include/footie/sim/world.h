@@ -133,6 +133,14 @@ public:
     // reaches someone able to use it rather than a player lying on the floor.
     std::array<std::uint8_t, 2> pendingItemAwards{};
 
+    // Which difficulty level from tuning/difficulty.lua the AI plays at. Match
+    // setup rather than tuning, so changing it mid-session survives a tuning
+    // reload. Starts deliberately past the end: reads clamp, so the default is
+    // whatever level the Lua file defines last however many it defines.
+    int aiDifficulty = DifficultyTuning::kMaxLevels - 1;
+
+    const AIDifficulty& difficulty() const { return tuning.difficulty.level(aiDifficulty); }
+
     // Creates the physics world and arena collision. Call once per match,
     // before spawning anything.
     void initPhysics();

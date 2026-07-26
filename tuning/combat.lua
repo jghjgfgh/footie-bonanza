@@ -49,6 +49,19 @@ return {
     loose_ball_pop_speed = 5.5,
     loose_ball_pop_lift = 2.5,
 
+    -- Sprinting into a carrier takes the ball off them without a tackle — the
+    -- original's other route to winning it back, and what makes sprint a
+    -- defensive tool rather than just a way to move faster.
+    --
+    -- Weaker than a tackle because it costs nothing: no commitment, no recovery.
+    -- Possession changes hands, nobody goes down, and it needs genuine closing
+    -- speed rather than a gentle lean.
+    sprint_steal_enabled = true,
+    sprint_steal_radius = 1.25,
+    sprint_steal_min_speed = 7.0,
+    sprint_steal_stagger_ticks = 12,
+    sprint_steal_cooldown_ticks = 30,
+
     -- Tackling a player who is not carrying gives the OTHER team an item. This
     -- is the original's stand-in for a referee: play never stops, but hacking
     -- down people off the ball funds your opponent's powerups. Without it,

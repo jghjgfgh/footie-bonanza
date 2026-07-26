@@ -147,19 +147,21 @@ struct Decision {
 // Utility scoring. Each consideration is a plain multiplier so the reason a
 // choice was made stays readable, which matters a lot when the AI does something
 // baffling and needs diagnosing.
-void scoreActions(World& w, entt::entity self, const CTeam& team, const CAIBrain& brain,
-                  Vec3 pos, const CBall& ball, Vec3 ballPos,
-                  std::vector<Decision>& options) {
+void scoreActions(World& w, entt::entity self, const CTeam& team, Vec3 pos, const CBall& ball,
+                  Vec3 ballPos, std::vector<Decision>& options) {
     options.clear();
     const float halfX = w.arena.halfExtents.x;
     const float goalX = attackingGoalX(w, team.team);
     const EntityId selfId = World::toId(self);
     const bool carrying = ball.mode == BallMode::Carried && ball.carrier == selfId;
 
+    const AIDifficulty& diff = w.difficulty();
+
     Pcg32& rng = w.rng.stream(RngStream::Ai);
     // Difficulty is noise on the scores, not a change to the options.
-    const float noise = brain.difficultyNoise;
-    const auto jitter = [&]() { return 1.0f + rng.rangeFloat(-noise, noise); };
+    const auto jitter = [&]() {
+        return 1.0f + rng.rangeFloat(-diff.utilityNoise, diff.utilityNoise);
+    };
 
     if (carrying) {
         const float distanceToGoal = std::abs(goalX - pos.x);
@@ -233,12 +235,13 @@ void scoreActions(World& w, entt::entity self, const CTeam& team, const CAIBrain
                     const int rank = chaseRank(w, self, team, carrierPos);
 
                     // Nearest commits, second covers loosely, the rest hold
-                    // shape. Pitched so pressing is visible without being
-                    // overwhelming: at 1.25/0.65 the whole team converged and a
-                    // match produced 200 tackles and four shots, because no
-                    // attack ever survived long enough to reach a shooting
-                    // position.
-                    float score = rank == 0 ? 0.95f : (rank == 1 ? 0.35f : 0.1f);
+                    // shape — how hard, per difficulty. At 1.25/0.65 the whole
+                    // team converged and a match produced 200 tackles and four
+                    // shots, because no attack survived to reach a shooting
+                    // position; the levels are pitched below that.
+                    float score = rank == 0 ? diff.pressNearest
+                                  : rank == 1 ? diff.pressSecond
+                                              : diff.pressOther;
 
                     // Interrupting a charge is worth breaking shape for: that
                     // read is what makes charging risky (DESIGN.md 4.3).
@@ -272,7 +275,9 @@ void scoreActions(World& w, entt::entity self, const CTeam& team, const CAIBrain
             const int rank = chaseRank(w, self, team, target);
             // The nearest player commits; the second hedges; the rest hold shape,
             // or the whole team abandons its positions to chase one ball.
-            const float commitment = rank == 0 ? 1.35f : (rank == 1 ? 0.55f : 0.1f);
+            const float commitment = rank == 0 ? diff.chaseNearest
+                                     : rank == 1 ? diff.chaseSecond
+                                                 : diff.chaseOther;
             options.push_back({AIAction::ChaseBall, kNoEntity, commitment * jitter()});
         }
 
@@ -318,11 +323,11 @@ void sysAI(World& w) {
         // across ticks and the schedule is identical every run.
         const bool dueToDecide =
             ((w.tick + selfId) % std::max<TickCount>(brain.decideIntervalTicks, 1)) == 0;
-        if (brain.reactionDelay > 0) {
-            --brain.reactionDelay;
-        } else if (dueToDecide) {
+        if (brain.reactionDelay > 0) --brain.reactionDelay;
+
+        if (dueToDecide) {
             static thread_local std::vector<Decision> options;
-            scoreActions(w, entity, team, brain, transform.pos, *ball, ballPos, options);
+            scoreActions(w, entity, team, transform.pos, *ball, ballPos, options);
 
             if (!options.empty()) {
                 const Decision& best = options.front();
@@ -342,14 +347,47 @@ void sysAI(World& w) {
                 }
 
                 // An option that is no longer available at all (incumbent < 0)
-                // must be dropped immediately, not defended by a margin.
-                const bool switchNow = incumbent < 0.0f || best.score > incumbent + 0.1f;
-                if (switchNow) {
+                // must be dropped immediately, not defended by a margin — and not
+                // held back by a reaction delay either, since continuing to run an
+                // impossible plan is a freeze, not slow reflexes.
+                const bool lost = incumbent < 0.0f;
+                const bool better = best.score > incumbent + 0.1f;
+
+                const auto adopt = [&]() {
                     brain.action = best.action;
                     brain.actionTarget = best.target;
                     brain.actionScore = best.score;
-                } else {
+                    brain.reactionDelay = 0;
+                    brain.reactionPending = false;
+                };
+
+                if (lost) {
+                    adopt();
+                } else if (!better) {
                     brain.actionScore = incumbent;
+                    brain.reactionPending = false;
+                } else if (brain.reactionPending) {
+                    // Waiting out the delay. Adopt only once it has run down, and
+                    // adopt whatever is best *then* rather than the option that
+                    // armed it, so a slow AI is late but never acting on a plan
+                    // the situation has already invalidated.
+                    if (brain.reactionDelay == 0) {
+                        adopt();
+                    } else {
+                        brain.actionScore = incumbent;
+                    }
+                } else {
+                    // A better idea has appeared. A weaker AI takes time to notice
+                    // it and keeps doing the old thing meanwhile — decision quality,
+                    // never a change to what it is allowed to do (DESIGN.md 4.8).
+                    const TickCount delay = w.difficulty().reactionDelayTicks;
+                    if (delay == 0) {
+                        adopt();
+                    } else {
+                        brain.reactionDelay = delay;
+                        brain.reactionPending = true;
+                        brain.actionScore = incumbent;
+                    }
                 }
             }
             brain.makingRun = brain.action == AIAction::MakeRun;
@@ -391,12 +429,13 @@ void sysAI(World& w) {
                     // Close down first, challenge second. A longer cooldown than
                     // the tackle's own recovery keeps a presser from simply
                     // mashing challenges until one lands.
-                    if (range < 1.7f && brain.actionCooldown == 0) {
+                    const AIDifficulty& diff = w.difficulty();
+                    if (diff.allowTackle && range < 1.7f && brain.actionCooldown == 0) {
                         frame.held |= bit(Button::Tackle);
                         // Sprinting into a challenge slides; only commit to that
                         // from a distance, since a whiffed slide is expensive.
                         if (range > 1.3f) frame.held |= bit(Button::Sprint);
-                        brain.actionCooldown = 75;
+                        brain.actionCooldown = diff.tackleCooldownTicks;
                     }
                 }
                 break;
@@ -422,9 +461,10 @@ void sysAI(World& w) {
                     // Pass-lead error is a difficulty knob: a weaker AI aims at
                     // where the receiver is rather than where they will be.
                     Pcg32& rng = w.rng.stream(RngStream::Ai);
+                    const float aimError = w.difficulty().aimError;
                     const Vec3 aim = targetPos - transform.pos +
-                                     Vec3{rng.rangeFloat(-brain.aimError, brain.aimError), 0.0f,
-                                          rng.rangeFloat(-brain.aimError, brain.aimError)};
+                                     Vec3{rng.rangeFloat(-aimError, aimError), 0.0f,
+                                          rng.rangeFloat(-aimError, aimError)};
                     frame.move = Vec2{normalized(aim).x, -normalized(aim).z};
                     frame.held |= bit(Button::Pass);
                     brain.actionCooldown = 30;

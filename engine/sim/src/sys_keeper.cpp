@@ -298,7 +298,11 @@ void sysKeeper(World& w) {
         // Only ever against the carrier, so it can never incur the off-ball
         // penalty, and i-frames are respected so a player who has just got up
         // is not immediately flattened again.
-        if (ball->mode == BallMode::Carried && keeper.smotherCooldown == 0) {
+        // Smothering scales with difficulty: a gentle level should not have a
+        // keeper who flattens you the moment you come near.
+        const float smotherRadius = t.smotherRadius * w.difficulty().keeperSmotherScale;
+        if (ball->mode == BallMode::Carried && keeper.smotherCooldown == 0 &&
+            smotherRadius > 0.01f) {
             const entt::entity carrier = World::fromId(ball->carrier);
             const auto* carrierTeam =
                 w.registry.valid(carrier) ? w.registry.try_get<CTeam>(carrier) : nullptr;
@@ -309,7 +313,7 @@ void sysKeeper(World& w) {
                 const float toCarrier = distance(transform.pos, carrierPos);
                 const float carrierFromGoal = std::abs(carrierPos.x - goalX);
 
-                if (toCarrier <= t.smotherRadius && carrierFromGoal <= t.smotherMaxDistance) {
+                if (toCarrier <= smotherRadius && carrierFromGoal <= t.smotherMaxDistance) {
                     const Vec3 at = carrierPos - transform.pos;
                     const Vec3 flat{at.x, 0.0f, at.z};
                     const Vec3 away = lengthSq(flat) > 1e-4f ? normalized(flat)

@@ -63,7 +63,7 @@ player slot; the press-to-join flow lands in Phase 4):
 | Action | Keyboard | Gamepad |
 |---|---|---|
 | Move | WASD | left stick |
-| Sprint | shift | RT |
+| Sprint | shift | RB |
 | Pass / Lob | J / K | X / Y |
 | Shoot (hold to charge) | space | A |
 | Dodge | ctrl | LB |
@@ -77,10 +77,28 @@ player slot; the press-to-join flow lands in Phase 4):
 | Debug overlay | F3 | — |
 | Reset ball to centre | F5 | — |
 | Restart match | F6 | — |
+| Cycle AI difficulty | F7 | — |
 | Quit | ESC | — |
 
 The controls panel is shown in-game by default (F2 to hide). Actions marked with a
 phase are bound but not implemented yet.
+
+**Sprinting.** Sprinting is also how you win the ball back without committing to a
+tackle: run into an opponent who is carrying at full pace and the ball comes loose to
+you. It is weaker than a tackle by design — nobody goes down, and there is a short
+cooldown before the ball can be captured again — but it costs nothing and cannot whiff.
+Carriers can sprint too; they are simply slower than the player chasing them.
+
+**Difficulty.** The levels live in `tuning/difficulty.lua`, easiest first, and F7 cycles
+them live. Difficulty only changes decision quality — how eagerly the AI commits, how
+noisy its scoring is, how well it aims, how quickly it reacts. It never changes the rules
+and never gives the AI something a player cannot do. The lowest level, `practice`, does
+not chase, tackle, sprint-steal, or smother in goal, which is what makes rare mechanics
+like Super Strikes possible to rehearse.
+
+**Captains** wear a spinning gold crown and a gold seam on the body. The team-coloured
+ring and pip under your feet is a different thing: that marks whoever you are currently
+controlling, which moves around as auto-switch follows the ball.
 
 **Super Strike.** A captain who charges all the way to full enters a cinematic windup
 and a two-click timing meter. Hit both clicks dead centre and the shot is unsavable;

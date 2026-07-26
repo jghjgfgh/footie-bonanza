@@ -111,6 +111,7 @@ void saveSimState(const World& world, SimSnapshotState& out) {
     archive(world.rng);
     archive(world.humanSlots);
     archive(world.pendingItemAwards);
+    archive(world.aiDifficulty);
     archive(world.match);
     archive(world.ballPreviousPos);
     const EntityId ballId = World::toId(world.ball);
@@ -195,6 +196,8 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
     archive(humanSlots);
     std::array<std::uint8_t, 2> pendingItemAwards{};
     archive(pendingItemAwards);
+    int aiDifficulty = 0;
+    archive(aiDifficulty);
     MatchState match;
     Vec3 ballPreviousPos{};
     archive(match);
@@ -214,6 +217,7 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
     world.rng = rng;
     world.humanSlots = humanSlots;
     world.pendingItemAwards = pendingItemAwards;
+    world.aiDifficulty = aiDifficulty;
     world.match = match;
     world.ballPreviousPos = ballPreviousPos;
     world.ball = World::fromId(ballId);

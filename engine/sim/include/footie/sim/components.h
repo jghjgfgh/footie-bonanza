@@ -141,10 +141,13 @@ struct CAIBrain {
     bool makingRun = false;
     std::int8_t wideSide = 1;  // which flank this player holds
 
-    // Difficulty: decision quality only, never the rules (DESIGN.md 4.8).
-    float difficultyNoise = 0.15f;  // added to utility scores
-    float aimError = 0.6f;          // metres of pass-lead error
-    TickCount reactionDelay = 0;    // ticks before acting on a new situation
+    // Difficulty is decision quality only, never the rules (DESIGN.md 4.8), and
+    // the values live in tuning/difficulty.lua rather than here: they are shared
+    // by the whole team and switchable mid-match, so per-entity copies would only
+    // be a second place for them to disagree. What stays per-entity is the state
+    // the delay needs.
+    TickCount reactionDelay = 0;    // ticks left before a deferred switch lands
+    bool reactionPending = false;    // a better option is known but not adopted yet
 };
 
 // A deliberately minimal opponent: run at the ball, challenge when close.

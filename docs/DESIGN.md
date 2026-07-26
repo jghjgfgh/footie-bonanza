@@ -599,6 +599,22 @@ the *electrified* part is itself first-party hazard content (§6.8): the base ar
 subscribes to `OnFenceSlam` and plays the electric VFX/SFX and an extra 30-tick
 `shocked` status. A mod arena could make the fence bouncy instead.
 
+**4.3.2b Sprint-contact steals.** Running into a carrier while sprinting takes the ball
+without a tackle — the original's other route to winning it back, and what makes sprint
+a defensive tool rather than only a way to move faster. Resolved in `SysCombat` alongside
+tackles, against the carrier only, and gated on the stealer's actual controller speed
+(`sprintStealMinSpeed`, above walking speed) so it fires on a genuine collision rather
+than on any contact.
+
+It is deliberately weaker than a tackle, because it costs nothing — no commitment, no
+recovery, and it cannot whiff: possession changes hands and the victim takes a short soft
+stagger, but nobody is knocked down and no item is awarded (this only ever happens against
+the carrier, so §4.3.1's off-ball penalty does not apply). Contenders arriving on the same
+tick are sorted by entity id, like every other cross-entity interaction (§3.5).
+
+Carriers may sprint too; `carrierSpeedScale` is what keeps a chaser faster than the player
+being chased. Forbidding it outright made dribbling feel like wading.
+
 **4.3.3 I-frames.** Granted by: dodge (10), get-up (30), certain items. Presence of
 `CIFrames` blocks tackle resolution only — hazards and items decide individually
 (API exposes `has_iframes`).
@@ -818,13 +834,36 @@ spread across ticks and order is deterministic). Candidate actions are scored
 | `UseItem` | item-specific Lua utility hook (§6.5) with engine fallback |
 | `ReturnToZone` | distance from zone (baseline action, never zero) |
 
-Best score wins with a 0.1 hysteresis margin. **Difficulty scaling** (per-AI, from
-match settings): reaction delay (extra 0–20 ticks before acting on
-`OnPossessionChange`), utility noise (± uniform from the AI RNG stream — more noise =
-worse choices), pass-lead error (meters), sprint stamina discipline, charge-release
-timing error, one-timer timing error, perfect-pass window reaction delay, and
-super-meter click error for AI captains. Difficulty never changes
-*rules* (no stat cheats), only decision quality — keeps it fair-feeling.
+Best score wins with a 0.1 hysteresis margin, and the incumbent action is **re-scored in
+the current situation** rather than compared against the score it had when it was chosen:
+comparing against a stale score latches the AI onto whatever it picked first.
+
+**Difficulty is Lua data**, in `tuning/difficulty.lua`, as an ordered list of named levels
+easiest-first. A level states only what it changes; everything else falls back to the
+built-in default. The active level is an index on the world (`aiDifficulty`) — simulation
+state, so it is snapshotted and hashed like anything else that changes an outcome — and it
+is cycled live with F7. It starts past the end of the list and reads clamp, so adding a
+level to the Lua file changes the default without touching any C++.
+
+Per level: how hard the nearest / second / remaining defenders commit to chasing and to
+pressing the carrier, whether tackling is allowed at all, whether sprint-contact steals
+(§4.3.2b) are allowed, tackle cooldown, utility noise (± uniform from the AI RNG stream —
+more noise = worse choices), pass-lead error in metres, reaction delay, and a scale on the
+keeper's smother radius (§4.6).
+
+Reaction delay defers *adopting* a better option: the AI keeps doing the old thing for the
+delay and then adopts whatever is best at that point, re-scored. It never defers dropping
+an option that has become unavailable — continuing to run an impossible plan is a freeze,
+not slow reflexes.
+
+The lowest level, `practice`, does not chase, press, tackle, sprint-steal or smother. It
+exists as much for development as for players: rare mechanics (a Super Strike needs a full
+charge to survive) cannot be rehearsed against a competent defence, so there has to be a
+setting where nobody comes for the ball.
+
+Difficulty never changes *rules* — no stat cheats, and never an ability a player lacks;
+only decision quality. It gates what the *AI* may do, never what the controls do, so a
+human sprinting into a carrier steals the ball at every level.
 
 **Pass targeting (shared with humans):** a pass resolves its receiver by scoring every
 teammate on stick alignment × distance fit, and **always returns a teammate**. Alignment
@@ -905,6 +944,13 @@ raylib immediate-mode drawing, one `HudSystem` running after 3D render:
 
 - Core HUD: score + clock plate, per-player charge meter (world-space above head),
   item slot, super-meter overlay, kickoff countdown, goal banner.
+- **Role markers** (world-space, drawn from the snapshot, never from the registry):
+  captains wear a slowly spinning gold crown above the head plus a gold seam on the body,
+  and whoever is under player control has a team-coloured ground ring and pip. They are
+  deliberately different shapes because they answer different questions — *who can Super
+  Strike* is a fixed property of a character, while *who am I* moves on every pass under
+  auto-switch. `SnapshotFlag::Captain` carries the first: presentation holds no registry
+  reference (§3.2), so anything the renderer must distinguish travels in the snapshot row.
 - **Mod HUD registration:** `strikers.hud.register(name, drawFn)` — `drawFn` runs in
   the *presentation* Lua context each frame with a restricted draw API
   (`hud.draw.text/rect/icon/meter/bar`, layout in virtual 1920×1080 coordinates,
@@ -1391,4 +1437,10 @@ status. This is the primary mitigation for "ball feel is wrong" risk.
 | 22 | Mod rollback contract = host-owned `strikers.state`, never Lua VM snapshots | The only tractable way to make Lua mods rollback-safe; doubles as hot-reload state survival |
 | 23a | Off-ball tackle awards go to a team pool, not straight into the fouled player's hand | Keeps item pacing owned by the item system, and the reward reaches someone able to use it rather than a player currently on the floor |
 | 23 | Auto-switch hands control over at pass *release*, not arrival | Flight time is when the receiver needs positioning; switching on arrival makes one-timers a reflex test rather than a positioning one, and leaves solo players unable to use Perfect Passes at all |
+| 25 | Difficulty levels are Lua data (`tuning/difficulty.lua`), not C++ enums or per-AI fields | Levels are shared by a whole team and switchable mid-match; per-entity copies would only be a second place for them to disagree, and a designer changing a ramp should not need a rebuild |
+| 26 | The active difficulty index lives on the world and is snapshotted | It changes match outcomes, so a rollback that lost it would resimulate against different opponents |
+| 27 | The lowest difficulty is a shipped level, not a debug flag | The mode needed to rehearse rare mechanics is also the mode a new player wants; one implementation, exercised by tests, beats a `#ifdef` nobody plays |
+| 28 | Reaction delay defers adopting a better option, never dropping an impossible one | Holding a plan the situation has invalidated reads as the AI freezing — the exact bug that rank-based chasing was introduced to fix — rather than as slow reflexes |
+| 29 | Sprint-contact steals resolve in `SysCombat`, gated on measured controller speed | One place owns "possession changed by contact"; a speed gate is what distinguishes it from ordinary bumping, without which tackling stops being worth the commitment |
+| 30 | Captain marker is a distinct shape from the control marker, and travels as a snapshot flag | They answer different questions (fixed capability vs. who you are driving right now), and presentation holds no registry reference |
 | 24 | Perfect Pass = positional window + voice telegraph + one-timer finish (original SMS style), not the Wii sequel's ball-charge meter | Faithful to the GameCube original; a pass-count meter would double-count with the charge-shot system |

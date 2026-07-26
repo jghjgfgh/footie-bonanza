@@ -5,6 +5,7 @@
 // an interpolation alpha. This file is the only place where wall-clock time and
 // simulation time meet.
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -154,6 +155,19 @@ int main(int argc, char** argv) {
             auto& mode = sim.world().humanSlots[0].mode;
             mode = static_cast<fb::AutoSwitchMode>((static_cast<int>(mode) + 1) % 3);
             fb::logInfo("auto-switch mode -> {}", static_cast<int>(mode));
+        }
+
+        // AI difficulty (tuning/difficulty.lua). Cycling it live is what makes
+        // rare mechanics testable: the lowest level never tackles and its keeper
+        // does not smother, so a Super Strike can actually be rehearsed.
+        if (IsKeyPressed(KEY_F7)) {
+            fb::World& w = sim.world();
+            const int count = std::max(1, w.tuning.difficulty.levelCount);
+            // Clamped before stepping, because the stored index starts above the
+            // top level (see World::aiDifficulty) so that whatever difficulty.lua
+            // defines last is the default.
+            w.aiDifficulty = (std::clamp(w.aiDifficulty, 0, count - 1) + 1) % count;
+            fb::logInfo("AI difficulty -> {}", w.tuning.difficulty.name(w.aiDifficulty));
         }
 
         // Slow motion is applied here, in the outer loop, never inside the

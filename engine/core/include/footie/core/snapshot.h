@@ -28,6 +28,14 @@ enum class RenderKind : std::uint8_t {
     Hazard,
 };
 
+// Per-entity presentation hints. These are things the renderer must know but
+// which are not position or orientation; carried as a bitmask so the snapshot
+// stays a flat, trivially copyable row and presentation still needs no sim
+// headers.
+enum class SnapshotFlag : std::uint8_t {
+    Captain = 1u << 0,
+};
+
 struct EntitySnapshot {
     EntityId id = kNoEntity;
     Vec3 pos{};
@@ -38,6 +46,11 @@ struct EntitySnapshot {
     // enum; presentation maps it to animation states (DESIGN.md 5.3).
     std::uint8_t charState = 0;
     std::uint8_t flags = 0;
+
+    bool has(SnapshotFlag flag) const {
+        return (flags & static_cast<std::uint8_t>(flag)) != 0;
+    }
+    void set(SnapshotFlag flag) { flags |= static_cast<std::uint8_t>(flag); }
 };
 
 static_assert(std::is_trivially_copyable_v<EntitySnapshot>);

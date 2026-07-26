@@ -141,6 +141,7 @@ void sysSnapshot(World& w) {
         if (const auto* state = w.registry.try_get<CCharState>(entity)) {
             e.charState = static_cast<std::uint8_t>(state->state);
         }
+        if (w.registry.all_of<CCaptain>(entity)) e.set(SnapshotFlag::Captain);
         out.entities.push_back(e);
     }
 

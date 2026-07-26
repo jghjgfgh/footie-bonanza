@@ -470,3 +470,128 @@ TEST_CASE("combat keeps the simulation deterministic") {
 
     CHECK(runOnce(0xF19871ULL) == runOnce(0xF19871ULL));
 }
+
+// --- sprint steals -----------------------------------------------------------
+// Running into a carrier at speed takes the ball with no tackle involved. The
+// interesting part is what separates it from ordinary contact: closing speed.
+
+TEST_CASE("sprinting into a carrier takes the ball off them without a tackle") {
+    Duel duel{3.0f};
+    REQUIRE(duel.giveBallToVictim());
+
+    EventCounter<OnPossessionChange> possession{duel.world()};
+    EventCounter<OnTackle> tackles{duel.world()};
+
+    // Sprint straight at them, never pressing tackle.
+    duel.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
+    duel.run(40);
+
+    const auto& ball = duel.world().registry.get<CBall>(duel.ball);
+    CHECK(ball.mode == BallMode::Carried);
+    CHECK(ball.carrier == World::toId(duel.attacker));
+    CHECK(tackles.count == 0);
+    REQUIRE(possession.count >= 1);
+    CHECK(possession.last.reason == PossessionReason::Steal);
+
+    // Cheaper than a tackle, so it is weaker: the victim is staggered, not
+    // knocked to the floor.
+    CHECK(duel.victimState() != CharState::KnockedDown);
+}
+
+TEST_CASE("walking into a carrier does not take the ball") {
+    // Without a speed threshold, the steal would fire on any contact and tackling
+    // would stop being worth the commitment.
+    Duel duel{3.0f};
+    REQUIRE(duel.giveBallToVictim());
+
+    duel.setInput(Vec2{1.0f, 0.0f});
+    duel.run(60);
+
+    const auto& ball = duel.world().registry.get<CBall>(duel.ball);
+    CHECK(ball.carrier == World::toId(duel.victim));
+}
+
+TEST_CASE("sprinting into a teammate who is carrying does not take the ball") {
+    Duel duel{3.0f};
+    // Put both on the same team; everything else about the approach is identical.
+    duel.world().registry.get<CTeam>(duel.victim).team = 0;
+    REQUIRE(duel.giveBallToVictim());
+
+    duel.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
+    duel.run(40);
+
+    const auto& ball = duel.world().registry.get<CBall>(duel.ball);
+    CHECK(ball.carrier == World::toId(duel.victim));
+}
+
+TEST_CASE("sprint stealing can be turned off from tuning") {
+    Duel duel{3.0f};
+    duel.world().tuning.combat.sprintStealEnabled = false;
+    REQUIRE(duel.giveBallToVictim());
+
+    duel.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
+    duel.run(40);
+
+    const auto& ball = duel.world().registry.get<CBall>(duel.ball);
+    CHECK(ball.carrier == World::toId(duel.victim));
+}
+
+TEST_CASE("a carrier may sprint") {
+    // Carrying used to disable sprint outright, which made dribbling feel like
+    // wading. The carrier is still slower than a free runner, via carrierSpeedScale.
+    Duel duel{3.0f};
+    REQUIRE(duel.giveBallToVictim());
+
+    World& w = duel.world();
+    const entt::entity carrier = duel.victim;
+    auto& carrierInput = w.registry.get<CPlayerInput>(carrier);
+
+    float carrying = 0.0f;
+    for (TickCount i = 0; i < 40; ++i) {
+        carrierInput.frame.move = Vec2{0.0f, 1.0f};
+        carrierInput.frame.held = bit(Button::Sprint);
+        duel.sim.tick();
+        w.bus.clearFrameEvents();
+        carrying = std::max(carrying, length(w.registry.get<CCharController>(carrier).velocity));
+    }
+
+    const MovementTuning& mt = w.tuning.movement;
+    CHECK(carrying > mt.walkSpeed);
+    CHECK(carrying == doctest::Approx(mt.sprintSpeed * mt.carrierSpeedScale).epsilon(0.05));
+}
+
+TEST_CASE("the lowest difficulty does not let opponents sprint-steal either") {
+    // Two routes to winning the ball means two things to switch off. Turning off
+    // only tackling would leave a "practice" opponent still mugging you by
+    // running past.
+    Duel duel{3.0f};
+    World& w = duel.world();
+    REQUIRE(duel.giveBallToVictim());
+
+    // Make the attacker an opponent rather than the player: difficulty describes
+    // what the AI is allowed to do, never what the controls do.
+    w.registry.remove<CHumanControlled>(duel.attacker);
+    w.tuning.difficulty.levelCount = 2;
+    w.tuning.difficulty.levels[0].allowSprintSteal = false;
+    w.tuning.difficulty.levels[1].allowSprintSteal = true;
+
+    const auto sprintAt = [&](entt::entity e, TickCount ticks) {
+        auto& input = w.registry.get<CPlayerInput>(e);
+        for (TickCount i = 0; i < ticks; ++i) {
+            input.frame.move = Vec2{1.0f, 0.0f};
+            input.frame.held = bit(Button::Sprint);
+            duel.sim.tick();
+            w.bus.clearFrameEvents();
+        }
+    };
+
+    w.aiDifficulty = 0;
+    sprintAt(duel.attacker, 40);
+    CHECK(w.registry.get<CBall>(duel.ball).carrier == World::toId(duel.victim));
+
+    // And the same approach on the level that allows it does take the ball, so
+    // the check above is the gate working rather than the approach failing.
+    w.aiDifficulty = 1;
+    sprintAt(duel.attacker, 40);
+    CHECK(w.registry.get<CBall>(duel.ball).carrier == World::toId(duel.attacker));
+}

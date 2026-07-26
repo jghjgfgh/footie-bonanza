@@ -158,6 +158,22 @@ struct CombatTuning {
     float looseBallPopSpeed = 5.5f;
     float looseBallPopLift = 2.5f;
 
+    // Sprinting into a carrier takes the ball off them, no tackle required —
+    // the original's other way of winning it back, and what makes sprint a
+    // defensive tool rather than only a way to run faster.
+    //
+    // Cheaper and safer than a tackle (no commitment, no recovery), so it is
+    // weaker: possession changes hands but nobody goes down, and it needs real
+    // closing speed rather than a gentle nudge.
+    bool sprintStealEnabled = true;
+    float sprintStealRadius = 1.25f;
+    // Minimum speed the stealer must actually be carrying.
+    float sprintStealMinSpeed = 7.0f;
+    // Brief stagger on the dispossessed player, enough to read as a collision
+    // without being a knockdown.
+    TickCount sprintStealStaggerTicks = 12;
+    TickCount sprintStealCooldownTicks = 30;
+
     // Tackling someone who is not carrying awards the opposing team an item —
     // the original's substitute for a referee, and what stops off-ball tackling
     // being free (DESIGN.md 4.3.1).
@@ -321,6 +337,65 @@ struct SuperTuning {
     TickCount teamCooldownTicks = 0;
 };
 
+// One difficulty level's worth of AI behaviour (DESIGN.md 4.8).
+//
+// Difficulty changes decision quality only — how eagerly the AI commits, how
+// noisy its scoring is, how accurately it aims — and never the rules. A game
+// that cheats to be hard stops teaching you anything.
+//
+// The lowest level exists as much for development as for players: with pressing
+// and tackling switched off you can actually practise a Super Strike, which is
+// otherwise nearly impossible to reach against a competent defence.
+struct AIDifficulty {
+    // How hard the nearest, second-nearest and remaining players commit to
+    // chasing a loose ball and to pressing a carrier.
+    float chaseNearest = 1.35f;
+    float chaseSecond = 0.55f;
+    float chaseOther = 0.10f;
+    float pressNearest = 0.95f;
+    float pressSecond = 0.35f;
+    float pressOther = 0.10f;
+
+    bool allowTackle = true;
+    // The other way an opponent can win the ball (sprinting into the carrier).
+    // Separate from allowTackle because the lowest level has to shut off *both*
+    // for "they will not take the ball off you" to be true.
+    bool allowSprintSteal = true;
+    TickCount tackleCooldownTicks = 75;
+
+    float utilityNoise = 0.15f;   // random spread on scores: more is worse play
+    float aimError = 0.6f;        // metres of pass-lead error
+    TickCount reactionDelayTicks = 0;
+
+    // Scales the keeper's smother radius, so a gentle difficulty does not have a
+    // keeper who flattens you the moment you approach.
+    float keeperSmotherScale = 1.0f;
+};
+
+// The set of levels, loaded from tuning/difficulty.lua.
+//
+// Fixed-capacity and trivially copyable so it stays snapshottable like every
+// other tuning table; names are inline char arrays for the same reason.
+struct DifficultyTuning {
+    static constexpr int kMaxLevels = 6;
+    static constexpr int kNameLength = 16;
+
+    int levelCount = 0;
+    char names[kMaxLevels][kNameLength]{};
+    AIDifficulty levels[kMaxLevels]{};
+
+    const AIDifficulty& level(int index) const {
+        static const AIDifficulty fallback{};
+        if (levelCount <= 0) return fallback;
+        return levels[index < 0 ? 0 : (index >= levelCount ? levelCount - 1 : index)];
+    }
+
+    const char* name(int index) const {
+        if (levelCount <= 0) return "default";
+        return names[index < 0 ? 0 : (index >= levelCount ? levelCount - 1 : index)];
+    }
+};
+
 struct TuningTables {
     MovementTuning movement;
     BallTuning ball;
@@ -329,6 +404,7 @@ struct TuningTables {
     KeeperTuning keeper;
     CameraTuning camera;
     SuperTuning super;
+    DifficultyTuning difficulty;
 };
 
 // Loads and watches tuning/*.lua. One instance is owned by the host; the

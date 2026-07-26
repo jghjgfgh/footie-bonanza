@@ -194,6 +194,77 @@ TEST_CASE("tuning files cannot reach the filesystem or the OS") {
     CHECK_FALSE(store.lastError().empty());
 }
 
+TEST_CASE("difficulty levels are read as an ordered list, easiest first") {
+    TempTuningDir dir;
+    dir.write("difficulty.lua", R"LUA(
+return {
+    levels = {
+        { name = "gentle", allow_tackle = false, keeper_smother_scale = 0.0 },
+        { name = "fierce", press_nearest = 1.1, aim_error = 0.2 },
+    },
+})LUA");
+
+    TuningStore store;
+    REQUIRE(store.loadAll(dir.str()));
+    const DifficultyTuning& d = store.tables().difficulty;
+
+    REQUIRE(d.levelCount == 2);
+    CHECK(std::string(d.name(0)) == "gentle");
+    CHECK(std::string(d.name(1)) == "fierce");
+
+    // A level states only what it changes; everything else is the default.
+    CHECK_FALSE(d.level(0).allowTackle);
+    CHECK(d.level(0).keeperSmotherScale == doctest::Approx(0.0f));
+    CHECK(d.level(0).pressNearest == doctest::Approx(AIDifficulty{}.pressNearest));
+
+    CHECK(d.level(1).allowTackle);
+    CHECK(d.level(1).pressNearest == doctest::Approx(1.1f));
+    CHECK(d.level(1).aimError == doctest::Approx(0.2f));
+
+    // Out-of-range reads clamp rather than reading past the array, which is what
+    // lets the active level default to "whatever the file defines last".
+    CHECK(d.level(-3).allowTackle == d.level(0).allowTackle);
+    CHECK(d.level(99).pressNearest == doctest::Approx(d.level(1).pressNearest));
+    CHECK(std::string(d.name(99)) == "fierce");
+}
+
+TEST_CASE("with no difficulty file loaded, reads give the defaults instead of garbage") {
+    TuningStore store;
+    const DifficultyTuning& d = store.tables().difficulty;
+    CHECK(d.levelCount == 0);
+    CHECK(std::string(d.name(0)) == "default");
+    CHECK(d.level(0).allowTackle);
+}
+
+TEST_CASE("the shipped difficulty levels run from harmless to the developed-against one") {
+    // The lowest level exists so that rare mechanics (Super Strikes) can be
+    // rehearsed against opponents who will not take the ball back.
+    const fs::path repoTuning = fs::path(FOOTIE_SOURCE_DIR) / "tuning";
+    if (!fs::is_directory(repoTuning)) return;
+
+    TuningStore store;
+    REQUIRE(store.loadAll(repoTuning.string()));
+    const DifficultyTuning& d = store.tables().difficulty;
+    REQUIRE(d.levelCount >= 2);
+
+    const AIDifficulty& easiest = d.level(0);
+    CHECK_FALSE(easiest.allowTackle);
+    CHECK_FALSE(easiest.allowSprintSteal);
+    CHECK(easiest.keeperSmotherScale == doctest::Approx(0.0f));
+
+    const AIDifficulty& hardest = d.level(d.levelCount - 1);
+    CHECK(hardest.allowTackle);
+    CHECK(hardest.allowSprintSteal);
+    CHECK(hardest.keeperSmotherScale == doctest::Approx(1.0f));
+
+    // Monotonic in how hard the nearest defender commits, so cycling with F7 is
+    // a difficulty ramp rather than an arbitrary reordering.
+    for (int i = 1; i < d.levelCount; ++i) {
+        CHECK(d.level(i).pressNearest >= d.level(i - 1).pressNearest);
+        CHECK(d.level(i).chaseNearest >= d.level(i - 1).chaseNearest);
+    }
+}
+
 TEST_CASE("the shipped tuning files parse") {
     // Guards against a typo in the real tuning/ tables reaching a build.
     const fs::path repoTuning = fs::path(FOOTIE_SOURCE_DIR) / "tuning";

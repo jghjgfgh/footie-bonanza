@@ -1,6 +1,7 @@
 #include "footie/core/tuning.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 
 extern "C" {
@@ -137,6 +138,12 @@ void readCombat(lua_State* L, CombatTuning& t) {
     readFloat(L, "loose_ball_pop_speed", t.looseBallPopSpeed);
     readFloat(L, "loose_ball_pop_lift", t.looseBallPopLift);
 
+    readBool(L, "sprint_steal_enabled", t.sprintStealEnabled);
+    readFloat(L, "sprint_steal_radius", t.sprintStealRadius);
+    readFloat(L, "sprint_steal_min_speed", t.sprintStealMinSpeed);
+    readTicks(L, "sprint_steal_stagger_ticks", t.sprintStealStaggerTicks);
+    readTicks(L, "sprint_steal_cooldown_ticks", t.sprintStealCooldownTicks);
+
     readBool(L, "award_item_on_off_ball_tackle", t.awardItemOnOffBallTackle);
     readBool(L, "award_item_when_ball_loose", t.awardItemWhenBallLoose);
 }
@@ -209,6 +216,54 @@ void readSuper(lua_State* L, SuperTuning& t) {
     readTicks(L, "team_cooldown_ticks", t.teamCooldownTicks);
 }
 
+void readDifficultyLevel(lua_State* L, AIDifficulty& t) {
+    readFloat(L, "chase_nearest", t.chaseNearest);
+    readFloat(L, "chase_second", t.chaseSecond);
+    readFloat(L, "chase_other", t.chaseOther);
+    readFloat(L, "press_nearest", t.pressNearest);
+    readFloat(L, "press_second", t.pressSecond);
+    readFloat(L, "press_other", t.pressOther);
+    readBool(L, "allow_tackle", t.allowTackle);
+    readBool(L, "allow_sprint_steal", t.allowSprintSteal);
+    readTicks(L, "tackle_cooldown_ticks", t.tackleCooldownTicks);
+    readFloat(L, "utility_noise", t.utilityNoise);
+    readFloat(L, "aim_error", t.aimError);
+    readTicks(L, "reaction_delay_ticks", t.reactionDelayTicks);
+    readFloat(L, "keeper_smother_scale", t.keeperSmotherScale);
+}
+
+// Reads an ordered array of named levels, easiest first.
+void readDifficulty(lua_State* L, DifficultyTuning& t) {
+    lua_getfield(L, -1, "levels");
+    if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
+        return;
+    }
+
+    DifficultyTuning staged;
+    const auto count = static_cast<int>(lua_rawlen(L, -1));
+    for (int i = 1; i <= count && staged.levelCount < DifficultyTuning::kMaxLevels; ++i) {
+        lua_rawgeti(L, -1, i);
+        if (lua_istable(L, -1)) {
+            const int index = staged.levelCount;
+            // Defaults first, so a level may specify only what it changes.
+            staged.levels[index] = AIDifficulty{};
+
+            lua_getfield(L, -1, "name");
+            const char* name = lua_isstring(L, -1) ? lua_tostring(L, -1) : "level";
+            std::snprintf(staged.names[index], DifficultyTuning::kNameLength, "%s", name);
+            lua_pop(L, 1);
+
+            readDifficultyLevel(L, staged.levels[index]);
+            ++staged.levelCount;
+        }
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+
+    if (staged.levelCount > 0) t = staged;
+}
+
 std::int64_t fileWriteTime(const std::string& path) {
     std::error_code ec;
     const auto time = fs::last_write_time(path, ec);
@@ -269,6 +324,8 @@ bool TuningStore::loadFile(const std::string& path) {
         readCamera(L, staged.camera);
     } else if (filename == "super.lua") {
         readSuper(L, staged.super);
+    } else if (filename == "difficulty.lua") {
+        readDifficulty(L, staged.difficulty);
     } else {
         lastError_ = path + ": no parser registered for this tuning file";
         return false;
@@ -348,6 +405,7 @@ std::uint64_t TuningStore::contentHash() const {
     h.bytes(&tables_.keeper, sizeof(tables_.keeper));
     h.bytes(&tables_.camera, sizeof(tables_.camera));
     h.bytes(&tables_.super, sizeof(tables_.super));
+    h.bytes(&tables_.difficulty, sizeof(tables_.difficulty));
     return h.digest();
 }
 

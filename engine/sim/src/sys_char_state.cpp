@@ -358,7 +358,10 @@ void sysCharState(World& w) {
         const Vec3 facingOfController{std::sin(controller.yaw), 0.0f, std::cos(controller.yaw)};
         const Vec2 stick = input.frame.move;
         const bool moving = lengthSq(stick) > 0.01f;
-        const bool sprinting = input.frame.isHeld(Button::Sprint) && moving && !carrying;
+        // Carriers may sprint. They are still slower than a free runner through
+        // carrierSpeedScale, so a chaser can catch them — but being unable to
+        // sprint at all made carrying feel like wading.
+        const bool sprinting = input.frame.isHeld(Button::Sprint) && moving;
 
         float targetSpeed = 0.0f;
         if (moving) {

@@ -215,6 +215,40 @@ void Renderer::drawEntities(const World& world, float alpha) {
                 const Vec3 forward{std::sin(yaw), 0.0f, std::cos(yaw)};
                 DrawLine3D(toRay(e.pos + Vec3{0.0f, 0.05f, 0.0f}),
                            toRay(e.pos + forward * 1.2f + Vec3{0.0f, 0.05f, 0.0f}), YELLOW);
+
+                // Captains: who they are decides who can Super Strike and who
+                // gets the Perfect Pass bonus, so it has to be readable at a
+                // glance. Deliberately unlike the control marker (a ground ring
+                // plus one pip) — this is a floating crown of spikes above the
+                // head, which survives capsules overlapping and does not change
+                // when control switches.
+                if (e.has(SnapshotFlag::Captain)) {
+                    const Color gold{255, 205, 70, 255};
+                    // Slow spin, presentation-only: motion is what separates it
+                    // from a static pip in peripheral vision.
+                    const float spin = static_cast<float>(GetTime()) * 1.1f;
+                    const float crownY = height + 0.34f;
+                    constexpr int kSpikes = 6;
+                    constexpr float kCrownRadius = 0.40f;
+                    for (int i = 0; i < kSpikes; ++i) {
+                        const float a = spin + 2.0f * kPi * static_cast<float>(i) /
+                                                        static_cast<float>(kSpikes);
+                        const Vec3 at = e.pos + Vec3{std::cos(a) * kCrownRadius, crownY,
+                                                     std::sin(a) * kCrownRadius};
+                        DrawSphere(toRay(at), 0.11f, gold);
+                        DrawLine3D(toRay(at), toRay(at + Vec3{0.0f, 0.26f, 0.0f}), gold);
+                    }
+                    // The band the spikes sit on, so the crown reads as one
+                    // object rather than five dots.
+                    for (const float band : {kCrownRadius, kCrownRadius - 0.04f}) {
+                        DrawCircle3D(toRay(e.pos + Vec3{0.0f, crownY, 0.0f}), band,
+                                     Vector3{1.0f, 0.0f, 0.0f}, 90.0f, gold);
+                    }
+                    // And a gold seam on the body, for when the crown is behind
+                    // the goal frame or off the top of a tight viewport.
+                    DrawCapsuleWires(toRay(base), toRay(top), radius * 1.02f, 6, 4,
+                                     Color{255, 205, 70, 130});
+                }
                 break;
             }
 
@@ -438,6 +472,9 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
 
     line(TextFormat("match %s  clock %u", matchPhaseName(world.match.phase),
                     world.match.clockRemaining / 60u));
+    line(TextFormat("AI difficulty %s   (F7 cycles)",
+                    world.tuning.difficulty.name(world.aiDifficulty)),
+         world.aiDifficulty == 0 ? Color{150, 255, 170, 255} : RAYWHITE);
     line(TextFormat("items owed  team0 %u  team1 %u",
                     world.pendingItemAwards[0], world.pendingItemAwards[1]));
     if (slowMoRemaining_ > 0.0f) {
@@ -482,6 +519,7 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         "switch player       Q             LT",
         "keeper   (phase 4)  R             start",
         "auto-switch mode    F4",
+        "AI difficulty       F7",
         "reset ball          F5",
         "restart match       F6",
         "quit                ESC",

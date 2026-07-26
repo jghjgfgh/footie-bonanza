@@ -3,6 +3,8 @@
 #include <vector>
 
 #include "footie/core/snapshot.h"
+#include "footie/sim/scenario.h"
+#include "footie/sim/simulation.h"
 
 using namespace fb;
 
@@ -150,4 +152,35 @@ TEST_CASE("rotation interpolates along the shortest arc") {
     const Quat expected = quatFromYaw(kPi * 0.25f);
     CHECK(out[0].rot.y == doctest::Approx(expected.y).epsilon(0.001));
     CHECK(out[0].rot.w == doctest::Approx(expected.w).epsilon(0.001));
+}
+
+// --- what the snapshot has to carry beyond position ---------------------------
+
+TEST_CASE("captains are flagged in the snapshot so the renderer can mark them") {
+    // Presentation holds no registry reference, so anything the renderer must
+    // distinguish has to travel in the snapshot row. Who the captain is decides
+    // who can Super Strike, so it has to be visible without clicking anything.
+    Simulation sim{0xC0DEC0DEULL};
+    World& w = sim.world();
+    w.initPhysics();
+    spawnMatchScene(w, 0);
+    sim.tick();
+
+    const SimSnapshot& snapshot = w.snapshots.current();
+    REQUIRE_FALSE(snapshot.entities.empty());
+
+    int flagged = 0;
+    int captains = 0;
+    for (const EntitySnapshot& e : snapshot.entities) {
+        const entt::entity entity = World::fromId(e.id);
+        REQUIRE(w.registry.valid(entity));
+        const bool isCaptain = w.registry.all_of<CCaptain>(entity);
+        CHECK(e.has(SnapshotFlag::Captain) == isCaptain);
+        if (isCaptain) ++captains;
+        if (e.has(SnapshotFlag::Captain)) ++flagged;
+    }
+
+    // One per team, and the ball is not one of them.
+    CHECK(captains == 2);
+    CHECK(flagged == captains);
 }
