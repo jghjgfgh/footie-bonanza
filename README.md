@@ -65,8 +65,17 @@ player slot; the press-to-join flow lands in Phase 4):
 | Pass / Lob | J / K | X / Y |
 | Shoot (hold to charge) | space | A |
 | Dodge | ctrl | LB |
-| Debug overlay | F3 | — |
+| Tackle *(Phase 3)* | L | B / circle |
+| Use item *(Phase 6)* | E | d-pad down |
+| Switch player *(Phase 4)* | Q | LT |
+| Call keeper *(Phase 4)* | R | start |
 | Near fence | F1 | — |
+| Controls panel | F2 | — |
+| Debug overlay | F3 | — |
+| Quit | ESC | — |
+
+The controls panel is shown in-game by default (F2 to hide). Actions marked with a
+phase are bound but not implemented yet.
 
 **Tuning while it runs.** Edit `tuning/ball.lua` or `tuning/movement.lua` and save; the
 values reload live and the overlay's reload counter ticks up. This is the intended way

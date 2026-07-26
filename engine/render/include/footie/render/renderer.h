@@ -56,6 +56,7 @@ private:
     bool initialised_ = false;
     bool showNearFence_ = false;  // hidden by default; it occludes the pitch
     bool showDebug_ = true;       // on during Phase 2: this is the tuning instrument
+    bool showControls_ = true;    // bindings are not rebindable yet, so show them
 };
 
 }  // namespace fb

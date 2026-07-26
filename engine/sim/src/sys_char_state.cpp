@@ -152,8 +152,8 @@ void sysCharState(World& w) {
             if (isCharging) targetSpeed *= tuning.movement.chargeSpeedScale;
         }
 
-        // Stick is in screen space with +y forward; the pitch lies in XZ.
-        const Vec3 desired{stick.x * targetSpeed, 0.0f, stick.y * targetSpeed};
+        // stickToWorld encodes the fixed camera's orientation; see input.h.
+        const Vec3 desired = stickToWorld(stick) * targetSpeed;
         const Vec3 current = controller.velocity;
         const float rate = (targetSpeed > length(current) ? tuning.movement.acceleration
                                                           : tuning.movement.deceleration);
@@ -166,7 +166,7 @@ void sysCharState(World& w) {
         if (moving) {
             // Turn toward travel at a bounded rate rather than snapping, so a
             // reversal reads as a turn.
-            const float targetYaw = yawFromDirection(Vec3{stick.x, 0.0f, stick.y});
+            const float targetYaw = yawFromDirection(stickToWorld(stick));
             const float maxTurn = tuning.movement.turnRateDegrees * (kPi / 180.0f) * kTickDtF;
             const float diff = angleDelta(controller.yaw, targetYaw);
             controller.yaw += clampf(diff, -maxTurn, maxTurn);
@@ -185,7 +185,7 @@ void sysCharState(World& w) {
         // set, which is what makes a dodge feel directed rather than arbitrary.
         if (input.buffer.hasBufferedPress(Button::Dodge) && !isCharging) {
             input.buffer.consume(Button::Dodge);
-            const Vec3 dir = moving ? normalized(Vec3{stick.x, 0.0f, stick.y})
+            const Vec3 dir = moving ? normalized(stickToWorld(stick))
                                     : Vec3{std::sin(controller.yaw), 0.0f, std::cos(controller.yaw)};
             controller.velocity = dir * tuning.movement.dodgeSpeed;
             enterState(state, CharState::Dodge);

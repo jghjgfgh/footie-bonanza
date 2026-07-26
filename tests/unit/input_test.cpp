@@ -106,6 +106,34 @@ TEST_CASE("a fresh buffer holds no phantom presses") {
     }
 }
 
+TEST_CASE("stick maps onto the fixed camera's screen axes") {
+    // Regression: the camera sat on -Z looking toward +Z, which put world +X on
+    // screen-LEFT, so pressing D moved the character left. The camera now looks
+    // along -Z and this mapping encodes that. If either side flips without the
+    // other, left/right inverts for the player.
+    const Vec3 right = stickToWorld(Vec2{1.0f, 0.0f});
+    CHECK(right.x > 0.0f);                       // +x is screen-right
+    CHECK(right.z == doctest::Approx(0.0f));
+
+    const Vec3 left = stickToWorld(Vec2{-1.0f, 0.0f});
+    CHECK(left.x < 0.0f);
+
+    const Vec3 away = stickToWorld(Vec2{0.0f, 1.0f});
+    CHECK(away.z < 0.0f);                        // pushing up goes away from camera
+    CHECK(away.x == doctest::Approx(0.0f));
+
+    const Vec3 toward = stickToWorld(Vec2{0.0f, -1.0f});
+    CHECK(toward.z > 0.0f);
+}
+
+TEST_CASE("stick mapping preserves magnitude") {
+    // A diagonal must not be faster than a cardinal.
+    CHECK(length(stickToWorld(Vec2{1.0f, 0.0f})) == doctest::Approx(1.0f));
+    CHECK(length(stickToWorld(Vec2{0.0f, 1.0f})) == doctest::Approx(1.0f));
+    const Vec2 diagonal = normalized(Vec2{1.0f, 1.0f});
+    CHECK(length(stickToWorld(diagonal)) == doctest::Approx(1.0f));
+}
+
 TEST_CASE("buttons are indexed distinctly") {
     // buttonIndex drives per-button storage; a collision would make two actions
     // share a buffer slot.

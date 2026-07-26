@@ -94,6 +94,49 @@ TEST_CASE("a character moves when the stick is pushed") {
     CHECK(h.state().state == CharState::Run);
 }
 
+TEST_CASE("movement direction matches the stick, on screen axes") {
+    // The A/D inversion regression, tested at the level the player experiences
+    // it: push right, end up further right in world space (which is
+    // screen-right, since the camera looks along -Z).
+    {
+        Harness h;
+        const float x0 = h.playerTransform().pos.x;
+        h.setInput(Vec2{1.0f, 0.0f});
+        h.run(45);
+        CHECK(h.playerTransform().pos.x > x0 + 0.5f);
+    }
+    {
+        Harness h;
+        const float x0 = h.playerTransform().pos.x;
+        h.setInput(Vec2{-1.0f, 0.0f});
+        h.run(45);
+        CHECK(h.playerTransform().pos.x < x0 - 0.5f);
+    }
+    {
+        Harness h;
+        const float z0 = h.playerTransform().pos.z;
+        h.setInput(Vec2{0.0f, 1.0f});  // "up" — away from the camera
+        h.run(45);
+        CHECK(h.playerTransform().pos.z < z0 - 0.5f);
+    }
+    {
+        Harness h;
+        const float z0 = h.playerTransform().pos.z;
+        h.setInput(Vec2{0.0f, -1.0f});
+        h.run(45);
+        CHECK(h.playerTransform().pos.z > z0 + 0.5f);
+    }
+}
+
+TEST_CASE("a character faces the way it is travelling") {
+    Harness h;
+    h.setInput(Vec2{1.0f, 0.0f});
+    h.run(45);
+
+    const Vec3 facing{std::sin(h.controller().yaw), 0.0f, std::cos(h.controller().yaw)};
+    CHECK(facing.x > 0.7f);  // pointing along +x, the way it moved
+}
+
 TEST_CASE("a character stops and returns to idle") {
     Harness h;
     h.setInput(Vec2{1.0f, 0.0f});

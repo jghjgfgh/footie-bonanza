@@ -133,8 +133,8 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
     const BallTuning& t = w.tuning.ball;
     const Vec3 origin = dribblePosition(*transform, *controller, t);
     const Vec2 stick = input->frame.move;
-    const Vec3 aimDir = lengthSq(stick) > 0.01f ? Vec3{stick.x, 0.0f, stick.y}
-                                                : facingOf(*controller);
+    const Vec3 aimDir =
+        lengthSq(stick) > 0.01f ? stickToWorld(stick) : facingOf(*controller);
 
     const bool wantsPass = input->buffer.hasBufferedPress(Button::Pass);
     const bool wantsLob = input->buffer.hasBufferedPress(Button::Lob);
@@ -212,7 +212,8 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
         if (lengthSq(stick) > 0.01f) {
             // Bias toward where the player is aiming, without letting them
             // shoot backwards into their own half.
-            aimPos = goalCentre + Vec3{0.0f, 0.0f, stick.x * 3.0f};
+            // Nudge the aim across the goal mouth with horizontal stick.
+            aimPos = goalCentre + Vec3{0.0f, 0.0f, stickToWorld(stick).x * 3.0f};
         }
 
         ball.trajectory = solveShot(origin, aimPos, speed, 0.0f, t.radius);

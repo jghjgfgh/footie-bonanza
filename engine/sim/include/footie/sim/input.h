@@ -68,6 +68,20 @@ struct InputFrame {
 
 static_assert(std::is_trivially_copyable_v<InputFrame>);
 
+// Converts stick space into world space.
+//
+// The camera is fixed (DESIGN.md 5.1), so this mapping is a constant of the
+// game rather than something the renderer decides per frame. It sits on the +Z
+// side of the pitch looking toward -Z, which makes:
+//
+//     screen right  =  +X        screen "up"/away  =  -Z
+//
+// Hence the negated Z: pushing the stick away from you moves the character away
+// from the camera. Everything that turns input into a direction — locomotion,
+// facing, dodges, pass aim — must go through here, so the convention is defined
+// in exactly one place and cannot drift between systems.
+constexpr Vec3 stickToWorld(Vec2 stick) { return Vec3{stick.x, 0.0f, -stick.y}; }
+
 // Rolling buffer of recent intent so a press during a locked state (recovery,
 // get-up) still fires on the first legal tick. Six ticks is a large fraction of
 // how responsive the game feels (DESIGN.md 4.2), so the window is tracked

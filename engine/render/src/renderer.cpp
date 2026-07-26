@@ -1,6 +1,7 @@
 #include "footie/render/renderer.h"
 
 #include <cmath>
+#include <iterator>
 
 #include <raylib.h>
 #include <rlgl.h>
@@ -102,14 +103,16 @@ void Renderer::drawArena(const ArenaDesc& arena) {
     // out the near half. Hiding the near wall is what the fixed-camera arena
     // sports do. F1 draws it anyway, for checking fence collision visually.
     rlDisableBackfaceCulling();
-    DrawCubeV(Vector3{0.0f, fenceHeight * 0.5f, halfZ},
+    // Far wall (-Z) and the two ends.
+    DrawCubeV(Vector3{0.0f, fenceHeight * 0.5f, -halfZ},
               Vector3{halfX * 2.0f, fenceHeight, 0.15f}, kFenceBlue);
     for (const float side : {-1.0f, 1.0f}) {
         DrawCubeV(Vector3{side * halfX, fenceHeight * 0.5f, 0.0f},
                   Vector3{0.15f, fenceHeight, halfZ * 2.0f}, kFenceBlue);
     }
+    // The near wall (+Z) is the camera-side one.
     if (showNearFence_) {
-        DrawCubeV(Vector3{0.0f, fenceHeight * 0.5f, -halfZ},
+        DrawCubeV(Vector3{0.0f, fenceHeight * 0.5f, halfZ},
                   Vector3{halfX * 2.0f, fenceHeight, 0.15f}, Color{70, 130, 200, 70});
     }
     rlEnableBackfaceCulling();
@@ -166,17 +169,34 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
     // and the live tuning reload count are exactly what you stare at while
     // tuning a pass, so they belong on screen rather than in a log.
     if (!showDebug_) {
-        DrawText("F3 debug", 10, 10, 16, Color{255, 255, 255, 120});
+        DrawTextEx(GetFontDefault(), "F3 debug", Vector2{12.0f, 12.0f}, 20.0f, 2.0f,
+                   Color{255, 255, 255, 130});
         return;
     }
 
-    int y = 10;
-    const auto line = [&](const char* text) {
-        DrawText(text, 10, y, 18, RAYWHITE);
-        y += 20;
+    // raylib's default font is a 10px bitmap. Drawing it at an arbitrary size
+    // resamples the glyphs and turns them to mush, which is why the overlay was
+    // unreadable. Render at an exact integer multiple of the base size so every
+    // texel maps to a whole pixel, and add letter spacing, which that font badly
+    // needs at small sizes.
+    const Font font = GetFontDefault();
+    constexpr float kFontSize = 20.0f;  // 2x the 10px base — no resampling
+    constexpr float kSpacing = 2.0f;
+    constexpr float kLineHeight = 24.0f;
+    constexpr float kPadding = 12.0f;
+
+    float y = kPadding;
+    const auto line = [&](const char* text, Color color = RAYWHITE) {
+        // A dark inset behind the glyphs keeps the text legible over the bright
+        // pitch as well as the dark surround.
+        DrawTextEx(font, text, Vector2{kPadding + 1.0f, y + 1.0f}, kFontSize, kSpacing,
+                   Color{0, 0, 0, 200});
+        DrawTextEx(font, text, Vector2{kPadding, y}, kFontSize, kSpacing, color);
+        y += kLineHeight;
     };
 
-    DrawRectangle(4, 4, 430, 236, Color{0, 0, 0, 150});
+    DrawRectangle(0, 0, 470, 250, Color{10, 12, 16, 205});
+    DrawRectangleLines(0, 0, 470, 250, Color{90, 110, 140, 180});
     line(TextFormat("fps %d   frame %.2f ms", GetFPS(), GetFrameTime() * 1000.0f));
     line(TextFormat("tick %llu   alpha %.3f", static_cast<unsigned long long>(world.tick),
                     static_cast<double>(stats.alpha)));
@@ -205,8 +225,42 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
     }
 
     line(TextFormat("tuning reloads %d", stats.tuningReloads));
-    line(TextFormat("F1 near fence [%s]   F3 debug   ESC quit",
-                    showNearFence_ ? "on" : "off"));
+    line(TextFormat("F1 fence [%s]  F2 controls [%s]  F3 debug",
+                    showNearFence_ ? "on" : "off", showControls_ ? "on" : "off"),
+         Color{150, 200, 255, 255});
+
+    if (!showControls_) return;
+
+    // The bindings are not discoverable otherwise, and they are not yet
+    // rebindable, so the game had better say what they are.
+    static constexpr const char* kControls[] = {
+        "CONTROLS            keyboard      pad",
+        "move                WASD          L stick",
+        "sprint              shift         RB",
+        "pass                J             X / square",
+        "lob                 K             Y / triangle",
+        "shoot (hold=charge) space         A / cross",
+        "dodge               ctrl          LB",
+        "tackle   (phase 3)  L             B / circle",
+        "use item (phase 6)  E             dpad down",
+        "switch   (phase 4)  Q             LT",
+        "keeper   (phase 4)  R             start",
+        "quit                ESC",
+    };
+
+    constexpr float kPanelWidth = 560.0f;
+    const float panelHeight = kLineHeight * static_cast<float>(std::size(kControls)) + kPadding * 2.0f;
+    const float panelY = static_cast<float>(GetScreenHeight()) - panelHeight - kPadding;
+
+    DrawRectangle(0, static_cast<int>(panelY), static_cast<int>(kPanelWidth),
+                  static_cast<int>(panelHeight), Color{10, 12, 16, 205});
+    DrawRectangleLines(0, static_cast<int>(panelY), static_cast<int>(kPanelWidth),
+                       static_cast<int>(panelHeight), Color{90, 110, 140, 180});
+
+    y = panelY + kPadding;
+    for (std::size_t i = 0; i < std::size(kControls); ++i) {
+        line(kControls[i], i == 0 ? Color{150, 200, 255, 255} : RAYWHITE);
+    }
 }
 
 void Renderer::drawBallDebug(const World& world) {
@@ -255,6 +309,7 @@ void Renderer::drawBallDebug(const World& world) {
 
 void Renderer::drawFrame(const World& world, float alpha, const RenderStats& stats) {
     if (IsKeyPressed(KEY_F1)) showNearFence_ = !showNearFence_;
+    if (IsKeyPressed(KEY_F2)) showControls_ = !showControls_;
     if (IsKeyPressed(KEY_F3)) showDebug_ = !showDebug_;
 
     const float pitchRad = camera_.pitchDegrees * (kPi / 180.0f);
@@ -262,9 +317,14 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
     Camera3D cam{};
     // Side-on: the camera sits off the pitch's long side and never yaws, so the
     // playfield reads left-to-right the way Strikers framed it.
+    //
+    // It must stay on the +Z side. Looking along -Z is what makes world +X
+    // appear on screen-right, which is the convention stickToWorld() encodes and
+    // which the goal sides assume (team 0 attacks +X, i.e. the right-hand goal).
+    // Flipping the camera to -Z silently inverts left/right for the player.
     cam.position = Vector3{camera_.target.x,
                            camera_.target.y + camera_.height,
-                           camera_.target.z - camera_.distance * std::cos(pitchRad)};
+                           camera_.target.z + camera_.distance * std::cos(pitchRad)};
     cam.target = toRay(camera_.target);
     cam.up = Vector3{0.0f, 1.0f, 0.0f};
     cam.fovy = camera_.fovY;
