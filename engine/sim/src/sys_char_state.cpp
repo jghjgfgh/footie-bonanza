@@ -11,6 +11,7 @@
 
 #include <algorithm>
 
+#include "footie/core/super_meter.h"
 #include "footie/sim/combat.h"
 #include "footie/sim/systems.h"
 #include "footie/sim/world.h"
@@ -69,9 +70,18 @@ Vec3 transformOf(const World& w, entt::entity e) {
     return Vec3{};
 }
 
-// Stops everyone except the shooter for the whole Super Strike. The defence
-// against a super is preventing the charge, not reacting to the cinematic
-// (DESIGN.md 4.4) — so once it starts, it is uncontested by construction.
+// Stops everyone except the shooter for as long as the cinematic and the meter
+// last. The defence against a super is preventing the charge, not reacting to the
+// meter (DESIGN.md 4.4) — so the *meter* is uncontested by construction.
+//
+// Refreshed every tick with a short freeze rather than applied once for the worst
+// case. Freezing everyone for windup + the full meter timeout up front meant a
+// player who clicked quickly left the world frozen for another two seconds, which
+// covered the whole flight of the shot: the keeper was still frozen when the ball
+// arrived, so every strike scored no matter how badly the meter was hit. The
+// keeper reacting to the *shot* is the entire point of grading it.
+constexpr TickCount kSuperFreezeRefreshTicks = 3;
+
 void freezeWorldFor(World& w, entt::entity shooter, TickCount ticks) {
     std::vector<entt::entity> others;
     for (const entt::entity e : w.registry.view<CCharState>()) {
@@ -155,6 +165,10 @@ void sysCharState(World& w) {
                 continue;
             }
 
+            // Held frozen a few ticks at a time for exactly as long as this lasts,
+            // so the freeze ends with the meter rather than outliving it.
+            freezeWorldFor(w, entity, kSuperFreezeRefreshTicks);
+
             if (state.state == CharState::SuperWindup) {
                 if (state.ticksInState >= st.windupTicks) {
                     w.registry.emplace_or_replace<CSuperMeter>(entity, CSuperMeter{});
@@ -186,25 +200,29 @@ void sysCharState(World& w) {
                 input.buffer.consume(Button::Shoot);
                 input.buffer.consume(Button::LobShot);
 
-                // Accuracy is distance from the centre of the bar.
-                const float offset = std::abs(meter->cursor - 0.5f);
-                const SuperMeterResult result =
-                    offset <= st.perfectWindow  ? SuperMeterResult::Perfect
-                    : offset <= st.goodWindow   ? SuperMeterResult::Good
-                    : offset <= st.okWindow     ? SuperMeterResult::Ok
-                                                : SuperMeterResult::Fail;
+                // Graded twice over: a word for the player and a 0..1 accuracy
+                // for the save model, from one shared definition so they can
+                // never disagree (core/super_meter.h).
+                const SuperMeterResult result = superClickGrade(st, meter->cursor);
+                const float accuracy = superClickAccuracy(st, meter->cursor);
                 meter->results[meter->clicks] = result;
+                meter->clickAt[meter->clicks] = meter->cursor;
+                meter->accuracy[meter->clicks] = accuracy;
                 ++meter->clicks;
-                w.bus.emit(OnSuperStrikeMeter{id, result, meter->clicks});
+                w.bus.emit(
+                    OnSuperStrikeMeter{id, result, meter->clicks, accuracy, meter->cursor});
             }
 
             const bool timedOut = meter->elapsed >= st.meterTimeoutTicks;
             if (meter->clicks >= 2 || timedOut) {
-                // Worst of the two clicks decides, and never clicking is a Fail.
+                // Worst of the two clicks decides the grade, and never clicking is
+                // a Fail. The quality the keeper actually reads combines both.
                 const SuperMeterResult worst =
                     (meter->clicks < 2)
                         ? SuperMeterResult::Fail
                         : std::max(meter->results[0], meter->results[1]);
+                const float quality = superStrikeQuality(meter->accuracy[0], meter->accuracy[1],
+                                                         meter->clicks);
 
                 if (superCharge) {
                     superCharge->releasedThisTick = true;
@@ -212,6 +230,7 @@ void sysCharState(World& w) {
                     superCharge->releasedLofted = false;
                     superCharge->releasedSuper = true;
                     superCharge->superResult = worst;
+                    superCharge->superQuality = quality;
                     superCharge->charging = false;
                     superCharge->charge = 0.0f;
                     superCharge->heldTicks = 0;
@@ -314,8 +333,7 @@ void sysCharState(World& w) {
                     w.registry.all_of<CCaptain>(entity)) {
                     charge->charging = false;
                     charge->releasedThisTick = false;
-                    freezeWorldFor(w, entity,
-                                   tuning.super.windupTicks + tuning.super.meterTimeoutTicks + 30);
+                    freezeWorldFor(w, entity, kSuperFreezeRefreshTicks);
                     enterState(state, CharState::SuperWindup);
                     w.bus.emit(OnSuperStrikeStart{id, kNoContent});
                     continue;

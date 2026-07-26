@@ -201,8 +201,10 @@ struct CBall {
     ShotKind shotKind = ShotKind::Normal;
     float shotCharge = 0.0f;
     bool shotWasPerfect = false;
-    // How well the Super Strike meter was hit, for the keeper's save model.
+    // How well the Super Strike meter was hit, for the keeper's save model. The
+    // continuous quality is what the save chance uses; the grade is for display.
     SuperMeterResult shotSuperResult = SuperMeterResult::Fail;
+    float shotSuperQuality = 0.0f;
 
     // Blocks immediate re-capture, so a passer cannot instantly reclaim their
     // own pass and a trap cannot re-fire on the tick it completes.
@@ -252,9 +254,11 @@ struct CChargeMeter {
     float releasedCharge = 0.0f;
     bool releasedLofted = false;
 
-    // A Super Strike released this tick, and how well the meter was hit.
+    // A Super Strike released this tick, and how well the meter was hit: the
+    // grade is what the player is told, the quality is what decides the shot.
     bool releasedSuper = false;
     SuperMeterResult superResult = SuperMeterResult::Fail;
+    float superQuality = 0.0f;
 };
 
 // Marks a character able to perform a Super Strike (DESIGN.md 4.4).
@@ -273,6 +277,12 @@ struct CSuperMeter {
     float direction = 1.0f;     // sweeping out, then back
     std::uint8_t clicks = 0;
     SuperMeterResult results[2]{SuperMeterResult::Fail, SuperMeterResult::Fail};
+    // Where each click landed and how close it was (0..1). Kept per click rather
+    // than folded into a running total so the HUD can show the player exactly
+    // where they hit — being told "good" without being shown where teaches
+    // nothing about how to do better.
+    float clickAt[2]{};
+    float accuracy[2]{};
     TickCount elapsed = 0;
 };
 

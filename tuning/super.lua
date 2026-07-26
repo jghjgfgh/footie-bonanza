@@ -22,11 +22,19 @@ return {
     good_window = 0.14,
     ok_window = 0.28,
 
-    -- What the keeper can do about it, as a multiplier on save chance.
-    -- Perfect is 0: unsavable, the keeper goes into the net with the ball.
+    -- What the keeper can do about it. Strike quality is continuous — both clicks
+    -- combined, 0..1 — so this is a curve rather than a value per grade.
+    --
+    -- Perfect is 0: unsavable, the keeper goes into the net with the ball. Below
+    -- that the keeper always has a chance, shrinking as the strike approaches
+    -- perfect: with the curve at 1.7, a strike 80% of the way there leaves about
+    -- 7% of the keeper's normal save chance, and a scruffy 30% one leaves 55%.
     perfect_save_scale = 0.0,
-    good_save_scale = 0.18,
-    ok_save_scale = 0.55,
+    save_scale_curve = 1.7,
+
+    -- Missing the meter outright is a gift rather than a weak shot: the keeper
+    -- takes it every time, wherever they are standing.
+    botched_save_chance = 1.0,
 
     shot_speed = 46.0,
     -- Botching the meter is punished: the shot fizzles and you are left flat.

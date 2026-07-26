@@ -323,10 +323,18 @@ struct SuperTuning {
     float goodWindow = 0.14f;
     float okWindow = 0.28f;
 
-    // Keeper interaction, as a multiplier on save chance.
+    // Keeper interaction. Strike quality is continuous (see super_meter.h), so
+    // this is a curve rather than a scale per bucket: anything short of perfect
+    // leaves the keeper a chance, and that chance shrinks the closer the strike
+    // got to perfect on *both* clicks.
     float perfectSaveScale = 0.0f;   // unsavable: the keeper goes in with it
-    float goodSaveScale = 0.18f;
-    float okSaveScale = 0.55f;
+    // Exponent on (1 - quality). Above 1 means near-perfect strikes are nearly
+    // unsavable while a scruffy one stays very stoppable.
+    float saveScaleCurve = 1.7f;
+    // Missing the meter entirely is not a weak shot, it is a gift: the keeper
+    // takes it every time. Applied as a final chance, not a multiplier, so it
+    // does not depend on where the keeper happened to be standing.
+    float botchedSaveChance = 1.0f;
 
     float shotSpeed = 46.0f;
     TickCount failStunTicks = 30;    // botching the meter leaves you flat

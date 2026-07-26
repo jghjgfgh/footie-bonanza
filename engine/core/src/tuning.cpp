@@ -209,8 +209,8 @@ void readSuper(lua_State* L, SuperTuning& t) {
     readFloat(L, "good_window", t.goodWindow);
     readFloat(L, "ok_window", t.okWindow);
     readFloat(L, "perfect_save_scale", t.perfectSaveScale);
-    readFloat(L, "good_save_scale", t.goodSaveScale);
-    readFloat(L, "ok_save_scale", t.okSaveScale);
+    readFloat(L, "save_scale_curve", t.saveScaleCurve);
+    readFloat(L, "botched_save_chance", t.botchedSaveChance);
     readFloat(L, "shot_speed", t.shotSpeed);
     readTicks(L, "fail_stun_ticks", t.failStunTicks);
     readTicks(L, "team_cooldown_ticks", t.teamCooldownTicks);

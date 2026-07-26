@@ -639,17 +639,36 @@ reaching full charge as a captain with clear ground
 enters `SuperWindup`: world hitstop, camera push-in, then `SuperMeter` — a two-click
 timing bar (cursor sweeps right then left; two stop inputs), Strikers-style:
 
-| Both clicks | Result | Keeper interaction |
-|---|---|---|
-| Perfect + Perfect | `Perfect` | **Unsavable** (keeper is knocked into the goal, `OnSave` impossible) |
-| ≥1 Good | `Good` | Save probability floor 5–20% |
-| ≥1 Ok | `Ok` | Normal charged-shot save model, +penalty |
-| Any Fail | `Fail` | Shot fizzles: weak `ShotInFlight`, shooter `Stunned` 30 ticks |
+Each click is scored twice over (`core/super_meter.h`, one definition shared by the
+FSM, the keeper and the HUD so they cannot disagree): a **grade** for the player to
+read, and a continuous **accuracy** 0..1 — 1.0 anywhere inside the perfect window,
+falling linearly to 0 at the outer edge of the ok window. The two accuracies combine
+into one **strike quality** as their geometric mean, which uses both clicks rather
+than only the worse of them while still letting one whiffed click drag the strike to
+zero. Fewer than two clicks is quality zero: not clicking is the worst outcome, not a
+half score.
 
-Meter windows scale with `charge` quality and are a prime difficulty/accessibility
-tuning knob. The whole sequence is interruptible only before `SuperWindup` — once the
-cinematic starts, defenders are hitstopped (the *defense* against supers is preventing
-the charge, which is why charge-state vulnerability matters).
+| Strike quality | Keeper interaction |
+|---|---|
+| 1.0 (both clicks perfect) | **Unsavable** — the keeper goes into the net with it; the save-chance floor is bypassed so it cannot leak a few percent |
+| between | Save chance × `(1 - quality) ^ saveScaleCurve`. At the default 1.7 a strike 80% of the way to perfect leaves ~7% of the keeper's normal chance, and a scruffy 30% one leaves ~55% |
+| 0 (meter missed, or fewer than two clicks) | **Always caught**, and caught cleanly rather than parried, wherever the keeper is standing. The shot also fizzles: weak `ShotInFlight`, shooter `Stunned` 30 ticks |
+
+Pace and charge penalties are deliberately **not** applied to a super. A super is
+always full charge and always fired at the super's own speed, so those terms are
+constants for it — and together they cut the save chance so far that the meter stopped
+mattering at all: every strike went in regardless of how it was hit. For a super the
+meter *is* the save model.
+
+Meter windows are the prime difficulty/accessibility tuning knob. The sequence is
+interruptible only before `SuperWindup` — once the cinematic starts, defenders are
+hitstopped (the *defense* against supers is preventing the charge, which is why
+charge-state vulnerability matters). That freeze is refreshed a few ticks at a time for
+exactly as long as the windup and meter last, rather than applied once for the worst
+case: freezing everyone for `windup + meterTimeout` up front meant a player who clicked
+quickly left the world frozen through the entire flight of the ball, so the keeper was
+still frozen when it arrived and *every* strike scored. Grading the meter is pointless
+if the keeper is never allowed to react to the shot.
 
 Nothing in the sim limits a team to one super-capable character: an all-captain
 preset team (§6.8's robot squad) simply has the option on every carrier. Balance
@@ -949,6 +968,16 @@ raylib immediate-mode drawing, one `HudSystem` running after 3D render:
 
 - Core HUD: score + clock plate, per-player charge meter (world-space above head),
   item slot, super-meter overlay, kickoff countdown, goal banner.
+- **Super Strike meter:** the bar, the target called out explicitly (a pulsing outline
+  around the perfect window plus a centre hairline, because "which colour am I aiming
+  for?" is the first thing a player asks), a band light-up on each click, a mark left
+  where each click landed, and an afterglow holding the result. The clicks are taken
+  from `OnSuperStrikeMeter` rather than polled off `CSuperMeter`: the component is
+  removed on the same tick as the second click, so a renderer that only polled could
+  never draw the click that mattered most. Only the sweeping cursor is polled. The
+  result line shows the strike quality and what it leaves the keeper, computed with the
+  same functions the simulation used — a HUD that scores the shot its own way is a HUD
+  that eventually lies.
 - **Role markers** (world-space, drawn from the snapshot, never from the registry):
   captains wear a slowly spinning gold crown above the head plus a gold seam on the body,
   and whoever is under player control has a team-coloured ground ring and pip. They are
@@ -1448,4 +1477,8 @@ status. This is the primary mitigation for "ball feel is wrong" risk.
 | 28 | Reaction delay defers adopting a better option, never dropping an impossible one | Holding a plan the situation has invalidated reads as the AI freezing — the exact bug that rank-based chasing was introduced to fix — rather than as slow reflexes |
 | 29 | Sprint-contact steals resolve in `SysCombat`, gated on measured controller speed | One place owns "possession changed by contact"; a speed gate is what distinguishes it from ordinary bumping, without which tackling stops being worth the commitment |
 | 30 | Captain marker is a distinct shape from the control marker, and travels as a snapshot flag | They answer different questions (fixed capability vs. who you are driving right now), and presentation holds no registry reference |
+| 31 | Super Strike quality is continuous, not four buckets | "Not perfect" has to sit somewhere between unsavable and certain catch, graded by how close *both* clicks were; buckets cannot express "nearly perfect" and so cannot reward it |
+| 32 | The super freeze is refreshed per tick, not applied once for the worst case | A single up-front freeze outlived the meter and covered the ball's flight, so the keeper could never contest a strike and the meter's grade changed nothing |
+| 33 | Pace and charge penalties are skipped for a super | They are constants for a super and together made every strike unsavable regardless of the meter — for a super the meter is the save model |
+| 34 | The HUD reads clicks from events and the cursor from the component | The meter component dies on the tick of the second click; the completed meter is only drawable from the event stream |
 | 24 | Perfect Pass = positional window + voice telegraph + one-timer finish (original SMS style), not the Wii sequel's ball-charge meter | Faithful to the GameCube original; a pass-count meter would double-count with the charge-shot system |

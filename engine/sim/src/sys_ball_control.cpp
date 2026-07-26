@@ -226,11 +226,20 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
         const bool lofted = charge->releasedLofted;
         const bool isSuper = charge->releasedSuper;
         const SuperMeterResult superResult = charge->superResult;
+        const float superQuality = charge->superQuality;
         charge->releasedSuper = false;
+        charge->superQuality = 0.0f;
 
         float speed = lerpf(t.shotSpeedMin, t.shotSpeedMax, chargeAmount) +
                       stats->power * t.shotSpeedPerPower;
         if (isSuper) speed = w.tuning.super.shotSpeed;
+
+        // A botched meter fizzles: a weak shot, and the shooter left flat. The
+        // punishment is what makes the meter a real decision rather than a
+        // formality (DESIGN.md 4.4). Decided here, before the trajectory is
+        // solved — reducing the speed afterwards changed nothing at all.
+        const bool botched = isSuper && superResult == SuperMeterResult::Fail;
+        if (botched) speed = t.shotSpeedMin * 0.6f;
 
         // Releasing inside the sweet spot rewards timing over simply holding
         // (DESIGN.md 4.4).
@@ -271,13 +280,7 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
         state->state = lofted ? CharState::Lob : CharState::Shoot;
         state->ticksInState = 0;
 
-        // A botched meter fizzles: a weak shot and the shooter left flat. The
-        // punishment is what makes the meter a real decision rather than a
-        // formality (DESIGN.md 4.4).
-        if (isSuper && superResult == SuperMeterResult::Fail) {
-            speed = t.shotSpeedMin * 0.6f;
-            applyStun(w, carrierEntity, StunKind::Soft, w.tuning.super.failStunTicks);
-        }
+        if (botched) applyStun(w, carrierEntity, StunKind::Soft, w.tuning.super.failStunTicks);
 
         const ShotKind kind = isSuper ? ShotKind::Super
                               : chargeAmount > 0.15f ? ShotKind::Charged
@@ -286,6 +289,7 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
         ball.shotCharge = chargeAmount;
         ball.shotWasPerfect = ball.perfect;
         ball.shotSuperResult = isSuper ? superResult : SuperMeterResult::Fail;
+        ball.shotSuperQuality = isSuper ? superQuality : 0.0f;
         w.bus.emit(OnChargeRelease{World::toId(carrierEntity), chargeAmount});
         w.bus.emit(OnShot{World::toId(carrierEntity), kind, chargeAmount, aimPos, ball.perfect});
 

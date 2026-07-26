@@ -8,6 +8,7 @@
 #include <rlgl.h>
 
 #include "footie/core/log.h"
+#include "footie/core/super_meter.h"
 #include "footie/sim/ball_trajectory.h"
 #include "footie/sim/rules.h"
 
@@ -74,6 +75,33 @@ void Renderer::subscribeJuice(World& world) {
             slowMoRemaining_ = 0.3f;
             slowMoScale_ = 0.55f;
         }
+    });
+    // The Super Strike meter is *observed* through events rather than polled.
+    // sysCharState removes CSuperMeter on the same tick as the second click, so a
+    // renderer that only polled the component would never see a completed meter —
+    // the click that mattered most would be the one it could not draw.
+    world.bus.subscribePresentation<OnSuperStrikeStart>([this](const OnSuperStrikeStart&) {
+        superView_ = SuperMeterView{};
+        superView_.valid = true;
+        superView_.holdRemaining = 1.0f;
+    });
+    world.bus.subscribePresentation<OnSuperStrikeMeter>([this](const OnSuperStrikeMeter& e) {
+        const int index = e.orbCount >= 2 ? 1 : 0;
+        superView_.valid = true;
+        superView_.clicks = e.orbCount > 2 ? 2 : e.orbCount;
+        superView_.clickAt[index] = e.cursor;
+        superView_.accuracy[index] = e.accuracy;
+        superView_.grades[index] = static_cast<std::uint8_t>(e.cursorResult);
+        superView_.flashRemaining = 0.45f;
+        superView_.holdRemaining = 1.0f;
+        // A perfect click is worth feeling, not just seeing.
+        if (e.cursorResult == SuperMeterResult::Perfect) {
+            flashRemaining_ = 0.12f;
+            flashR_ = 255; flashG_ = 235; flashB_ = 150;
+        }
+    });
+    world.bus.subscribePresentation<OnShot>([this](const OnShot& e) {
+        if (e.kind == ShotKind::Super) superView_.fired = true;
     });
     world.bus.subscribePresentation<OnGoal>([this](const OnGoal&) {
         trauma_ = 1.0f;
@@ -266,50 +294,201 @@ void Renderer::drawEntities(const World& world, float alpha) {
 
 void Renderer::drawSuperMeter(const World& world) {
     // The Super Strike meter (DESIGN.md 4.4). A timing minigame is unplayable
-    // without it, so this is HUD rather than debug: the windows have to be
-    // visible or the click is a guess.
+    // without it, so this is HUD rather than debug.
+    //
+    // Three things have to be legible: where to click, that a click registered
+    // and how good it was, and what the two clicks added up to. The first
+    // version had only a cursor and coloured bands, which left the player
+    // guessing at all three.
+    const SuperTuning& st = world.tuning.super;
+    const float dt = GetFrameTime();
+
+    // Mirror the live meter, or run down the afterglow once it has closed.
+    const CSuperMeter* live = nullptr;
     for (auto [entity, meter, state] : world.registry.view<CSuperMeter, CCharState>().each()) {
         if (state.state != CharState::SuperMeter) continue;
+        live = &meter;
+        break;
+    }
 
-        const SuperTuning& st = world.tuning.super;
-        const float width = static_cast<float>(GetScreenWidth());
-        const float barWidth = width * 0.5f;
-        const float barX = (width - barWidth) * 0.5f;
-        const float barY = static_cast<float>(GetScreenHeight()) * 0.72f;
-        const float barHeight = std::max(18.0f, static_cast<float>(GetScreenHeight()) * 0.035f);
+    if (live) {
+        // Only the sweeping cursor is polled: everything that happened is known
+        // from events, which is what makes the completed meter drawable at all.
+        superView_.valid = true;
+        superView_.cursor = live->cursor;
+        superView_.holdRemaining = 0.9f;
+    } else if (superView_.valid) {
+        superView_.holdRemaining -= dt;
+        if (superView_.holdRemaining <= 0.0f) {
+            superView_ = SuperMeterView{};
+            return;
+        }
+    } else {
+        return;
+    }
+    superView_.flashRemaining = std::max(0.0f, superView_.flashRemaining - dt);
 
-        DrawRectangle(static_cast<int>(barX) - 4, static_cast<int>(barY) - 4,
-                      static_cast<int>(barWidth) + 8, static_cast<int>(barHeight) + 8,
-                      Color{10, 12, 16, 220});
+    const SuperMeterView& view = superView_;
+    const bool finished = live == nullptr;
 
-        // Bands drawn widest first, so the tighter windows sit on top.
-        const auto band = [&](float halfWidth, Color colour) {
-            const float from = (0.5f - halfWidth) * barWidth;
-            DrawRectangle(static_cast<int>(barX + from), static_cast<int>(barY),
-                          static_cast<int>(halfWidth * 2.0f * barWidth),
-                          static_cast<int>(barHeight), colour);
-        };
-        DrawRectangle(static_cast<int>(barX), static_cast<int>(barY),
-                      static_cast<int>(barWidth), static_cast<int>(barHeight),
-                      Color{60, 30, 30, 235});
-        band(st.okWindow, Color{160, 120, 40, 235});
-        band(st.goodWindow, Color{70, 160, 70, 235});
-        band(st.perfectWindow, Color{255, 230, 120, 255});
+    const float width = static_cast<float>(GetScreenWidth());
+    const float height = static_cast<float>(GetScreenHeight());
+    const float barWidth = width * 0.5f;
+    const float barX = (width - barWidth) * 0.5f;
+    const float barY = height * 0.72f;
+    const float barHeight = std::max(18.0f, height * 0.035f);
 
-        // The cursor.
-        const float cursorX = barX + meter.cursor * barWidth;
+    const auto gradeColour = [](SuperMeterResult grade) {
+        switch (grade) {
+            case SuperMeterResult::Perfect: return Color{255, 230, 120, 255};
+            case SuperMeterResult::Good:    return Color{90, 210, 90, 255};
+            case SuperMeterResult::Ok:      return Color{215, 165, 55, 255};
+            case SuperMeterResult::Fail:    break;
+        }
+        return Color{230, 90, 80, 255};
+    };
+    const auto gradeName = [](SuperMeterResult grade) {
+        switch (grade) {
+            case SuperMeterResult::Perfect: return "PERFECT";
+            case SuperMeterResult::Good:    return "GOOD";
+            case SuperMeterResult::Ok:      return "OK";
+            case SuperMeterResult::Fail:    break;
+        }
+        return "MISS";
+    };
+
+    DrawRectangle(static_cast<int>(barX) - 4, static_cast<int>(barY) - 4,
+                  static_cast<int>(barWidth) + 8, static_cast<int>(barHeight) + 8,
+                  Color{10, 12, 16, 220});
+
+    // Bands drawn widest first, so the tighter windows sit on top.
+    const auto band = [&](float halfWidth, Color colour) {
+        const float from = (0.5f - halfWidth) * barWidth;
+        DrawRectangle(static_cast<int>(barX + from), static_cast<int>(barY),
+                      static_cast<int>(halfWidth * 2.0f * barWidth),
+                      static_cast<int>(barHeight), colour);
+    };
+    DrawRectangle(static_cast<int>(barX), static_cast<int>(barY), static_cast<int>(barWidth),
+                  static_cast<int>(barHeight), Color{60, 30, 30, 235});
+    band(st.okWindow, Color{160, 120, 40, 235});
+    band(st.goodWindow, Color{70, 160, 70, 235});
+    band(st.perfectWindow, Color{255, 230, 120, 255});
+
+    // The target, called out rather than left to be inferred from the colours: a
+    // pulsing outline around the gold, and a hairline through its centre. Without
+    // this the honest question is "where am I supposed to hit?".
+    const float pulse = 0.55f + 0.45f * std::sin(static_cast<float>(GetTime()) * 7.0f);
+    const float perfectFrom = barX + (0.5f - st.perfectWindow) * barWidth;
+    const float perfectWide = st.perfectWindow * 2.0f * barWidth;
+    for (int inset = 0; inset < 2; ++inset) {
+        DrawRectangleLines(static_cast<int>(perfectFrom) - 3 - inset,
+                           static_cast<int>(barY) - 3 - inset,
+                           static_cast<int>(perfectWide) + 6 + inset * 2,
+                           static_cast<int>(barHeight) + 6 + inset * 2,
+                           Color{255, 255, 255, static_cast<unsigned char>(70.0f + 120.0f * pulse)});
+    }
+    DrawRectangle(static_cast<int>(barX + barWidth * 0.5f), static_cast<int>(barY) - 8, 1,
+                  static_cast<int>(barHeight) + 16, Color{255, 255, 255, 150});
+
+    // The most recent click lights its band up, which is the confirmation that
+    // the press was even registered.
+    if (view.flashRemaining > 0.0f && view.clicks > 0) {
+        const int index = view.clicks - 1;
+        const auto grade = static_cast<SuperMeterResult>(view.grades[index]);
+        const float strength = view.flashRemaining / 0.45f;
+        const auto alpha = static_cast<unsigned char>(60.0f + 195.0f * strength);
+        const float halfWidth = grade == SuperMeterResult::Perfect ? st.perfectWindow
+                                : grade == SuperMeterResult::Good  ? st.goodWindow
+                                : grade == SuperMeterResult::Ok    ? st.okWindow
+                                                                   : 0.5f;
+        Color lit = gradeColour(grade);
+        lit.a = alpha;
+        band(halfWidth, lit);
+        // And a bloom outside the bar, so it reads even if the eye is on the
+        // cursor rather than the band.
+        DrawRectangleLines(static_cast<int>(barX) - 6 - static_cast<int>(6.0f * strength),
+                           static_cast<int>(barY) - 6 - static_cast<int>(6.0f * strength),
+                           static_cast<int>(barWidth) + 12 + static_cast<int>(12.0f * strength),
+                           static_cast<int>(barHeight) + 12 + static_cast<int>(12.0f * strength),
+                           Color{lit.r, lit.g, lit.b, alpha});
+    }
+
+    // Where each click actually landed, kept on screen for the rest of the
+    // attempt. Being told "GOOD" without being shown where teaches nothing.
+    for (int i = 0; i < view.clicks && i < 2; ++i) {
+        const auto grade = static_cast<SuperMeterResult>(view.grades[i]);
+        const float markX = barX + view.clickAt[i] * barWidth;
+        const Color colour = gradeColour(grade);
+        DrawRectangle(static_cast<int>(markX) - 1, static_cast<int>(barY) - 10, 3,
+                      static_cast<int>(barHeight) + 20, colour);
+        DrawTriangle(Vector2{markX, barY - 12.0f}, Vector2{markX - 6.0f, barY - 22.0f},
+                     Vector2{markX + 6.0f, barY - 22.0f}, colour);
+    }
+
+    // The cursor, hidden once the attempt is over so it cannot be mistaken for a
+    // third click still being available.
+    if (!finished) {
+        const float cursorX = barX + view.cursor * barWidth;
         DrawRectangle(static_cast<int>(cursorX) - 2, static_cast<int>(barY) - 6, 5,
                       static_cast<int>(barHeight) + 12, RAYWHITE);
+    }
 
-        // Which click we are on, since two are needed.
-        const Font font = GetFontDefault();
-        const float scale = GetScreenHeight() >= 760 ? 2.0f : 1.0f;
-        const char* label =
-            TextFormat("SUPER STRIKE   click %d of 2", static_cast<int>(meter.clicks) + 1);
-        const Vector2 size = MeasureTextEx(font, label, 10.0f * scale, scale);
-        DrawTextEx(font, label, Vector2{(width - size.x) * 0.5f, barY - size.y - 10.0f},
-                   10.0f * scale, scale, Color{255, 230, 150, 255});
-        break;
+    const Font font = GetFontDefault();
+    const float scale = height >= 1300 ? 3.0f : (height >= 760 ? 2.0f : 1.0f);
+    const float fontSize = 10.0f * scale;
+    const auto centred = [&](const char* text, float y, float size, Color colour) {
+        const Vector2 measured = MeasureTextEx(font, text, size, scale);
+        DrawTextEx(font, text, Vector2{(width - measured.x) * 0.5f + 1.0f, y + 1.0f}, size, scale,
+                   Color{0, 0, 0, 200});
+        DrawTextEx(font, text, Vector2{(width - measured.x) * 0.5f, y}, size, scale, colour);
+        return measured.y;
+    };
+
+    // Instruction above the bar; result below it, so the two never fight for the
+    // same line. Shown through the cinematic windup as well as the meter itself —
+    // that is the moment to tell someone what is about to be asked of them, and a
+    // bare bar with no cursor and no caption reads like a bug.
+    if (!view.fired) {
+        centred(TextFormat("SUPER STRIKE   stop the cursor in the GOLD   (click %d of 2)",
+                           std::min(view.clicks + 1, 2)),
+                barY - fontSize - 30.0f, fontSize, Color{255, 230, 150, 255});
+    }
+
+    float y = barY + barHeight + 14.0f;
+    if (view.clicks > 0) {
+        const char* first = gradeName(static_cast<SuperMeterResult>(view.grades[0]));
+        if (view.clicks >= 2) {
+            const char* second = gradeName(static_cast<SuperMeterResult>(view.grades[1]));
+            y += centred(TextFormat("%s  +  %s", first, second), y, fontSize, RAYWHITE) + 6.0f;
+        } else {
+            y += centred(first, y, fontSize * 1.4f,
+                         gradeColour(static_cast<SuperMeterResult>(view.grades[0]))) +
+                 6.0f;
+        }
+    }
+
+    // What the two clicks added up to, and what it leaves the keeper — computed
+    // from the same functions the simulation used, so the number on screen is the
+    // number that decided the shot.
+    if (view.clicks >= 2) {
+        const float quality = superStrikeQuality(view.accuracy[0], view.accuracy[1], view.clicks);
+        const Color colour = quality >= 1.0f  ? Color{255, 230, 120, 255}
+                             : quality > 0.0f ? RAYWHITE
+                                              : Color{230, 90, 80, 255};
+        const char* keeperText = quality >= 1.0f  ? "UNSAVABLE"
+                                 : quality <= 0.0f ? "the keeper takes it"
+                                                   : TextFormat("keeper chance x%.2f",
+                                                                static_cast<double>(
+                                                                    superSaveScale(st, quality)));
+        centred(TextFormat("STRIKE QUALITY %d%%   -   %s",
+                           static_cast<int>(quality * 100.0f + 0.5f), keeperText),
+                y, fontSize, colour);
+    } else if (finished && view.fired) {
+        // Fewer than two clicks and the shot still went: the meter timed out. A
+        // super that was cancelled (the ball taken mid-cinematic) never fired, and
+        // says nothing rather than claiming a verdict it did not reach.
+        centred("METER MISSED   -   the keeper takes it", y, fontSize,
+                Color{230, 90, 80, 255});
     }
 }
 

@@ -162,6 +162,10 @@ struct OnSuperStrikeMeter {
     EntityId shooter = kNoEntity;
     SuperMeterResult cursorResult = SuperMeterResult::Fail;
     std::uint8_t orbCount = 0;
+    // How close this click was (0..1) and where on the bar it landed, so
+    // presentation can light up the band that was actually hit.
+    float accuracy = 0.0f;
+    float cursor = 0.0f;
 };
 
 // --- contact / combat -------------------------------------------------------------

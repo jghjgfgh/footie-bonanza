@@ -106,10 +106,18 @@ ring and pip under your feet is a different thing: that marks whoever you are cu
 controlling, which moves around as auto-switch follows the ball.
 
 **Super Strike.** A captain who charges all the way to full enters a cinematic windup
-and a two-click timing meter. Hit both clicks dead centre and the shot is unsavable;
-miss them entirely and it fizzles and leaves you flat. The defence is stopping the
-charge, not the meter — which is why charging is slow and a tackle on a charging player
-always knocks them down.
+and a two-click timing meter. **Aim for the gold** — the narrow band in the middle,
+outlined and pulsing so it is unmistakable. Each click lights up the band it landed in,
+leaves a mark where it landed, and names its grade; when both are in, the bar holds long
+enough to show what they added up to and what that leaves the keeper.
+
+Both clicks perfect is unsavable. Anything less leaves the keeper a chance that shrinks
+the closer you got — on *both* clicks, so one sloppy half spoils a perfect one. Miss the
+meter entirely and the keeper catches it every time, the shot fizzles, and you are left
+flat on the floor for it.
+
+The defence is stopping the charge, not the meter — which is why charging is slow and a
+tackle on a charging player always knocks them down.
 
 Both shot buttons charge: hold to build power, release to strike. They differ only in
 trajectory — `space` drives the ball along the ground, `I` chips it over the keeper. The

@@ -96,6 +96,26 @@ private:
     // events compose instead of one cancelling the other (DESIGN.md 5.2).
     float trauma_ = 0.0f;
 
+    // The Super Strike meter, mirrored presentation-side.
+    //
+    // Two things need it that the live component cannot provide. A click has to
+    // *confirm* itself — the band lighting up is how the player learns where the
+    // target was — and the meter closes on the tick of the second click, so
+    // without an afterglow the result is gone before anyone reads it. Both are
+    // pure presentation: sim state is copied out, never written back.
+    struct SuperMeterView {
+        bool valid = false;
+        float cursor = 0.0f;
+        int clicks = 0;
+        float clickAt[2]{};
+        float accuracy[2]{};
+        std::uint8_t grades[2]{};   // SuperMeterResult, kept raw to spare this header
+        bool fired = false;           // a super shot actually left the boot
+        float holdRemaining = 0.0f;   // afterglow once the meter itself is gone
+        float flashRemaining = 0.0f;  // band light-up on the newest click
+    };
+    SuperMeterView superView_;
+
     // Banner for the off-ball tackle penalty: with no referee, the game itself
     // has to say that a challenge just cost you something.
     float offBallAwardShownFor_ = 0.0f;

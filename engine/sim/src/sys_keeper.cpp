@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "footie/core/log.h"
+#include "footie/core/super_meter.h"
 #include "footie/sim/ball_trajectory.h"
 #include "footie/sim/combat.h"
 #include "footie/sim/systems.h"
@@ -58,6 +59,14 @@ float saveChance(const World& w, const CKeeper& keeper, const CStats& stats, con
                  Vec3 keeperPos, Vec3 interceptPoint, float shotSpeed) {
     const KeeperTuning& t = w.tuning.keeper;
 
+    // Missing the Super Strike meter outright is not a weak shot but a gift, so it
+    // is caught wherever the keeper happens to be standing. Tested before reach
+    // and pace deliberately: those terms exist to model a keeper being beaten,
+    // and nothing about a fizzled strike should beat anyone.
+    if (ball.shotKind == ShotKind::Super && ball.shotSuperQuality <= 0.0f) {
+        return clampf(w.tuning.super.botchedSaveChance, 0.0f, 1.0f);
+    }
+
     // Base, scaled by the keeper's own defensive stat around the 5 midpoint.
     float chance = t.baseSaveChance * (0.7f + stats.defense * 0.06f);
 
@@ -69,29 +78,39 @@ float saveChance(const World& w, const CKeeper& keeper, const CStats& stats, con
     // Beyond a dive, it is simply out of reach.
     if (distance > t.diveReach) return t.minSaveChance;
 
-    // Pace.
-    const float paceRatio = shotSpeed / std::max(1.0f, t.speedReference);
-    chance *= clampf(1.0f / std::max(0.2f, paceRatio * t.speedPenalty + (1.0f - t.speedPenalty)),
-                     0.35f, 1.25f);
+    const bool isSuper = ball.shotKind == ShotKind::Super;
 
-    // Charge, and finish quality (DESIGN.md 4.5): a first-time strike leaves the
-    // keeper much less to work with, and one off a Perfect Pass less still.
-    chance *= (1.0f - ball.shotCharge * t.chargePenalty);
-    if (ball.shotKind == ShotKind::OneTimer) {
-        chance *= ball.shotWasPerfect ? t.perfectOneTimerPenalty : t.oneTimerPenalty;
+    // Pace, charge and finish quality (DESIGN.md 4.5): a first-time strike leaves
+    // the keeper much less to work with, and one off a Perfect Pass less still.
+    //
+    // None of it applies to a Super Strike. A super is always full charge and
+    // always fired at the super's own speed, so these terms are constants for it —
+    // and together they cut the chance so far that the meter stopped mattering:
+    // every strike went in, whether it was hit well or scraped in at the edge. For
+    // a super the meter *is* the model.
+    if (!isSuper) {
+        const float paceRatio = shotSpeed / std::max(1.0f, t.speedReference);
+        chance *=
+            clampf(1.0f / std::max(0.2f, paceRatio * t.speedPenalty + (1.0f - t.speedPenalty)),
+                   0.35f, 1.25f);
+
+        chance *= (1.0f - ball.shotCharge * t.chargePenalty);
+        if (ball.shotKind == ShotKind::OneTimer) {
+            chance *= ball.shotWasPerfect ? t.perfectOneTimerPenalty : t.oneTimerPenalty;
+        }
     }
 
-    // A Super Strike. Perfect is unsavable by design — the keeper goes into the
-    // net with it — which is the whole reward for hitting the meter (DESIGN.md
-    // 4.4). A botched one is just a weak shot and gets no protection at all.
-    if (ball.shotKind == ShotKind::Super) {
-        const SuperTuning& st = w.tuning.super;
-        switch (ball.shotSuperResult) {
-            case SuperMeterResult::Perfect: return 0.0f;
-            case SuperMeterResult::Good:    chance *= st.goodSaveScale; break;
-            case SuperMeterResult::Ok:      chance *= st.okSaveScale; break;
-            case SuperMeterResult::Fail:    break;
-        }
+    // A Super Strike, graded on how close both clicks were (DESIGN.md 4.4).
+    // Perfect is unsavable — the keeper goes into the net with it — and that is
+    // the whole reward for hitting the meter. Anything short of it leaves a
+    // chance that shrinks as the strike approaches perfect, so the gap between
+    // good and perfect is worth chasing rather than being a formality.
+    if (isSuper) {
+        const float scale = superSaveScale(w.tuning.super, ball.shotSuperQuality);
+        // Returned rather than multiplied, so the minSaveChance floor cannot hand
+        // the keeper a couple of percent against a strike that earned none.
+        if (scale <= 0.0f) return 0.0f;
+        chance *= scale;
     }
 
     // Fatigue from sustained pressure.
@@ -371,12 +390,20 @@ void sysKeeper(World& w) {
                 saveChance(w, keeper, stats, *ball, transform.pos, intercept, speed);
 
             const bool saved = w.rng.stream(RngStream::Keeper).chance(chance);
+
             // A saved shot is caught unless it was hard enough to spill: pace and
-            // charge decide catch versus parry.
-            const bool clean = saved && w.rng.stream(RngStream::Keeper)
-                                            .chance(clampf(1.0f - ball->shotCharge * 0.6f -
-                                                               speed / 90.0f,
-                                                           0.15f, 0.9f));
+            // charge decide catch versus parry. A botched Super Strike is neither
+            // — it is a slow ball rolling at a keeper who has already read it — so
+            // it is always gathered cleanly. The spill formula reads shotCharge,
+            // which a super always sets to 1, and would otherwise turn the weakest
+            // shot in the game into a parry and a scramble.
+            const bool botchedSuper =
+                ball->shotKind == ShotKind::Super && ball->shotSuperQuality <= 0.0f;
+            const bool clean =
+                saved && (botchedSuper || w.rng.stream(RngStream::Keeper)
+                                             .chance(clampf(1.0f - ball->shotCharge * 0.6f -
+                                                                speed / 90.0f,
+                                                            0.15f, 0.9f)));
 
             keeper.decided = !saved ? ShotOutcome::Goal
                                     : (clean ? ShotOutcome::Save : ShotOutcome::Parry);
