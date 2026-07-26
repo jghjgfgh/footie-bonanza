@@ -53,6 +53,20 @@ return {
     -- question #14.
     one_timer_flight_window = 12,
     one_timer_trap_window = 10,
+
+    -- The four pass/shot combinations. None of them trap the ball first; what
+    -- differs is how soon it is playable for the shot you asked for.
+    --   lob pass  -> chip   : struck high, almost immediate
+    --   ground    -> drive  : struck low, immediate
+    --   ground    -> chip   : scooped up off the deck
+    --   lob pass  -> drive  : waits for the ball to drop to boot height
+    one_timer_reach_height = 2.6,
+    one_timer_flat_max_height = 1.3,
+    -- Aerial strikes reach further than boot-height ones, which is what makes
+    -- lob-into-chip the quickest finish available.
+    one_timer_lofted_reach_scale = 1.9,
+    one_timer_volley_power_scale = 0.85,
+    one_timer_scoop_power_scale = 0.90,
     perfect_window_ticks = 45,
     perfect_rearm_ticks = 120,
     perfect_carry_decay_ticks = 30,

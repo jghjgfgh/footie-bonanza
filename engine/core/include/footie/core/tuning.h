@@ -85,6 +85,24 @@ struct BallTuning {
     // One-timers and Perfect Passes (DESIGN.md 4.5).
     TickCount oneTimerFlightWindow = 12;  // ticks before arrival that count
     TickCount oneTimerTrapWindow = 10;    // ticks after contact that still count
+
+    // How the four pass/shot combinations play out (DESIGN.md 4.5). None of them
+    // trap first; the difference is how soon the ball is playable and how clean
+    // the contact is.
+    //
+    // A lofted strike can meet the ball high, so a lob into a chip goes almost
+    // immediately. A flat strike needs the ball down near boot height, so a lob
+    // into a ground shot waits for it to drop — the delay is the ball falling,
+    // not an animation.
+    float oneTimerReachHeight = 2.6f;      // highest a player can strike at all
+    float oneTimerFlatMaxHeight = 1.3f;    // highest a flat drive can be struck
+    // Reaching for an aerial strike covers more ground than a boot-height one,
+    // as a multiple of captureRadius. This is what makes a lob into a chip the
+    // quickest finish in the game: the striker meets the ball on its way down
+    // instead of waiting for it to arrive at their feet.
+    float oneTimerLoftedReachScale = 1.9f;
+    float oneTimerVolleyPowerScale = 0.85f;  // airborne ball struck flat
+    float oneTimerScoopPowerScale = 0.90f;   // grounded ball lofted
     TickCount perfectWindowTicks = 45;
     TickCount perfectRearmTicks = 120;
     TickCount perfectCarryDecayTicks = 30;

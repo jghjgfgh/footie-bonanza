@@ -88,6 +88,11 @@ void readBall(lua_State* L, BallTuning& t) {
 
     readTicks(L, "one_timer_flight_window", t.oneTimerFlightWindow);
     readTicks(L, "one_timer_trap_window", t.oneTimerTrapWindow);
+    readFloat(L, "one_timer_reach_height", t.oneTimerReachHeight);
+    readFloat(L, "one_timer_flat_max_height", t.oneTimerFlatMaxHeight);
+    readFloat(L, "one_timer_lofted_reach_scale", t.oneTimerLoftedReachScale);
+    readFloat(L, "one_timer_volley_power_scale", t.oneTimerVolleyPowerScale);
+    readFloat(L, "one_timer_scoop_power_scale", t.oneTimerScoopPowerScale);
     readTicks(L, "perfect_window_ticks", t.perfectWindowTicks);
     readTicks(L, "perfect_rearm_ticks", t.perfectRearmTicks);
     readTicks(L, "perfect_carry_decay_ticks", t.perfectCarryDecayTicks);

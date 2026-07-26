@@ -258,76 +258,86 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
     }
 }
 
-// One-timers (DESIGN.md 4.5): striking a pass first time, skipping the trap and
-// the charge entirely.
+// One-timers (DESIGN.md 4.5): striking a pass first time, never trapping it.
 //
-// This is the finish that Perfect Passes exist to set up, and it has to bypass
-// the normal shot path: the receiver is either still waiting for the ball or is
-// inside the committed Trapping state, and in both cases the ordinary
-// hold-to-charge route is unavailable. Returns true if a shot was fired.
-bool tryOneTimer(World& w, CBall& ball, CTransform& ballTransform) {
-    const BallTuning& t = w.tuning.ball;
-
-    // Two windows: just before the ball arrives, and just after it is taken
-    // down. The first is the clean first-time strike; the second forgives a
-    // player who was fractionally late.
-    entt::entity shooter = entt::null;
-
-    if (ball.mode == BallMode::PassInFlight && ball.intendedReceiver != kNoEntity) {
-        const TickCount elapsed = std::min(ball.trajTick, ball.trajectory.flightTicks);
-        const TickCount remaining = ball.trajectory.flightTicks - elapsed;
-        if (remaining <= t.oneTimerFlightWindow) shooter = World::fromId(ball.intendedReceiver);
-    } else if (ball.mode == BallMode::Carried) {
-        const entt::entity carrier = World::fromId(ball.carrier);
-        const auto* state = w.registry.try_get<CCharState>(carrier);
-        const auto* possession = w.registry.try_get<CPossession>(carrier);
-        // Only a player who has just received a pass. Trapping a loose ball and
-        // pressing shoot must start a charge instead, or charging becomes
-        // impossible whenever you pick the ball up.
-        if (state && possession && possession->trappedFromPass &&
-            state->state == CharState::Trapping &&
-            state->ticksInState <= t.oneTimerTrapWindow) {
-            shooter = carrier;
-        }
+// A receiver declares intent by pressing a shot button while the ball is on its
+// way. That arms the strike, and an armed receiver is skipped by capture — the
+// ball is never taken down and then kicked, which is what made a first-time
+// shot feel like two separate actions.
+//
+// The four pass/shot combinations differ only in when the ball becomes playable
+// for the shot asked for, so any delay is the ball falling rather than an
+// animation:
+//
+//   lob pass  -> chip   struck high, almost immediately
+//   ground    -> drive  struck low, immediately
+//   ground    -> chip   scooped off the deck
+//   lob pass  -> drive  waits for the ball to drop to boot height
+void updateOneTimerArming(World& w, CBall& ball) {
+    if (ball.mode != BallMode::PassInFlight || ball.intendedReceiver == kNoEntity) {
+        ball.oneTimerArmedBy = kNoEntity;
+        return;
     }
+    if (ball.oneTimerArmedBy != kNoEntity) return;  // already committed
 
-    if (!w.registry.valid(shooter)) return false;
+    const entt::entity receiver = World::fromId(ball.intendedReceiver);
+    auto* input = w.registry.try_get<CPlayerInput>(receiver);
+    if (!input) return;
 
-    auto* input = w.registry.try_get<CPlayerInput>(shooter);
+    // A press, never a hold: holding a shot button through a pass must not
+    // silently commit the receiver to shooting. The lofted option wins a tie,
+    // being the more specific intent.
+    if (input->buffer.hasBufferedPress(Button::LobShot)) {
+        input->buffer.consume(Button::LobShot);
+        ball.oneTimerArmedBy = ball.intendedReceiver;
+        ball.oneTimerLofted = true;
+    } else if (input->buffer.hasBufferedPress(Button::Shoot)) {
+        input->buffer.consume(Button::Shoot);
+        ball.oneTimerArmedBy = ball.intendedReceiver;
+        ball.oneTimerLofted = false;
+    }
+}
+
+// Fires the strike. `lofted` picks the outgoing trajectory; `airborne` says
+// whether it was taken out of the air, which only affects how clean the contact
+// is.
+void strikeOneTimer(World& w, CBall& ball, CTransform& ballTransform, entt::entity shooter,
+                    bool lofted, bool airborne) {
+    const BallTuning& t = w.tuning.ball;
     auto* state = w.registry.try_get<CCharState>(shooter);
     const auto* stats = w.registry.try_get<CStats>(shooter);
     const auto* team = w.registry.try_get<CTeam>(shooter);
-    if (!input || !state || !stats || !team) return false;
+    const auto* input = w.registry.try_get<CPlayerInput>(shooter);
+    if (!state || !stats || !team) return;
 
-    // A deliberate press, not merely holding the button. Accepting a hold meant
-    // that charging a shot and then passing instead produced a one-timer from
-    // the receiver on arrival — the player pressed pass and the ball went at
-    // goal. The window is forgiving without it: the flight and post-trap windows
-    // plus the input buffer's lookback total roughly half a second to tap in.
-    if (!input->buffer.hasBufferedPress(Button::Shoot)) return false;
-
-    input->buffer.consume(Button::Shoot);
-
-    // A one-timer cannot be charged — there is no time — so its power comes
-    // from the pass it redirects plus the striker's own power. That is what
-    // makes it a parallel scoring path to the charged shot rather than a
-    // strictly worse one (DESIGN.md 4.5).
+    // Power comes from the pass being redirected plus the striker, never from a
+    // charge — there is no time to charge a first-time shot. Technique costs a
+    // little: a flat drive out of the air, or a scoop off the ground, is less
+    // clean than meeting the ball as it already travels.
     const float incoming = length(trajectoryVelocity(ball.trajectory, ball.trajTick));
     float speed = std::max(t.shotSpeedMin, incoming * 0.85f) + stats->power * t.shotSpeedPerPower;
+    if (airborne && !lofted) speed *= t.oneTimerVolleyPowerScale;
+    if (!airborne && lofted) speed *= t.oneTimerScoopPowerScale;
     if (ball.perfect) speed *= t.perfectPassSpeedScale;
 
     const float goalX = (team->team == 0) ? w.arena.halfExtents.x : -w.arena.halfExtents.x;
-    const Vec2 stick = input->frame.move;
-    Vec3 aimPos{goalX, 1.0f, 0.0f};
+    const Vec2 stick = input ? input->frame.move : Vec2{};
+    Vec3 aimPos{goalX, lofted ? 0.0f : 1.0f, 0.0f};
     if (lengthSq(stick) > 0.01f) aimPos.z += stickToWorld(stick).x * 3.0f;
 
     const Vec3 origin = ballTransform.pos;
     const bool wasPerfect = ball.perfect;
     const EntityId passer = ball.lastToucher;
 
-    ball.trajectory = solveShot(origin, aimPos, speed, 0.0f, t.radius);
+    if (lofted) {
+        ball.trajectory = solveLob(origin, Vec3{aimPos.x, 0.0f, aimPos.z}, t.lobApexHeight,
+                                   t.lobFlightSeconds, t.radius);
+    } else {
+        ball.trajectory = solveShot(origin, aimPos, speed, 0.0f, t.radius);
+    }
     ball.trajTick = 0;
     ball.intendedReceiver = kNoEntity;
+    ball.oneTimerArmedBy = kNoEntity;
     ball.carrier = kNoEntity;
     ball.lastToucher = World::toId(shooter);
     ball.lastTouchTeam = team->team;
@@ -335,16 +345,81 @@ bool tryOneTimer(World& w, CBall& ball, CTransform& ballTransform) {
     ball.perfect = false;
     setBallMode(w, ball, BallMode::ShotInFlight);
 
-    state->state = CharState::Shoot;
+    state->state = lofted ? CharState::Lob : CharState::Shoot;
     state->ticksInState = 0;
 
-    // The pass did reach its man, even though he never controlled it.
+    // The pass reached its man, even though he never controlled it.
     if (passer != kNoEntity && passer != World::toId(shooter)) {
         w.bus.emit(OnPassComplete{passer, World::toId(shooter), true});
     }
     w.bus.emit(OnBallTouch{World::toId(shooter), passer, BallMode::ShotInFlight});
     w.bus.emit(OnShot{World::toId(shooter), ShotKind::OneTimer, 0.0f, aimPos, wasPerfect});
-    return true;
+}
+
+// Returns true if a strike was fired this tick.
+bool tryOneTimer(World& w, CBall& ball, CTransform& ballTransform) {
+    const BallTuning& t = w.tuning.ball;
+
+    // An armed receiver, waiting for the ball to become playable.
+    if (ball.mode == BallMode::PassInFlight && ball.oneTimerArmedBy != kNoEntity) {
+        const entt::entity shooter = World::fromId(ball.oneTimerArmedBy);
+        const auto* transform = w.registry.try_get<CTransform>(shooter);
+        if (!transform) {
+            ball.oneTimerArmedBy = kNoEntity;
+            return false;
+        }
+
+        const Vec3 toBall = ballTransform.pos - transform->pos;
+        const float reach = length(Vec3{toBall.x, 0.0f, toBall.z});
+        const float height = ballTransform.pos.y;
+
+        // Going up for the ball covers more ground than poking at it along the
+        // floor, so an aerial strike connects earlier in the flight — the
+        // striker meets a lob on its way down rather than waiting for it to
+        // arrive.
+        const float maxReach = ball.oneTimerLofted ? t.captureRadius * t.oneTimerLoftedReachScale
+                                                   : t.captureRadius;
+        if (reach > maxReach || height > t.oneTimerReachHeight) return false;
+        // A flat drive needs the ball near boot height. This is the whole of the
+        // "lob into a ground shot takes a moment": the player is waiting for the
+        // ball to come down, not for a trap to finish.
+        if (!ball.oneTimerLofted && height > t.oneTimerFlatMaxHeight) return false;
+
+        const bool airborne = height > t.radius * 3.0f;
+        strikeOneTimer(w, ball, ballTransform, shooter, ball.oneTimerLofted, airborne);
+        return true;
+    }
+
+    // Late press: the ball was already taken down, so this is a quick shot out
+    // of the trap rather than a true first-timer. Still no charge.
+    if (ball.mode == BallMode::Carried) {
+        const entt::entity carrier = World::fromId(ball.carrier);
+        const auto* state = w.registry.try_get<CCharState>(carrier);
+        const auto* possession = w.registry.try_get<CPossession>(carrier);
+        auto* input = w.registry.try_get<CPlayerInput>(carrier);
+        if (!state || !possession || !input) return false;
+        // Only a player who has just received a pass. Trapping a loose ball and
+        // pressing shoot must start a charge instead.
+        if (!possession->trappedFromPass || state->state != CharState::Trapping ||
+            state->ticksInState > t.oneTimerTrapWindow) {
+            return false;
+        }
+
+        bool lofted = false;
+        if (input->buffer.hasBufferedPress(Button::LobShot)) {
+            input->buffer.consume(Button::LobShot);
+            lofted = true;
+        } else if (input->buffer.hasBufferedPress(Button::Shoot)) {
+            input->buffer.consume(Button::Shoot);
+        } else {
+            return false;
+        }
+
+        strikeOneTimer(w, ball, ballTransform, carrier, lofted, /*airborne=*/false);
+        return true;
+    }
+
+    return false;
 }
 
 // Magnetized capture (DESIGN.md 4.1): a loose or in-flight ball is claimed by
@@ -360,6 +435,11 @@ void tryCapture(World& w, CBall& ball, const CTransform& ballTransform, Vec3 bal
          w.registry.view<CTransform, CCharController, CCharState>().each()) {
         // A player cannot re-trap a ball they only just released.
         if (World::toId(entity) == ball.lastToucher && ball.captureCooldown > 0) continue;
+
+        // An armed receiver is going to kick this, not receive it. Without this
+        // the trap wins the race and the strike becomes trap-then-kick, which is
+        // exactly the delay a first-time shot exists to avoid.
+        if (ball.oneTimerArmedBy == World::toId(entity)) continue;
 
         // The player a pass was aimed at is expecting it and turns to receive.
         // Everyone else is contesting a loose ball and has to be facing it.
@@ -473,9 +553,10 @@ void sysBallControl(World& w) {
     const BallTuning& t = w.tuning.ball;
     if (ball->captureCooldown > 0) --ball->captureCooldown;
 
-    // Checked before the mode switch: a one-timer can fire either while the
-    // pass is still arriving or during the receiver's trap, and in both cases it
-    // replaces whatever that mode would otherwise have done this tick.
+    // Arming first, then the strike: a receiver can commit at any point during
+    // the flight, and the strike lands on the first tick the ball is playable
+    // for the shot they asked for.
+    updateOneTimerArming(w, *ball);
     if (tryOneTimer(w, *ball, *transform)) return;
 
     switch (ball->mode) {

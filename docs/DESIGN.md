@@ -634,10 +634,34 @@ and a small over-head indicator — the original's telegraph, reproduced.
 interception thresholds (defenders need a better roll to cut it), tiered trail VFX +
 chime, `OnPerfectPass{passer, receiver}` on completion.
 
-**The finish (one-timer):** the receiver pressing shoot inside the *reception
-window* — the last 12 ticks of flight or ≤10 ticks after trap contact — fires a
-first-time shot (`OnShot` kind `OneTimer`), skipping `Trapping` and `Charge`
-entirely. Keeper interaction (§4.6 save model, `f_finish`):
+**The finish (one-timer):** the receiver *declares* a first-time strike by
+pressing either shot button while the ball is on its way. That **arms** the
+strike: an armed receiver is skipped by the possession magnet, so the ball is
+never taken down and then kicked — the reception becomes the kick. `Trapping` and
+`Charge` are both skipped, and the shot is `OnShot` kind `OneTimer`. A press
+after the ball has already been trapped still gives a quick shot out of the trap
+(≤10 ticks), but that is the fallback, not the mechanic.
+
+Arming requires a *press*, never a held button, so holding a shot button and then
+passing cannot silently commit the receiver to shooting.
+
+Which shot button is pressed picks the outgoing trajectory, and the two axes
+combine into four finishes. None of them trap; what differs is when the ball
+becomes playable for the shot asked for, so any wait is the ball falling rather
+than an animation:
+
+| Pass | Shot | Contact | Relative speed |
+|---|---|---|---|
+| Ground | Drive (`Shoot`) | struck at boot height immediately | quick |
+| Ground | Chip (`LobShot`) | scooped off the deck; aerial reach connects early | quickest |
+| Lob | Chip (`LobShot`) | met in the air on its way down | quick |
+| Lob | Drive (`Shoot`) | waits for the ball to drop below `one_timer_flat_max_height` | slowest |
+
+An aerial strike reaches further than a boot-height one
+(`one_timer_lofted_reach_scale`), which is what lets a chip meet a lob early
+rather than waiting for it to arrive at the striker's feet. Technique costs a
+little power: a flat drive out of the air, or a scoop off the ground, is scaled
+down relative to meeting the ball as it already travels. Keeper interaction (§4.6 save model, `f_finish`):
 
 | Finish | `f_finish` on P(save) | Presentation |
 |---|---|---|

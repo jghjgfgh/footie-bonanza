@@ -697,6 +697,122 @@ TEST_CASE("a one-timer fires without trapping or charging") {
     CHECK(h.ball().mode == BallMode::ShotInFlight);
 }
 
+TEST_CASE("all four pass and shot combinations strike first time") {
+    // The player's complaint: pressing the lofted shot on a pass made the
+    // receiver take the ball down and only then kick it, which reads as two
+    // actions instead of one. Every combination must be a single strike, and any
+    // wait must be the ball falling rather than a trap animation.
+    struct Result {
+        int strikeTicks = -1;
+        bool trapped = false;
+        float outgoingPeak = 0.0f;
+        ShotKind kind = ShotKind::Normal;
+    };
+
+    const auto play = [](Button passButton, Button shotButton) {
+        Harness h;
+        REQUIRE(h.giveBallToPlayer());
+
+        Result result;
+        int shots = 0;
+        h.world().bus.subscribeSim<OnShot>([&](const OnShot& e) {
+            ++shots;
+            result.kind = e.kind;
+            result.strikeTicks = static_cast<int>(h.world().tick);
+        });
+        h.world().bus.subscribeSim<OnPossessionChange>([&](const OnPossessionChange& e) {
+            if (e.reason == PossessionReason::Trap) result.trapped = true;
+        });
+
+        h.setInput(Vec2{0.4f, -0.9f}, bit(passButton));
+        h.run(2);
+        REQUIRE(h.ball().mode == BallMode::PassInFlight);
+        const int releasedAt = static_cast<int>(h.world().tick);
+
+        // One deliberate press commits to the strike; then hands off the sticks.
+        h.setInput(Vec2{}, bit(shotButton));
+        h.run(1);
+        h.setInput(Vec2{});
+        for (int i = 0; i < 240 && shots == 0; ++i) h.run(1);
+
+        REQUIRE(shots == 1);
+        result.strikeTicks -= releasedAt;
+
+        for (int i = 0; i < 240 && h.ball().mode == BallMode::ShotInFlight; ++i) {
+            h.run(1);
+            result.outgoingPeak = std::max(result.outgoingPeak, h.ballTransform().pos.y);
+        }
+        return result;
+    };
+
+    const Result groundDrive = play(Button::Pass, Button::Shoot);
+    const Result groundChip = play(Button::Pass, Button::LobShot);
+    const Result lobChip = play(Button::Lob, Button::LobShot);
+    const Result lobDrive = play(Button::Lob, Button::Shoot);
+
+    for (const Result* r : {&groundDrive, &groundChip, &lobChip, &lobDrive}) {
+        // Never trapped, and always reported as a first-time strike.
+        CHECK_FALSE(r->trapped);
+        CHECK(r->kind == ShotKind::OneTimer);
+        CHECK(r->strikeTicks >= 0);
+    }
+
+    // Lofted strikes arc; flat ones stay down.
+    CHECK(groundChip.outgoingPeak > 2.0f);
+    CHECK(lobChip.outgoingPeak > 2.0f);
+    CHECK(groundDrive.outgoingPeak < 2.0f);
+    CHECK(lobDrive.outgoingPeak < 2.0f);
+
+    // Meeting a lob in the air is quicker than waiting for it to drop to boot
+    // height — the difference the player asked for.
+    CHECK(lobChip.strikeTicks < lobDrive.strikeTicks);
+}
+
+TEST_CASE("declaring a one-timer suppresses the trap entirely") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+
+    h.setInput(Vec2{0.4f, -0.9f}, bit(Button::Lob));
+    h.run(2);
+    REQUIRE(h.ball().mode == BallMode::PassInFlight);
+
+    h.setInput(Vec2{}, bit(Button::LobShot));
+    h.run(1);
+    CHECK(h.ball().oneTimerArmedBy != kNoEntity);
+
+    h.setInput(Vec2{});
+    bool everTrapping = false;
+    for (int i = 0; i < 240 && h.ball().mode == BallMode::PassInFlight; ++i) {
+        h.run(1);
+        const entt::entity receiver = World::fromId(h.ball().intendedReceiver);
+        if (h.world().registry.valid(receiver) &&
+            h.world().registry.get<CCharState>(receiver).state == CharState::Trapping) {
+            everTrapping = true;
+        }
+    }
+    CHECK_FALSE(everTrapping);
+}
+
+TEST_CASE("merely holding a shot button does not commit a one-timer") {
+    // Holding shoot and then passing must not silently arm the receiver.
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+
+    h.setInput(Vec2{}, bit(Button::Shoot));
+    h.run(20);
+    h.setInput(Vec2{0.4f, -0.9f}, bit(Button::Shoot) | bit(Button::Pass));
+    h.run(2);
+    REQUIRE(h.ball().mode == BallMode::PassInFlight);
+
+    for (int i = 0; i < 240 && h.ball().mode == BallMode::PassInFlight; ++i) {
+        h.setInput(Vec2{}, bit(Button::Shoot));
+        h.run(1);
+    }
+
+    CHECK(h.ball().oneTimerArmedBy == kNoEntity);
+    CHECK(h.ball().mode == BallMode::Carried);
+}
+
 TEST_CASE("a one-timer reports the pass as completed") {
     Harness h;
     REQUIRE(h.giveBallToPlayer());

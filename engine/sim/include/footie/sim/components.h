@@ -149,6 +149,14 @@ struct CBall {
     // own pass and a trap cannot re-fire on the tick it completes.
     TickCount captureCooldown = 0;
 
+    // A receiver who has committed to striking this pass first time
+    // (DESIGN.md 4.5). Declaring intent early is what turns a reception into a
+    // kick: capture is suppressed for this player, so the ball is never trapped
+    // and then kicked, and the strike happens as soon as the ball is playable
+    // for the kind of shot asked for.
+    EntityId oneTimerArmedBy = kNoEntity;
+    bool oneTimerLofted = false;
+
     BodyHandle body = kNoBody;
 };
 
