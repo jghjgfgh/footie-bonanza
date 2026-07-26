@@ -194,6 +194,21 @@ void readCamera(lua_State* L, CameraTuning& t) {
     readFloat(L, "target_clamp_z", t.targetClampZ);
 }
 
+void readSuper(lua_State* L, SuperTuning& t) {
+    readTicks(L, "windup_ticks", t.windupTicks);
+    readTicks(L, "meter_timeout_ticks", t.meterTimeoutTicks);
+    readFloat(L, "cursor_speed", t.cursorSpeed);
+    readFloat(L, "perfect_window", t.perfectWindow);
+    readFloat(L, "good_window", t.goodWindow);
+    readFloat(L, "ok_window", t.okWindow);
+    readFloat(L, "perfect_save_scale", t.perfectSaveScale);
+    readFloat(L, "good_save_scale", t.goodSaveScale);
+    readFloat(L, "ok_save_scale", t.okSaveScale);
+    readFloat(L, "shot_speed", t.shotSpeed);
+    readTicks(L, "fail_stun_ticks", t.failStunTicks);
+    readTicks(L, "team_cooldown_ticks", t.teamCooldownTicks);
+}
+
 std::int64_t fileWriteTime(const std::string& path) {
     std::error_code ec;
     const auto time = fs::last_write_time(path, ec);
@@ -252,6 +267,8 @@ bool TuningStore::loadFile(const std::string& path) {
         readKeeper(L, staged.keeper);
     } else if (filename == "camera.lua") {
         readCamera(L, staged.camera);
+    } else if (filename == "super.lua") {
+        readSuper(L, staged.super);
     } else {
         lastError_ = path + ": no parser registered for this tuning file";
         return false;
@@ -330,6 +347,7 @@ std::uint64_t TuningStore::contentHash() const {
     h.bytes(&tables_.rules, sizeof(tables_.rules));
     h.bytes(&tables_.keeper, sizeof(tables_.keeper));
     h.bytes(&tables_.camera, sizeof(tables_.camera));
+    h.bytes(&tables_.super, sizeof(tables_.super));
     return h.digest();
 }
 

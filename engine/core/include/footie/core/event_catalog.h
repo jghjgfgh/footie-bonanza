@@ -50,6 +50,8 @@ enum class PossessionReason : std::uint8_t { Trap, Steal, Pickup, Loose, Kickoff
 
 enum class ShotOutcome : std::uint8_t { Goal, Save, Parry, Miss, Blocked };
 
+// Ordered best to worst, so comparing two clicks with std::max yields the worse
+// of them — a Super Strike is only as good as its sloppier half.
 enum class SuperMeterResult : std::uint8_t { Perfect, Good, Ok, Fail };
 
 enum class MatchPeriod : std::uint8_t { First, Second, Overtime };

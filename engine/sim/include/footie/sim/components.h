@@ -198,6 +198,8 @@ struct CBall {
     ShotKind shotKind = ShotKind::Normal;
     float shotCharge = 0.0f;
     bool shotWasPerfect = false;
+    // How well the Super Strike meter was hit, for the keeper's save model.
+    SuperMeterResult shotSuperResult = SuperMeterResult::Fail;
 
     // Blocks immediate re-capture, so a passer cannot instantly reclaim their
     // own pass and a trap cannot re-fire on the tick it completes.
@@ -246,6 +248,29 @@ struct CChargeMeter {
     bool releasedThisTick = false;
     float releasedCharge = 0.0f;
     bool releasedLofted = false;
+
+    // A Super Strike released this tick, and how well the meter was hit.
+    bool releasedSuper = false;
+    SuperMeterResult superResult = SuperMeterResult::Fail;
+};
+
+// Marks a character able to perform a Super Strike (DESIGN.md 4.4).
+//
+// A component rather than a flag on the team, because "captain" is a property of
+// the character definition, not the squad slot. Nothing limits a team to one:
+// an all-captain squad is simply five characters that all have this, which is
+// how the robot team works with no engine special-casing (DESIGN.md decision 18).
+struct CCaptain {
+    ContentId superId = kNoContent;  // which super, once characters are content
+};
+
+// The two-click timing meter, live only during CharState::SuperMeter.
+struct CSuperMeter {
+    float cursor = 0.0f;        // 0..1 across the bar
+    float direction = 1.0f;     // sweeping out, then back
+    std::uint8_t clicks = 0;
+    SuperMeterResult results[2]{SuperMeterResult::Fail, SuperMeterResult::Fail};
+    TickCount elapsed = 0;
 };
 
 // Tracks a player's eligibility to receive a Perfect Pass (DESIGN.md 4.5).
@@ -379,5 +404,7 @@ FOOTIE_ASSERT_COMPONENT(CTackle);
 FOOTIE_ASSERT_COMPONENT(CChaseBrain);
 FOOTIE_ASSERT_COMPONENT(CKeeper);
 FOOTIE_ASSERT_COMPONENT(CAIBrain);
+FOOTIE_ASSERT_COMPONENT(CCaptain);
+FOOTIE_ASSERT_COMPONENT(CSuperMeter);
 
 }  // namespace fb

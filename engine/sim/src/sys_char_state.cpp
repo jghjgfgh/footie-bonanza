@@ -11,6 +11,7 @@
 
 #include <algorithm>
 
+#include "footie/sim/combat.h"
 #include "footie/sim/systems.h"
 #include "footie/sim/world.h"
 
@@ -37,6 +38,10 @@ bool isCommitted(CharState state) {
 
 // Stun states are driven by CStun's countdown rather than a fixed duration, so
 // they are handled separately from committed states.
+bool isSuperState(CharState state) {
+    return state == CharState::SuperWindup || state == CharState::SuperMeter;
+}
+
 bool isStunState(CharState state) {
     return state == CharState::Stunned || state == CharState::KnockedDown ||
            state == CharState::FenceSlammed;
@@ -62,6 +67,18 @@ TickCount stateDuration(CharState state, const TuningTables& tuning) {
 Vec3 transformOf(const World& w, entt::entity e) {
     if (const auto* t = w.registry.try_get<CTransform>(e)) return t->pos;
     return Vec3{};
+}
+
+// Stops everyone except the shooter for the whole Super Strike. The defence
+// against a super is preventing the charge, not reacting to the cinematic
+// (DESIGN.md 4.4) — so once it starts, it is uncontested by construction.
+void freezeWorldFor(World& w, entt::entity shooter, TickCount ticks) {
+    std::vector<entt::entity> others;
+    for (const entt::entity e : w.registry.view<CCharState>()) {
+        if (e != shooter) others.push_back(e);
+    }
+    std::sort(others.begin(), others.end());
+    for (const entt::entity e : others) applyHitstop(w, e, ticks);
 }
 
 void enterState(CCharState& state, CharState next) {
@@ -121,6 +138,87 @@ void sysCharState(World& w) {
         // character to GetUp, so there is one source of truth for "how long".
         if (isStunState(state.state)) {
             controller.velocity = Vec3{};
+            continue;
+        }
+
+        // --- Super Strike ---------------------------------------------------------
+        if (isSuperState(state.state)) {
+            controller.velocity = Vec3{};
+            const SuperTuning& st = tuning.super;
+            auto* superCharge = w.registry.try_get<CChargeMeter>(entity);
+
+            // Losing the ball mid-cinematic cancels it rather than firing at
+            // nothing.
+            if (!carrying) {
+                w.registry.remove<CSuperMeter>(entity);
+                enterState(state, CharState::Idle);
+                continue;
+            }
+
+            if (state.state == CharState::SuperWindup) {
+                if (state.ticksInState >= st.windupTicks) {
+                    w.registry.emplace_or_replace<CSuperMeter>(entity, CSuperMeter{});
+                    enterState(state, CharState::SuperMeter);
+                }
+                continue;
+            }
+
+            auto* meter = w.registry.try_get<CSuperMeter>(entity);
+            if (!meter) {
+                enterState(state, CharState::Idle);
+                continue;
+            }
+
+            // Cursor sweeps out and back; each sweep costs one click.
+            ++meter->elapsed;
+            meter->cursor += meter->direction * st.cursorSpeed * kTickDtF;
+            if (meter->cursor >= 1.0f) {
+                meter->cursor = 1.0f;
+                meter->direction = -1.0f;
+            } else if (meter->cursor <= 0.0f) {
+                meter->cursor = 0.0f;
+                meter->direction = 1.0f;
+            }
+
+            const bool clicked = input.buffer.hasBufferedPress(Button::Shoot) ||
+                                 input.buffer.hasBufferedPress(Button::LobShot);
+            if (clicked) {
+                input.buffer.consume(Button::Shoot);
+                input.buffer.consume(Button::LobShot);
+
+                // Accuracy is distance from the centre of the bar.
+                const float offset = std::abs(meter->cursor - 0.5f);
+                const SuperMeterResult result =
+                    offset <= st.perfectWindow  ? SuperMeterResult::Perfect
+                    : offset <= st.goodWindow   ? SuperMeterResult::Good
+                    : offset <= st.okWindow     ? SuperMeterResult::Ok
+                                                : SuperMeterResult::Fail;
+                meter->results[meter->clicks] = result;
+                ++meter->clicks;
+                w.bus.emit(OnSuperStrikeMeter{id, result, meter->clicks});
+            }
+
+            const bool timedOut = meter->elapsed >= st.meterTimeoutTicks;
+            if (meter->clicks >= 2 || timedOut) {
+                // Worst of the two clicks decides, and never clicking is a Fail.
+                const SuperMeterResult worst =
+                    (meter->clicks < 2)
+                        ? SuperMeterResult::Fail
+                        : std::max(meter->results[0], meter->results[1]);
+
+                if (superCharge) {
+                    superCharge->releasedThisTick = true;
+                    superCharge->releasedCharge = 1.0f;
+                    superCharge->releasedLofted = false;
+                    superCharge->releasedSuper = true;
+                    superCharge->superResult = worst;
+                    superCharge->charging = false;
+                    superCharge->charge = 0.0f;
+                    superCharge->heldTicks = 0;
+                }
+                w.registry.remove<CSuperMeter>(entity);
+                enterState(state, CharState::Shoot);
+            }
             continue;
         }
 
@@ -210,6 +308,19 @@ void sysCharState(World& w) {
 
                 const Button chargedButton =
                     charge->lofted ? Button::LobShot : Button::Shoot;
+                // A captain who reaches full charge goes into the Super Strike
+                // instead of releasing an ordinary shot.
+                if (charge->charge >= 1.0f && carrying && !charge->lofted &&
+                    w.registry.all_of<CCaptain>(entity)) {
+                    charge->charging = false;
+                    charge->releasedThisTick = false;
+                    freezeWorldFor(w, entity,
+                                   tuning.super.windupTicks + tuning.super.meterTimeoutTicks + 30);
+                    enterState(state, CharState::SuperWindup);
+                    w.bus.emit(OnSuperStrikeStart{id, kNoContent});
+                    continue;
+                }
+
                 if (!input.frame.isHeld(chargedButton) || overcharged || !carrying) {
                     charge->charging = false;
                     // Only a release while still holding the ball is a shot;

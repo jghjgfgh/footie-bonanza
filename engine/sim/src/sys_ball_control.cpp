@@ -14,6 +14,7 @@
 
 #include "footie/core/log.h"
 #include "footie/sim/ball_trajectory.h"
+#include "footie/sim/combat.h"
 #include "footie/sim/systems.h"
 #include "footie/sim/world.h"
 
@@ -223,9 +224,13 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
         charge->releasedThisTick = false;
         const float chargeAmount = charge->releasedCharge;
         const bool lofted = charge->releasedLofted;
+        const bool isSuper = charge->releasedSuper;
+        const SuperMeterResult superResult = charge->superResult;
+        charge->releasedSuper = false;
 
         float speed = lerpf(t.shotSpeedMin, t.shotSpeedMax, chargeAmount) +
                       stats->power * t.shotSpeedPerPower;
+        if (isSuper) speed = w.tuning.super.shotSpeed;
 
         // Releasing inside the sweet spot rewards timing over simply holding
         // (DESIGN.md 4.4).
@@ -266,10 +271,21 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
         state->state = lofted ? CharState::Lob : CharState::Shoot;
         state->ticksInState = 0;
 
-        const ShotKind kind = chargeAmount > 0.15f ? ShotKind::Charged : ShotKind::Normal;
+        // A botched meter fizzles: a weak shot and the shooter left flat. The
+        // punishment is what makes the meter a real decision rather than a
+        // formality (DESIGN.md 4.4).
+        if (isSuper && superResult == SuperMeterResult::Fail) {
+            speed = t.shotSpeedMin * 0.6f;
+            applyStun(w, carrierEntity, StunKind::Soft, w.tuning.super.failStunTicks);
+        }
+
+        const ShotKind kind = isSuper ? ShotKind::Super
+                              : chargeAmount > 0.15f ? ShotKind::Charged
+                                                     : ShotKind::Normal;
         ball.shotKind = kind;
         ball.shotCharge = chargeAmount;
         ball.shotWasPerfect = ball.perfect;
+        ball.shotSuperResult = isSuper ? superResult : SuperMeterResult::Fail;
         w.bus.emit(OnChargeRelease{World::toId(carrierEntity), chargeAmount});
         w.bus.emit(OnShot{World::toId(carrierEntity), kind, chargeAmount, aimPos, ball.perfect});
 

@@ -81,6 +81,19 @@ float saveChance(const World& w, const CKeeper& keeper, const CStats& stats, con
         chance *= ball.shotWasPerfect ? t.perfectOneTimerPenalty : t.oneTimerPenalty;
     }
 
+    // A Super Strike. Perfect is unsavable by design — the keeper goes into the
+    // net with it — which is the whole reward for hitting the meter (DESIGN.md
+    // 4.4). A botched one is just a weak shot and gets no protection at all.
+    if (ball.shotKind == ShotKind::Super) {
+        const SuperTuning& st = w.tuning.super;
+        switch (ball.shotSuperResult) {
+            case SuperMeterResult::Perfect: return 0.0f;
+            case SuperMeterResult::Good:    chance *= st.goodSaveScale; break;
+            case SuperMeterResult::Ok:      chance *= st.okSaveScale; break;
+            case SuperMeterResult::Fail:    break;
+        }
+    }
+
     // Fatigue from sustained pressure.
     const float fatigue = 1.0f - static_cast<float>(keeper.recentSaves) * t.fatiguePerSave;
     chance *= std::max(t.fatigueFloor, fatigue);

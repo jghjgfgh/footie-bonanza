@@ -287,6 +287,40 @@ struct CameraTuning {
     float targetClampZ = 0.35f;
 };
 
+// Super Strike (DESIGN.md 4.4). A captain who reaches full charge enters a
+// cinematic windup, then a two-click timing meter that decides how good the shot
+// is — up to unsavable.
+//
+// The defence against a super is preventing the charge, not reacting to the
+// meter: once the cinematic starts everyone else is frozen. That is why charging
+// is slow and vulnerable, and why interrupting a charge is always a hard hit.
+struct SuperTuning {
+    TickCount windupTicks = 45;      // cinematic before the meter appears
+    TickCount meterTimeoutTicks = 150;  // failing to click at all is a Fail
+
+    // The cursor sweeps out and back; each sweep is one click.
+    float cursorSpeed = 1.6f;        // full sweeps per second
+
+    // Half-widths around the centre. Perfect is narrow enough to be a real
+    // skill test, and these are the game's main accessibility knob.
+    float perfectWindow = 0.055f;
+    float goodWindow = 0.14f;
+    float okWindow = 0.28f;
+
+    // Keeper interaction, as a multiplier on save chance.
+    float perfectSaveScale = 0.0f;   // unsavable: the keeper goes in with it
+    float goodSaveScale = 0.18f;
+    float okSaveScale = 0.55f;
+
+    float shotSpeed = 46.0f;
+    TickCount failStunTicks = 30;    // botching the meter leaves you flat
+
+    // Ticks before the same team may attempt another. Zero by default, per the
+    // design's open question about all-captain teams: with four super-capable
+    // players a cooldown may be the only governor.
+    TickCount teamCooldownTicks = 0;
+};
+
 struct TuningTables {
     MovementTuning movement;
     BallTuning ball;
@@ -294,6 +328,7 @@ struct TuningTables {
     RulesTuning rules;
     KeeperTuning keeper;
     CameraTuning camera;
+    SuperTuning super;
 };
 
 // Loads and watches tuning/*.lua. One instance is owned by the host; the

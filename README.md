@@ -82,6 +82,12 @@ player slot; the press-to-join flow lands in Phase 4):
 The controls panel is shown in-game by default (F2 to hide). Actions marked with a
 phase are bound but not implemented yet.
 
+**Super Strike.** A captain who charges all the way to full enters a cinematic windup
+and a two-click timing meter. Hit both clicks dead centre and the shot is unsavable;
+miss them entirely and it fizzles and leaves you flat. The defence is stopping the
+charge, not the meter — which is why charging is slow and a tackle on a charging player
+always knocks them down.
+
 Both shot buttons charge: hold to build power, release to strike. They differ only in
 trajectory — `space` drives the ball along the ground, `I` chips it over the keeper. The
 pass buttons (`J`, `K`) never shoot.

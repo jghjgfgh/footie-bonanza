@@ -166,6 +166,13 @@ BallScene spawnMatchScene(World& w, int humanSlots) {
             const entt::entity e = spawnCharacter(w, humanSlot, pos, team, slot.role);
             if (giveToHuman && scene.player == entt::null) scene.player = e;
 
+            // One captain a side for now — the striker. Phase 7 sources this
+            // from character definitions, at which point an all-captain squad is
+            // just five characters that all have it.
+            if (slot.role == Role::Striker) {
+                w.registry.emplace<CCaptain>(e);
+            }
+
             if (slot.role == Role::Keeper) {
                 w.registry.emplace<CKeeper>(e);
             } else {

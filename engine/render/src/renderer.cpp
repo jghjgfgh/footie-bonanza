@@ -229,6 +229,55 @@ void Renderer::drawEntities(const World& world, float alpha) {
     }
 }
 
+void Renderer::drawSuperMeter(const World& world) {
+    // The Super Strike meter (DESIGN.md 4.4). A timing minigame is unplayable
+    // without it, so this is HUD rather than debug: the windows have to be
+    // visible or the click is a guess.
+    for (auto [entity, meter, state] : world.registry.view<CSuperMeter, CCharState>().each()) {
+        if (state.state != CharState::SuperMeter) continue;
+
+        const SuperTuning& st = world.tuning.super;
+        const float width = static_cast<float>(GetScreenWidth());
+        const float barWidth = width * 0.5f;
+        const float barX = (width - barWidth) * 0.5f;
+        const float barY = static_cast<float>(GetScreenHeight()) * 0.72f;
+        const float barHeight = std::max(18.0f, static_cast<float>(GetScreenHeight()) * 0.035f);
+
+        DrawRectangle(static_cast<int>(barX) - 4, static_cast<int>(barY) - 4,
+                      static_cast<int>(barWidth) + 8, static_cast<int>(barHeight) + 8,
+                      Color{10, 12, 16, 220});
+
+        // Bands drawn widest first, so the tighter windows sit on top.
+        const auto band = [&](float halfWidth, Color colour) {
+            const float from = (0.5f - halfWidth) * barWidth;
+            DrawRectangle(static_cast<int>(barX + from), static_cast<int>(barY),
+                          static_cast<int>(halfWidth * 2.0f * barWidth),
+                          static_cast<int>(barHeight), colour);
+        };
+        DrawRectangle(static_cast<int>(barX), static_cast<int>(barY),
+                      static_cast<int>(barWidth), static_cast<int>(barHeight),
+                      Color{60, 30, 30, 235});
+        band(st.okWindow, Color{160, 120, 40, 235});
+        band(st.goodWindow, Color{70, 160, 70, 235});
+        band(st.perfectWindow, Color{255, 230, 120, 255});
+
+        // The cursor.
+        const float cursorX = barX + meter.cursor * barWidth;
+        DrawRectangle(static_cast<int>(cursorX) - 2, static_cast<int>(barY) - 6, 5,
+                      static_cast<int>(barHeight) + 12, RAYWHITE);
+
+        // Which click we are on, since two are needed.
+        const Font font = GetFontDefault();
+        const float scale = GetScreenHeight() >= 760 ? 2.0f : 1.0f;
+        const char* label =
+            TextFormat("SUPER STRIKE   click %d of 2", static_cast<int>(meter.clicks) + 1);
+        const Vector2 size = MeasureTextEx(font, label, 10.0f * scale, scale);
+        DrawTextEx(font, label, Vector2{(width - size.x) * 0.5f, barY - size.y - 10.0f},
+                   10.0f * scale, scale, Color{255, 230, 150, 255});
+        break;
+    }
+}
+
 void Renderer::drawMatchHud(const World& world) {
     // Score, clock and phase. Immediate-mode, laid out from the viewport so it
     // scales with the window like the rest of the UI (DESIGN.md 5.4).
@@ -424,6 +473,7 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         "lob pass            K             Y / triangle",
         "shoot along ground  space         A / cross",
         "shoot lofted (chip) I             RT",
+        "  (captain at full charge = SUPER STRIKE)",
         "  (hold either shot button to charge)",
         "dodge               ctrl          LB",
         "tackle              L             B / circle",
@@ -706,6 +756,7 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
     }
 
     drawMatchHud(world);
+    drawSuperMeter(world);
 
     RenderStats withCount = stats;
     withCount.entitiesDrawn = static_cast<int>(interpolated_.size());

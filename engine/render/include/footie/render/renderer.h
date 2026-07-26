@@ -89,6 +89,7 @@ private:
     void drawDebugOverlay(const World& world, const RenderStats& stats);
     void drawBallDebug(const World& world);
     void drawMatchHud(const World& world);
+    void drawSuperMeter(const World& world);
 
     // Trauma-based shake: accumulate, square it, decay. Squaring makes small
     // knocks subtle and big ones violent, and accumulating means overlapping
