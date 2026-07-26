@@ -7,9 +7,15 @@ around a Lua modding framework that the base game's own content is implemented o
 - [`docs/DESIGN.md`](docs/DESIGN.md) — technical design
 - [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) — phased plan
 
-**Current status: Phase 1 (skeleton).** Fixed-timestep loop, event bus, ECS scaffolding,
-flat arena, interpolated debug entities, determinism harness. No ball or gameplay yet —
-that is Phase 2, which is the project's go/no-go milestone.
+**Current status: Phase 2 (ball + one character) — in progress.** On top of the Phase 1
+skeleton: Jolt physics, a kinematic character controller, the hybrid ball model
+(free/carried/pass-in-flight/shot-in-flight with analytic trajectories), charge shots,
+one-timers and Perfect Passes, and Lua-backed tuning that hot-reloads while the game
+runs. Still to come in this phase: registry snapshot/restore (the Phase 8 rollback
+prerequisite).
+
+Phase 2 is the project's go/no-go milestone: if the ball does not feel right here,
+nothing later saves it.
 
 ## Building
 
@@ -49,9 +55,23 @@ sudo apt-get install libgl1-mesa-dev libx11-dev libxrandr-dev \
 ./build/default/headless/footie-headless --list-events
 ```
 
-Controls (Phase 1 placeholder — every connected pad plus the keyboard is auto-assigned
-to a player slot; the press-to-join flow lands in Phase 4): WASD/left stick to move,
-shift/RT to sprint, escape to quit.
+Controls (placeholder — every connected pad plus the keyboard is auto-assigned to a
+player slot; the press-to-join flow lands in Phase 4):
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Move | WASD | left stick |
+| Sprint | shift | RT |
+| Pass / Lob | J / K | X / Y |
+| Shoot (hold to charge) | space | A |
+| Dodge | ctrl | LB |
+| Debug overlay | F3 | — |
+| Near fence | F1 | — |
+
+**Tuning while it runs.** Edit `tuning/ball.lua` or `tuning/movement.lua` and save; the
+values reload live and the overlay's reload counter ticks up. This is the intended way
+to work on ball feel — a syntax error keeps the previous values rather than breaking the
+session.
 
 ## Tests
 

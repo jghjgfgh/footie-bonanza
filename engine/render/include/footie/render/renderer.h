@@ -30,6 +30,7 @@ struct RenderStats {
     float alpha = 0.0f;
     int simTicksThisFrame = 0;
     bool clamped = false;
+    int tuningReloads = 0;
 };
 
 class Renderer {
@@ -48,11 +49,13 @@ private:
     void drawArena(const ArenaDesc& arena);
     void drawEntities(const World& world, float alpha);
     void drawDebugOverlay(const World& world, const RenderStats& stats);
+    void drawBallDebug(const World& world);
 
     MatchCamera camera_;
     std::vector<EntitySnapshot> interpolated_;
     bool initialised_ = false;
     bool showNearFence_ = false;  // hidden by default; it occludes the pitch
+    bool showDebug_ = true;       // on during Phase 2: this is the tuning instrument
 };
 
 }  // namespace fb

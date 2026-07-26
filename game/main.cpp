@@ -14,6 +14,7 @@
 
 #include "footie/core/fixed_timestep.h"
 #include "footie/core/log.h"
+#include "footie/core/tuning.h"
 #include "footie/render/input_devices.h"
 #include "footie/render/renderer.h"
 #include "footie/sim/scenario.h"
@@ -82,9 +83,17 @@ int main(int argc, char** argv) {
     fb::InputDevices devices;
     autoAssignDevices(devices);
 
+    // Tuning is loaded before the world is built: the ball's radius and the
+    // arena's gravity come from it, and edits land live while the game runs
+    // (DESIGN.md 7.3). This is the ball-feel iteration loop.
+    fb::TuningStore tuning;
+    tuning.loadAll(FOOTIE_TUNING_DIR);
+
     fb::Simulation sim(0x5052494b45525321ULL);
+    sim.world().tuning = tuning.tables();
+
     const int humanSlots = static_cast<int>(devices.assignments().size());
-    fb::spawnDebugScene(sim.world(), humanSlots, /*driftingCapsules=*/4);
+    fb::spawnBallScene(sim.world(), humanSlots);
 
     // A presentation-lane subscriber, wired now so the two-lane split is
     // exercised from Phase 1 rather than being taken on faith until Phase 5.
@@ -113,6 +122,16 @@ int main(int argc, char** argv) {
 
         devices.poll(sim.world().humanInput);
 
+        // Pick up tuning edits. Checked a few times a second rather than every
+        // frame: it stats files, and no one saves faster than that.
+        static double nextTuningPoll = 0.0;
+        if (now >= nextTuningPoll) {
+            if (tuning.pollForChanges()) {
+                sim.world().tuning = tuning.tables();
+            }
+            nextTuningPoll = now + 0.25;
+        }
+
         const fb::FixedTimestep::Step step = timestep.advance(realDt);
         for (int i = 0; i < step.ticks; ++i) {
             sim.tick();
@@ -130,6 +149,7 @@ int main(int argc, char** argv) {
         stats.alpha = step.alpha;
         stats.simTicksThisFrame = step.ticks;
         stats.clamped = step.clamped;
+        stats.tuningReloads = tuning.reloadCount();
 
         renderer.drawFrame(sim.world(), step.alpha, stats);
 

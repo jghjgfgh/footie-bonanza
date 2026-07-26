@@ -31,36 +31,17 @@ void sysInputCollect(World& w) {
 
 void sysRules(World&) {}            // Phase 4
 void sysAI(World&) {}               // Phase 4
-void sysCharState(World&) {}        // Phase 2
 void sysCombat(World&) {}           // Phase 3
-void sysBallControl(World&) {}      // Phase 2
-void sysJoltStep(World&) {}         // Phase 2
+void sysJoltStep(World& w) {
+    // Steps the physics world. Only the free ball and any loose dynamic bodies
+    // are integrated here; characters were already moved by sysMovement through
+    // their kinematic controllers.
+    if (w.physics) w.physics->step();
+}
 void sysBallTransitions(World&) {}  // Phase 2
 void sysKeeper(World&) {}           // Phase 4
 void sysItemsHazards(World&) {}     // Phase 6
 void sysScriptTick(World&) {}       // Phase 6
-
-void sysMovement(World& w) {
-    // Phase 1 placeholder: integrate CVelocity into CTransform and keep entities
-    // inside the arena. Phase 2 replaces this with Jolt CharacterVirtual
-    // controllers; the fixed tick dt (never a frame delta) carries over.
-    const Vec3 half = w.arena.halfExtents;
-
-    for (auto [entity, transform, velocity] : w.registry.view<CTransform, CVelocity>().each()) {
-        transform.pos += velocity.linear * kTickDtF;
-
-        // The arena is fully walled — there is no out of bounds, so clamping
-        // here matches the eventual fence collision rather than papering over it.
-        const float radius = 0.5f;
-        transform.pos.x = clampf(transform.pos.x, -half.x + radius, half.x - radius);
-        transform.pos.z = clampf(transform.pos.z, -half.z + radius, half.z - radius);
-        if (transform.pos.y < 0.0f) transform.pos.y = 0.0f;
-
-        if (lengthSq(velocity.linear.xz()) > 1e-4f) {
-            transform.rot = quatFromYaw(yawFromDirection(velocity.linear));
-        }
-    }
-}
 
 void sysStatus(World& w) {
     // Tick down lifetimes. Stuns, i-frames and status effects join this system

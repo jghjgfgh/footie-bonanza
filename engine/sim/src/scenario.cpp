@@ -1,5 +1,7 @@
 #include "footie/sim/scenario.h"
 
+#include <algorithm>
+
 #include "footie/core/log.h"
 
 namespace fb {
@@ -23,6 +25,74 @@ entt::entity spawnPlayerCapsule(World& w, int humanSlot, Vec3 pos, TeamId team) 
     w.registry.emplace<CPlayerInput>(e);
     w.registry.emplace<CHumanControlled>(e, CHumanControlled{static_cast<std::int8_t>(humanSlot)});
     return e;
+}
+
+entt::entity spawnBall(World& w, Vec3 pos) {
+    const entt::entity e = w.registry.create();
+    const BallTuning& t = w.tuning.ball;
+
+    w.registry.emplace<CTransform>(e, CTransform{pos, Quat{}});
+    w.registry.emplace<CRenderable>(e, CRenderable{RenderKind::Ball, t.radius, t.radius * 2.0f});
+
+    CBall ball;
+    if (w.physics) {
+        ball.body = w.physics->createBall(pos, t.radius, t.restitution, t.rollingFriction);
+    }
+    w.registry.emplace<CBall>(e, ball);
+
+    w.ball = e;
+    return e;
+}
+
+entt::entity spawnCharacter(World& w, int humanSlot, Vec3 pos, TeamId team, Role role) {
+    const entt::entity e = w.registry.create();
+
+    w.registry.emplace<CTransform>(e, CTransform{pos, Quat{}});
+    w.registry.emplace<CRenderable>(e, CRenderable{RenderKind::Character, 0.5f, 1.8f});
+    w.registry.emplace<CTeam>(e, CTeam{team, role, static_cast<std::uint8_t>(humanSlot < 0 ? 0 : humanSlot)});
+    w.registry.emplace<CStats>(e);
+    w.registry.emplace<CCharState>(e);
+    w.registry.emplace<CPlayerInput>(e);
+    w.registry.emplace<CPossession>(e);
+    w.registry.emplace<CChargeMeter>(e);
+    w.registry.emplace<CPerfectWindow>(e);
+
+    CCharController controller;
+    if (w.physics) {
+        controller.body = w.physics->createCharacter(pos, 0.5f, 1.8f);
+    }
+    // Face down the pitch toward the opposing goal.
+    controller.yaw = (team == 0) ? kPi * 0.5f : -kPi * 0.5f;
+    w.registry.emplace<CCharController>(e, controller);
+
+    if (humanSlot >= 0) {
+        w.registry.emplace<CHumanControlled>(e, CHumanControlled{static_cast<std::int8_t>(humanSlot)});
+    }
+    return e;
+}
+
+BallScene spawnBallScene(World& w, int humanSlots) {
+    if (!w.physics) w.initPhysics();
+
+    BallScene scene;
+
+    const int humans = std::clamp(humanSlots, 1, kMaxHumanSlots);
+    for (int i = 0; i < humans; ++i) {
+        const float x = -6.0f + 4.0f * static_cast<float>(i);
+        const entt::entity e =
+            spawnCharacter(w, i, Vec3{x, 0.0f, -4.0f}, static_cast<TeamId>(i % 2), Role::Mid);
+        if (scene.player == entt::null) scene.player = e;
+    }
+
+    // Two stationary teammates to pass to, positioned so one of them can enter
+    // a perfect-pass window near the attacking goal.
+    spawnCharacter(w, kNoHumanSlot, Vec3{6.0f, 0.0f, 5.0f}, 0, Role::Striker);
+    spawnCharacter(w, kNoHumanSlot, Vec3{13.0f, 0.0f, -6.0f}, 0, Role::Striker);
+
+    scene.ball = spawnBall(w, Vec3{0.0f, w.tuning.ball.radius, 0.0f});
+
+    logInfo("ball scene: {} human(s), ball + 2 teammates", humans);
+    return scene;
 }
 
 entt::entity spawnDebugScene(World& w, int humanSlots, int driftingCapsules) {

@@ -28,4 +28,23 @@ entt::entity spawnDriftCapsule(World& w, Vec3 pos, Vec3 velocity);
 // A capsule bound to a local human slot.
 entt::entity spawnPlayerCapsule(World& w, int humanSlot, Vec3 pos, TeamId team);
 
+// The Phase 2 practice pitch: physics world, a ball, and one controllable
+// character per human slot plus a couple of stationary teammates to pass to.
+// This is the scene the go/no-go milestone is judged on.
+struct BallScene {
+    entt::entity ball = entt::null;
+    entt::entity player = entt::null;
+};
+
+BallScene spawnBallScene(World& w, int humanSlots);
+
+// The ball. Created as a Jolt dynamic body; its control mode decides whether
+// Jolt or a trajectory actually drives it.
+entt::entity spawnBall(World& w, Vec3 pos);
+
+// A character with the full gameplay component set (controller, possession,
+// charge, perfect-pass window). `humanSlot` may be kNoHumanSlot for an
+// AI-or-idle character.
+entt::entity spawnCharacter(World& w, int humanSlot, Vec3 pos, TeamId team, Role role);
+
 }  // namespace fb

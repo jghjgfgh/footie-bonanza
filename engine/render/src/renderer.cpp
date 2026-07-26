@@ -6,6 +6,7 @@
 #include <rlgl.h>
 
 #include "footie/core/log.h"
+#include "footie/sim/ball_trajectory.h"
 
 namespace fb {
 namespace {
@@ -19,6 +20,16 @@ constexpr Color kTeamB{60, 110, 220, 255};
 constexpr Color kNeutral{200, 200, 200, 255};
 
 Vector3 toRay(Vec3 v) { return Vector3{v.x, v.y, v.z}; }
+
+const char* ballModeName(BallMode mode) {
+    switch (mode) {
+        case BallMode::Free:         return "Free";
+        case BallMode::Carried:      return "Carried";
+        case BallMode::PassInFlight: return "PassInFlight";
+        case BallMode::ShotInFlight: return "ShotInFlight";
+    }
+    return "?";
+}
 
 Color teamColor(TeamId team) {
     switch (team) {
@@ -151,15 +162,21 @@ void Renderer::drawEntities(const World& world, float alpha) {
 }
 
 void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
-    // F3 overlay (DESIGN.md 7.3). Phase 2 grows this into the tuning inspector
-    // that drives ball-feel iteration.
+    // The feel-iteration instrument (DESIGN.md 7.3). Ball mode, character state
+    // and the live tuning reload count are exactly what you stare at while
+    // tuning a pass, so they belong on screen rather than in a log.
+    if (!showDebug_) {
+        DrawText("F3 debug", 10, 10, 16, Color{255, 255, 255, 120});
+        return;
+    }
+
     int y = 10;
     const auto line = [&](const char* text) {
         DrawText(text, 10, y, 18, RAYWHITE);
         y += 20;
     };
 
-    DrawRectangle(4, 4, 330, 152, Color{0, 0, 0, 140});
+    DrawRectangle(4, 4, 430, 236, Color{0, 0, 0, 150});
     line(TextFormat("fps %d   frame %.2f ms", GetFPS(), GetFrameTime() * 1000.0f));
     line(TextFormat("tick %llu   alpha %.3f", static_cast<unsigned long long>(world.tick),
                     static_cast<double>(stats.alpha)));
@@ -168,11 +185,77 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
     line(TextFormat("entities drawn %d", stats.entitiesDrawn));
     line(TextFormat("state hash %016llx",
                     static_cast<unsigned long long>(world.stateHash())));
-    line(TextFormat("F1 near fence [%s]   ESC quit", showNearFence_ ? "on" : "off"));
+
+    if (world.registry.valid(world.ball)) {
+        const auto& ball = world.registry.get<CBall>(world.ball);
+        line(TextFormat("ball %s%s  carrier %s  traj %u/%u",
+                        ballModeName(ball.mode), ball.perfect ? " [PERFECT]" : "",
+                        ball.carrier == kNoEntity ? "-" : TextFormat("%u", ball.carrier),
+                        ball.trajTick, ball.trajectory.flightTicks));
+    }
+
+    // Follow the first human-controlled character: while tuning, that is the
+    // one whose state and charge you are reading.
+    for (auto [entity, state, charge, human] :
+         world.registry.view<CCharState, CChargeMeter, CHumanControlled>().each()) {
+        line(TextFormat("p%d %s (%u)  charge %.2f%s", human.slot, charStateName(state.state),
+                        state.ticksInState, static_cast<double>(charge.charge),
+                        charge.charging ? " charging" : ""));
+        break;
+    }
+
+    line(TextFormat("tuning reloads %d", stats.tuningReloads));
+    line(TextFormat("F1 near fence [%s]   F3 debug   ESC quit",
+                    showNearFence_ ? "on" : "off"));
+}
+
+void Renderer::drawBallDebug(const World& world) {
+    if (!showDebug_ || !world.registry.valid(world.ball)) return;
+
+    const auto& ball = world.registry.get<CBall>(world.ball);
+    const auto& transform = world.registry.get<CTransform>(world.ball);
+
+    // The solved trajectory, drawn as the path it will actually take. Seeing
+    // where a pass is going is most of what makes passing tunable.
+    if (ball.mode == BallMode::PassInFlight || ball.mode == BallMode::ShotInFlight) {
+        Vec3 previous = evaluateTrajectory(ball.trajectory, 0);
+        for (TickCount t = 1; t <= ball.trajectory.flightTicks; ++t) {
+            const Vec3 point = evaluateTrajectory(ball.trajectory, t);
+            DrawLine3D(toRay(previous), toRay(point),
+                       ball.perfect ? Color{255, 210, 80, 255} : Color{120, 220, 255, 200});
+            previous = point;
+        }
+        DrawSphereWires(toRay(ball.trajectory.end), 0.3f, 6, 6, Color{255, 120, 120, 200});
+    }
+
+    // Capture radii: the possession magnet is invisible otherwise, and its size
+    // is one of the most sensitive feel values in the game.
+    const float captureRadius = world.tuning.ball.captureRadius;
+    for (auto [entity, characterTransform, window] :
+         world.registry.view<CTransform, CPerfectWindow>().each()) {
+        DrawCircle3D(toRay(Vec3{characterTransform.pos.x, 0.05f, characterTransform.pos.z}),
+                     captureRadius, Vector3{1.0f, 0.0f, 0.0f}, 90.0f,
+                     Color{255, 255, 255, 60});
+
+        // An open perfect-pass window is the game telling the player "here" —
+        // it needs to be visible even in a debug build.
+        if (window.active && world.tick <= window.expiresTick) {
+            DrawCircle3D(toRay(Vec3{characterTransform.pos.x, 0.08f, characterTransform.pos.z}),
+                         captureRadius * 1.4f, Vector3{1.0f, 0.0f, 0.0f}, 90.0f,
+                         Color{255, 210, 80, 220});
+            DrawLine3D(toRay(characterTransform.pos + Vec3{0.0f, 2.0f, 0.0f}),
+                       toRay(characterTransform.pos + Vec3{0.0f, 3.0f, 0.0f}),
+                       Color{255, 210, 80, 255});
+        }
+    }
+
+    DrawSphereWires(toRay(transform.pos), world.tuning.ball.radius * 1.05f, 6, 6,
+                    Color{255, 255, 255, 90});
 }
 
 void Renderer::drawFrame(const World& world, float alpha, const RenderStats& stats) {
     if (IsKeyPressed(KEY_F1)) showNearFence_ = !showNearFence_;
+    if (IsKeyPressed(KEY_F3)) showDebug_ = !showDebug_;
 
     const float pitchRad = camera_.pitchDegrees * (kPi / 180.0f);
 
@@ -193,6 +276,7 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
     BeginMode3D(cam);
     drawArena(world.arena);
     drawEntities(world, alpha);
+    drawBallDebug(world);
     EndMode3D();
 
     RenderStats withCount = stats;

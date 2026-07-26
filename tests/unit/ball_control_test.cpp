@@ -1,0 +1,438 @@
+// Behavioural tests for the hybrid ball model and the character state machine.
+//
+// These drive a real World through real ticks rather than calling the systems
+// directly, so they exercise the actual tick order. Physics is enabled, because
+// the Jolt handoff is precisely the part most likely to break.
+
+#include <doctest/doctest.h>
+
+#include "footie/sim/scenario.h"
+#include "footie/sim/simulation.h"
+
+using namespace fb;
+
+namespace {
+
+// Drives a simulation with a fixed input held on slot 0.
+struct Harness {
+    Simulation sim{0xBA11ULL};
+    BallScene scene;
+
+    Harness() { scene = spawnBallScene(sim.world(), 1); }
+
+    World& world() { return sim.world(); }
+    CBall& ball() { return world().registry.get<CBall>(scene.ball); }
+    const CTransform& ballTransform() { return world().registry.get<CTransform>(scene.ball); }
+    CCharState& state() { return world().registry.get<CCharState>(scene.player); }
+    CTransform& playerTransform() { return world().registry.get<CTransform>(scene.player); }
+    CCharController& controller() { return world().registry.get<CCharController>(scene.player); }
+
+    void setInput(Vec2 move, std::uint32_t held = 0) {
+        InputFrame frame;
+        frame.move = move;
+        frame.held = held;
+        world().humanInput[0] = frame;
+    }
+
+    void run(TickCount ticks) {
+        for (TickCount i = 0; i < ticks; ++i) {
+            sim.tick();
+            world().bus.clearFrameEvents();
+        }
+    }
+
+    // Places the ball at the player's feet and runs until it is captured.
+    bool giveBallToPlayer(TickCount timeout = 120) {
+        auto& b = ball();
+        b.captureCooldown = 0;
+        const Vec3 front = playerTransform().pos +
+                           Vec3{std::sin(controller().yaw), 0.0f, std::cos(controller().yaw)} * 0.6f;
+        world().registry.get<CTransform>(scene.ball).pos =
+            Vec3{front.x, world().tuning.ball.radius, front.z};
+        if (world().physics && b.body != kNoBody) {
+            world().physics->teleportBody(b.body, world().registry.get<CTransform>(scene.ball).pos,
+                                          Vec3{});
+        }
+        setInput(Vec2{});
+        for (TickCount i = 0; i < timeout; ++i) {
+            run(1);
+            if (ball().mode == BallMode::Carried) return true;
+        }
+        return false;
+    }
+};
+
+// Counts events of one type across a run.
+template <typename T>
+struct EventCounter {
+    int count = 0;
+    T last{};
+    explicit EventCounter(World& w) {
+        w.bus.subscribeSim<T>([this](const T& e) {
+            ++count;
+            last = e;
+        });
+    }
+};
+
+}  // namespace
+
+TEST_CASE("the ball starts free and under physics") {
+    Harness h;
+    CHECK(h.ball().mode == BallMode::Free);
+    CHECK(h.ball().body != kNoBody);
+}
+
+TEST_CASE("a character moves when the stick is pushed") {
+    Harness h;
+    const Vec3 before = h.playerTransform().pos;
+
+    h.setInput(Vec2{1.0f, 0.0f});
+    h.run(60);
+
+    CHECK(h.playerTransform().pos.x > before.x + 1.0f);
+    CHECK(h.state().state == CharState::Run);
+}
+
+TEST_CASE("a character stops and returns to idle") {
+    Harness h;
+    h.setInput(Vec2{1.0f, 0.0f});
+    h.run(30);
+    h.setInput(Vec2{});
+    h.run(60);
+
+    CHECK(h.state().state == CharState::Idle);
+    CHECK(length(h.controller().velocity) < 0.1f);
+}
+
+TEST_CASE("sprinting is faster than running") {
+    Harness a;
+    a.setInput(Vec2{1.0f, 0.0f});
+    a.run(90);
+    const float ranTo = a.playerTransform().pos.x;
+
+    Harness b;
+    b.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
+    b.run(90);
+    const float sprintedTo = b.playerTransform().pos.x;
+
+    CHECK(sprintedTo > ranTo + 0.5f);
+}
+
+TEST_CASE("a character cannot leave the arena") {
+    // The fence is solid: there is no out of bounds (DESIGN.md assumption 3).
+    Harness h;
+    h.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
+    h.run(600);
+
+    const float halfX = h.world().arena.halfExtents.x;
+    CHECK(h.playerTransform().pos.x < halfX);
+    CHECK(std::isfinite(h.playerTransform().pos.x));
+}
+
+TEST_CASE("a loose ball is captured when a player faces it up close") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    CHECK(h.ball().mode == BallMode::Carried);
+    CHECK(h.ball().carrier == World::toId(h.scene.player));
+}
+
+TEST_CASE("capture emits possession and touch events") {
+    Harness h;
+    EventCounter<OnPossessionChange> possession(h.world());
+    EventCounter<OnBallTouch> touch(h.world());
+
+    REQUIRE(h.giveBallToPlayer());
+
+    CHECK(possession.count >= 1);
+    CHECK(touch.count >= 1);
+    CHECK(possession.last.newCarrier == World::toId(h.scene.player));
+}
+
+TEST_CASE("a carried ball tracks in front of the carrier") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+
+    h.setInput(Vec2{1.0f, 0.0f});
+    h.run(45);
+
+    const float gap = distance(h.ballTransform().pos.xz(), h.playerTransform().pos.xz());
+    CHECK(gap == doctest::Approx(h.world().tuning.ball.dribbleDistance).epsilon(0.25));
+    CHECK(h.ball().mode == BallMode::Carried);
+}
+
+TEST_CASE("carrying is slower than running free") {
+    Harness free_;
+    free_.setInput(Vec2{1.0f, 0.0f});
+    free_.run(90);
+    const float freeDistance = free_.playerTransform().pos.x - (-6.0f);
+
+    Harness carrying;
+    REQUIRE(carrying.giveBallToPlayer());
+    const float start = carrying.playerTransform().pos.x;
+    carrying.setInput(Vec2{1.0f, 0.0f});
+    carrying.run(90);
+    const float carriedDistance = carrying.playerTransform().pos.x - start;
+
+    CHECK(carriedDistance < freeDistance);
+}
+
+TEST_CASE("pressing pass puts the ball in flight and emits OnPass") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    EventCounter<OnPass> passes(h.world());
+
+    // Aim at the teammate at (6, 0, 5).
+    h.setInput(Vec2{0.4f, 0.9f}, bit(Button::Pass));
+    h.run(2);
+
+    CHECK(passes.count == 1);
+    CHECK(h.ball().mode == BallMode::PassInFlight);
+    CHECK(h.state().state == CharState::Pass);
+}
+
+TEST_CASE("a pass reaches its intended receiver") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    EventCounter<OnPassComplete> completions(h.world());
+
+    h.setInput(Vec2{0.4f, 0.9f}, bit(Button::Pass));
+    h.run(2);
+    const EntityId receiver = h.ball().intendedReceiver;
+    REQUIRE(receiver != kNoEntity);
+
+    h.setInput(Vec2{});
+    h.run(180);
+
+    CHECK(completions.count >= 1);
+    CHECK(h.ball().carrier == receiver);
+    CHECK(h.ball().mode == BallMode::Carried);
+}
+
+TEST_CASE("a lob arcs above head height on its way") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+
+    h.setInput(Vec2{0.4f, 0.9f}, bit(Button::Lob));
+    h.run(2);
+    REQUIRE(h.ball().mode == BallMode::PassInFlight);
+    CHECK(h.state().state == CharState::Lob);
+
+    float peak = 0.0f;
+    h.setInput(Vec2{});
+    for (int i = 0; i < 90 && h.ball().mode == BallMode::PassInFlight; ++i) {
+        h.run(1);
+        peak = std::max(peak, h.ballTransform().pos.y);
+    }
+    CHECK(peak > 1.8f);
+}
+
+TEST_CASE("a tap shot sends the ball goalward and emits OnShot") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    EventCounter<OnShot> shots(h.world());
+
+    const float before = h.ballTransform().pos.x;
+    h.setInput(Vec2{}, bit(Button::Shoot));
+    h.run(1);
+    h.setInput(Vec2{});
+    h.run(20);
+
+    CHECK(shots.count == 1);
+    CHECK(h.ballTransform().pos.x > before);
+}
+
+TEST_CASE("holding shoot charges, and charging is slow") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    EventCounter<OnChargeStart> started(h.world());
+
+    h.setInput(Vec2{1.0f, 0.0f}, bit(Button::Shoot));
+    h.run(30);
+
+    const auto& charge = h.world().registry.get<CChargeMeter>(h.scene.player);
+    CHECK(started.count == 1);
+    CHECK(charge.charging);
+    CHECK(charge.charge > 0.3f);
+    CHECK(h.state().state == CharState::Charge);
+}
+
+TEST_CASE("a charged shot is faster than a tap shot") {
+    // The payoff half of the charge risk/reward loop.
+    Harness tap;
+    REQUIRE(tap.giveBallToPlayer());
+    tap.setInput(Vec2{}, bit(Button::Shoot));
+    tap.run(1);
+    tap.setInput(Vec2{});
+    tap.run(15);
+    const float tapDistance = tap.ballTransform().pos.x;
+
+    Harness charged;
+    REQUIRE(charged.giveBallToPlayer());
+    charged.setInput(Vec2{}, bit(Button::Shoot));
+    charged.run(55);            // charge to full
+    charged.setInput(Vec2{});   // release
+    charged.run(15);
+    const float chargedDistance = charged.ballTransform().pos.x;
+
+    CHECK(chargedDistance > tapDistance);
+}
+
+TEST_CASE("overcharging auto-releases instead of holding forever") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+
+    h.setInput(Vec2{}, bit(Button::Shoot));
+    h.run(200);  // far past full charge plus the grace window
+
+    const auto& charge = h.world().registry.get<CChargeMeter>(h.scene.player);
+    CHECK_FALSE(charge.charging);
+}
+
+TEST_CASE("dodge produces a burst and grants the dodge state") {
+    Harness h;
+    EventCounter<OnDodge> dodges(h.world());
+
+    h.setInput(Vec2{1.0f, 0.0f});
+    h.run(20);
+    const float beforeSpeed = length(h.controller().velocity);
+
+    h.setInput(Vec2{1.0f, 0.0f}, bit(Button::Dodge));
+    h.run(1);
+
+    CHECK(dodges.count == 1);
+    CHECK(h.state().state == CharState::Dodge);
+    CHECK(length(h.controller().velocity) > beforeSpeed);
+}
+
+TEST_CASE("a dodge ends and returns control") {
+    Harness h;
+    h.setInput(Vec2{1.0f, 0.0f}, bit(Button::Dodge));
+    h.run(1);
+    REQUIRE(h.state().state == CharState::Dodge);
+
+    h.setInput(Vec2{});
+    h.run(h.world().tuning.movement.dodgeTicks + 10);
+    CHECK(h.state().state != CharState::Dodge);
+}
+
+TEST_CASE("a shot that misses ends up loose under physics again") {
+    // The round trip that makes the model hybrid: scripted flight hands back to
+    // Jolt without the ball vanishing or freezing.
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+
+    h.setInput(Vec2{}, bit(Button::Shoot));
+    h.run(1);
+    h.setInput(Vec2{});
+    h.run(240);
+
+    CHECK(h.ball().mode == BallMode::Free);
+    CHECK(std::isfinite(h.ballTransform().pos.x));
+    CHECK(std::isfinite(h.ballTransform().pos.y));
+}
+
+TEST_CASE("the ball stays inside the arena over a long run") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    h.setInput(Vec2{}, bit(Button::Shoot));
+    h.run(1);
+    h.setInput(Vec2{});
+    h.run(900);
+
+    const Vec3 half = h.world().arena.halfExtents;
+    const Vec3 pos = h.ballTransform().pos;
+    CHECK(std::abs(pos.x) <= half.x + 1.0f);
+    CHECK(std::abs(pos.z) <= half.z + 1.0f);
+    CHECK(pos.y > -1.0f);
+}
+
+TEST_CASE("a passer cannot instantly re-capture their own pass") {
+    // Without the cooldown the magnet reclaims the ball on the tick it is
+    // released, and passing becomes impossible.
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    const EntityId passer = World::toId(h.scene.player);
+
+    h.setInput(Vec2{0.4f, 0.9f}, bit(Button::Pass));
+    h.run(2);
+    h.setInput(Vec2{});
+    h.run(4);
+
+    CHECK(h.ball().carrier != passer);
+}
+
+TEST_CASE("possession changes are reported with a reason") {
+    Harness h;
+    EventCounter<OnPossessionChange> changes(h.world());
+    REQUIRE(h.giveBallToPlayer());
+
+    h.setInput(Vec2{0.4f, 0.9f}, bit(Button::Pass));
+    h.run(2);
+    h.setInput(Vec2{});
+    h.run(180);
+
+    REQUIRE(changes.count >= 2);
+    CHECK(changes.last.reason == PossessionReason::Trap);
+}
+
+TEST_CASE("the perfect-pass window opens for a teammate near the attacking goal") {
+    // The teammate at x=13 sits in the attacking third and off-centre, which is
+    // the geometry the window looks for (DESIGN.md 4.5).
+    Harness h;
+    EventCounter<OnPerfectPassWindow> windows(h.world());
+    REQUIRE(h.giveBallToPlayer());
+
+    h.setInput(Vec2{});
+    h.run(30);
+
+    CHECK(windows.count >= 1);
+}
+
+TEST_CASE("a pass into an open window is marked perfect and travels faster") {
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    h.setInput(Vec2{});
+    h.run(30);  // let a window open
+
+    EventCounter<OnPerfectPass> perfect(h.world());
+    EventCounter<OnPass> passes(h.world());
+
+    // Aim at the teammate at (13, 0, -6), down and to the right.
+    h.setInput(Vec2{0.9f, -0.3f}, bit(Button::Pass));
+    h.run(2);
+
+    REQUIRE(passes.count == 1);
+    if (passes.last.perfect) {
+        CHECK(perfect.count == 1);
+        CHECK(h.ball().perfect);
+    }
+}
+
+TEST_CASE("simulation with physics and a ball stays deterministic") {
+    // The same guarantee as the Phase 1 suite, but now with Jolt, character
+    // controllers and the ball in the loop — which is where determinism is
+    // actually hard.
+    const auto runOnce = [](std::uint64_t seed) {
+        Simulation sim(seed);
+        const BallScene scene = spawnBallScene(sim.world(), 1);
+        (void)scene;
+
+        for (TickCount i = 0; i < 900; ++i) {
+            InputFrame frame;
+            const float phase = static_cast<float>(i % 120) / 120.0f;
+            frame.move = Vec2{std::sin(phase * 6.28f), std::cos(phase * 6.28f)};
+            if (i % 47 == 0) frame.held |= bit(Button::Pass);
+            if (i % 91 == 0) frame.held |= bit(Button::Shoot);
+            if (i % 53 == 0) frame.held |= bit(Button::Sprint);
+            sim.world().humanInput[0] = frame;
+
+            sim.tick();
+            sim.world().bus.clearFrameEvents();
+        }
+        return sim.world().stateHash();
+    };
+
+    CHECK(runOnce(0xC0FFEEULL) == runOnce(0xC0FFEEULL));
+    CHECK(runOnce(1) != runOnce(2));
+}

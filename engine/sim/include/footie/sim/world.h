@@ -14,12 +14,16 @@
 // identically against the vcpkg package and the single-header distribution.
 #include <entt/entt.hpp>
 
+#include <memory>
+
 #include "footie/core/event_bus.h"
 #include "footie/core/rng.h"
 #include "footie/core/snapshot.h"
 #include "footie/core/time.h"
+#include "footie/core/tuning.h"
 #include "footie/sim/components.h"
 #include "footie/sim/input.h"
+#include "footie/sim/jolt_world.h"
 
 namespace fb {
 
@@ -45,6 +49,22 @@ public:
     EventBus bus;
     ArenaDesc arena;
     SnapshotBuffer snapshots;
+
+    // Physics. Created on demand so a test that only needs component logic does
+    // not pay for a Jolt world.
+    std::unique_ptr<JoltWorld> physics;
+
+    // Tuning is an input to the simulation, not part of its state: the host
+    // copies the loaded tables in, and Phase 8's parity handshake makes sure
+    // both peers are running the same ones.
+    TuningTables tuning;
+
+    // The ball. Cached because nearly every system needs it and it is unique.
+    entt::entity ball = entt::null;
+
+    // Creates the physics world and arena collision. Call once per match,
+    // before spawning anything.
+    void initPhysics();
 
     // Processed input for local humans, latched once per tick by SysInputCollect.
     // AI slots never appear here — the AI writes CPlayerInput directly.

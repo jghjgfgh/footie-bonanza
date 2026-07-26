@@ -18,7 +18,9 @@
 #include "footie/core/math.h"
 #include "footie/core/snapshot.h"
 #include "footie/core/time.h"
+#include "footie/sim/ball_trajectory.h"
 #include "footie/sim/input.h"
+#include "footie/sim/jolt_world.h"
 
 namespace fb {
 
@@ -109,6 +111,73 @@ struct CHumanControlled {
     std::int8_t slot = kNoHumanSlot;
 };
 
+// Kinematic character controller (DESIGN.md 4.2). Characters are never dynamic
+// bodies: every displacement, including knockback, is explicit code that Jolt
+// only resolves against geometry.
+struct CCharController {
+    BodyHandle body = kNoBody;
+    Vec3 velocity{};        // current horizontal velocity, metres/second
+    float yaw = 0.0f;       // facing, radians
+    bool blocked = false;   // travel fell short this tick — Phase 3 reads this
+};
+
+// --- ball -----------------------------------------------------------------------
+
+// The ball's control mode and everything needed to resolve it (DESIGN.md 4.1).
+// Exactly one entity carries this.
+struct CBall {
+    BallMode mode = BallMode::Free;
+
+    EntityId carrier = kNoEntity;           // valid in Carried
+    EntityId intendedReceiver = kNoEntity;  // valid in PassInFlight
+    EntityId lastToucher = kNoEntity;
+    TeamId lastTouchTeam = kTeamNone;
+
+    TrajectoryDef trajectory{};
+    TickCount trajTick = 0;
+
+    // Set by a Perfect Pass and carried into the finish, so a one-timer off it
+    // is treated as a Perfect Shot (DESIGN.md 4.5).
+    bool perfect = false;
+    TickCount perfectDecay = 0;
+
+    // Blocks immediate re-capture, so a passer cannot instantly reclaim their
+    // own pass and a trap cannot re-fire on the tick it completes.
+    TickCount captureCooldown = 0;
+
+    BodyHandle body = kNoBody;
+};
+
+// Per-character possession state.
+struct CPossession {
+    TickCount trapTicksRemaining = 0;
+    TickCount sinceLastTouch = 1000;
+};
+
+// Shot charge (DESIGN.md 4.4). The Super Strike states arrive in Phase 5.
+//
+// Shots fire on RELEASE, never on press. A tap is simply a release with
+// near-zero charge. Firing on press would mean a shot could go off before the
+// charge had a chance to start — which it did, whenever the character was in a
+// committed state such as Trapping.
+struct CChargeMeter {
+    float charge = 0.0f;
+    TickCount heldTicks = 0;
+    bool charging = false;
+
+    // Set for exactly one tick by sysCharState and consumed by sysBallControl,
+    // which owns the ball and therefore owns actually launching the shot.
+    bool releasedThisTick = false;
+    float releasedCharge = 0.0f;
+};
+
+// Tracks a player's eligibility to receive a Perfect Pass (DESIGN.md 4.5).
+struct CPerfectWindow {
+    bool active = false;
+    Tick expiresTick = 0;
+    Tick rearmTick = 0;
+};
+
 // --- lifetime ----------------------------------------------------------------------
 
 struct CLifetime {
@@ -141,5 +210,10 @@ FOOTIE_ASSERT_COMPONENT(CPlayerInput);
 FOOTIE_ASSERT_COMPONENT(CHumanControlled);
 FOOTIE_ASSERT_COMPONENT(CLifetime);
 FOOTIE_ASSERT_COMPONENT(CModOwned);
+FOOTIE_ASSERT_COMPONENT(CCharController);
+FOOTIE_ASSERT_COMPONENT(CBall);
+FOOTIE_ASSERT_COMPONENT(CPossession);
+FOOTIE_ASSERT_COMPONENT(CChargeMeter);
+FOOTIE_ASSERT_COMPONENT(CPerfectWindow);
 
 }  // namespace fb

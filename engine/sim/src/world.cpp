@@ -86,6 +86,12 @@ std::uint64_t World::stateHash() const {
     return h.digest();
 }
 
+void World::initPhysics() {
+    physics = std::make_unique<JoltWorld>();
+    physics->buildArena(arena);
+    physics->setGravity(tuning.ball.gravity);
+}
+
 void World::reset(std::uint64_t seed) {
     registry.clear();
     bus.reset();
