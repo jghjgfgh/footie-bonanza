@@ -13,12 +13,14 @@ add_library(footie_sim STATIC
     src/simulation.cpp
     src/systems.cpp
     src/scenario.cpp
+    src/jolt_world.cpp
 )
 
 target_include_directories(footie_sim PUBLIC include)
 
 target_link_libraries(footie_sim
     PUBLIC  footie_core EnTT::EnTT footie_determinism
+    PRIVATE Jolt
     PRIVATE footie_common_flags
 )
 
