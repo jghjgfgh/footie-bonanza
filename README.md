@@ -10,9 +10,9 @@ around a Lua modding framework that the base game's own content is implemented o
 **Current status: Phase 2 (ball + one character) — in progress.** On top of the Phase 1
 skeleton: Jolt physics, a kinematic character controller, the hybrid ball model
 (free/carried/pass-in-flight/shot-in-flight with analytic trajectories), charge shots,
-one-timers and Perfect Passes, and Lua-backed tuning that hot-reloads while the game
-runs. Still to come in this phase: registry snapshot/restore (the Phase 8 rollback
-prerequisite).
+one-timers and Perfect Passes, Lua-backed tuning that hot-reloads while the game runs,
+and simulation snapshot/restore (the Phase 8 rollback prerequisite, front-loaded so CI
+exercises it throughout development).
 
 Phase 2 is the project's go/no-go milestone: if the ball does not feel right here,
 nothing later saves it.
@@ -82,9 +82,9 @@ ctest --test-dir build/default --output-on-failure
 Two suites, reported separately on purpose:
 
 - **`unit`** — logic tests over core and sim.
-- **`determinism`** — the replay-hash suite. A failure here means every recorded replay
-  is invalid and, from Phase 8, that netplay would desync. It is never the assertion
-  that should be relaxed.
+- **`determinism`** — the replay-hash and save/restore suites. A failure here means every
+  recorded replay is invalid and, from Phase 8, that netplay would desync. It is never
+  the assertion that should be relaxed.
 
 ## Layout
 
