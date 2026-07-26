@@ -335,6 +335,47 @@ bool TuningStore::loadFile(const std::string& path) {
     return true;
 }
 
+namespace {
+
+// A directory only counts as the tuning directory if it actually holds tables, so
+// a stray empty `tuning/` cannot shadow the real one.
+bool holdsLuaFiles(const fs::path& directory) {
+    std::error_code ec;
+    if (!fs::is_directory(directory, ec)) return false;
+    for (const auto& entry : fs::directory_iterator(directory, ec)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".lua") return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+std::string resolveTuningDirectory(const std::string& compiledPath,
+                                   const std::string& executableDir) {
+    std::vector<fs::path> candidates;
+    if (!compiledPath.empty()) candidates.emplace_back(compiledPath);
+    candidates.emplace_back("tuning");
+
+    if (!executableDir.empty()) {
+        fs::path base = fs::path(executableDir);
+        for (int up = 0; up < 4 && !base.empty(); ++up) {
+            candidates.push_back(base / "tuning");
+            const fs::path parent = base.parent_path();
+            if (parent == base) break;
+            base = parent;
+        }
+    }
+
+    for (const fs::path& candidate : candidates) {
+        if (holdsLuaFiles(candidate)) {
+            std::error_code ec;
+            const fs::path absolute = fs::absolute(candidate, ec);
+            return ec ? candidate.string() : absolute.lexically_normal().string();
+        }
+    }
+    return compiledPath;
+}
+
 bool TuningStore::loadAll(const std::string& directory) {
     directory_ = directory;
     watched_.clear();
@@ -368,6 +409,16 @@ bool TuningStore::loadAll(const std::string& directory) {
 
     if (allOk) ++reloadCount_;
     logInfo("tuning: loaded {} file(s) from {}", watched_.size(), directory);
+
+    // Every other table has defaults close to the shipped values, so a missing
+    // file is nearly invisible. Difficulty has no meaningful default — with no
+    // levels the AI silently falls back to built-in behaviour and the HUD can
+    // only say "default" — so say so plainly instead.
+    if (tables_.difficulty.levelCount == 0) {
+        logWarn("tuning: no AI difficulty levels loaded — expected {}/difficulty.lua; "
+                "the AI will use built-in defaults and difficulty cycling will do nothing",
+                directory);
+    }
     return allOk;
 }
 

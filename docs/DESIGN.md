@@ -839,7 +839,12 @@ the current situation** rather than compared against the score it had when it wa
 comparing against a stale score latches the AI onto whatever it picked first.
 
 **Difficulty is Lua data**, in `tuning/difficulty.lua`, as an ordered list of named levels
-easiest-first. A level states only what it changes; everything else falls back to the
+easiest-first. The directory is *resolved* at runtime rather than assumed — compiled-in
+path, then the working directory, then beside the executable and up to three levels above
+it — and a load that produces no levels warns instead of degrading quietly. Every other
+table has built-in defaults close to the shipped values, so a tuning directory that cannot
+be found is nearly invisible; difficulty is the one table where it shows, as an active level
+stuck reading `default`. A level states only what it changes; everything else falls back to the
 built-in default. The active level is an index on the world (`aiDifficulty`) — simulation
 state, so it is snapshotted and hashed like anything else that changes an outcome — and it
 is cycled live with F7. It starts past the end of the list and reads clamp, so adding a

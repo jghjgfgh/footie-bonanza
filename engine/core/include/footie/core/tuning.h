@@ -409,6 +409,25 @@ struct TuningTables {
 
 // Loads and watches tuning/*.lua. One instance is owned by the host; the
 // simulation reads the tables through a const reference.
+// Finds the tuning directory at runtime.
+//
+// The compile-time path is only the first guess. A build configured from a
+// directory that has since moved, a copy of the tree, or a packaged install all
+// leave that path pointing at nothing — and the failure is close to invisible,
+// because every table has built-in defaults that are deliberately close to the
+// shipped values. The one table with no meaningful default is difficulty (an
+// empty level list), which is how this surfaced: the HUD sat on "default"
+// forever with nothing to say why.
+//
+// Candidates in order: the compiled-in path, `tuning` beside the current working
+// directory, then `tuning` beside the executable and up to three directories
+// above it (which covers build/<config>/game/footie in a source tree). A
+// candidate counts only if it exists and holds at least one .lua file, so a
+// stray empty directory cannot shadow the real one. Returns the compiled path
+// when nothing matches, so the caller still reports a sensible location.
+std::string resolveTuningDirectory(const std::string& compiledPath,
+                                   const std::string& executableDir);
+
 class TuningStore {
 public:
     TuningStore();
@@ -432,6 +451,9 @@ public:
     void onReload(std::function<void()> callback) { callbacks_.push_back(std::move(callback)); }
 
     const std::string& lastError() const { return lastError_; }
+
+    // Where the tables were actually loaded from, for diagnostics.
+    const std::string& directory() const { return directory_; }
     int reloadCount() const { return reloadCount_; }
 
     // Hash over the loaded values. Phase 8's parity handshake compares this

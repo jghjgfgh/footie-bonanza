@@ -46,10 +46,29 @@ public:
     }
 
     std::string str() const { return path_.string(); }
+    const fs::path& path() const { return path_; }
 
+private:
 private:
     fs::path path_;
     int writeCount_ = 0;
+};
+
+// Runs a test from a directory with no `tuning` in it, so the resolver's
+// current-directory candidate cannot accidentally find the repository's real one
+// and make a "nothing was found" expectation pass or fail by where ctest ran.
+class ScopedWorkingDirectory {
+public:
+    explicit ScopedWorkingDirectory(const fs::path& to) : previous_(fs::current_path()) {
+        fs::current_path(to);
+    }
+    ~ScopedWorkingDirectory() {
+        std::error_code ec;
+        fs::current_path(previous_, ec);
+    }
+
+private:
+    fs::path previous_;
 };
 
 }  // namespace
@@ -273,4 +292,85 @@ TEST_CASE("the shipped tuning files parse") {
     TuningStore store;
     CHECK(store.loadAll(repoTuning.string()));
     CHECK(store.lastError().empty());
+}
+
+// --- finding the tuning directory --------------------------------------------
+// The compiled-in path is a build-time guess. When it is wrong the failure is
+// nearly invisible, because every table except difficulty has defaults close to
+// the shipped values — so this is worth pinning down.
+
+TEST_CASE("the compiled-in tuning path wins when it holds tables") {
+    TempTuningDir compiled;
+    compiled.write("movement.lua", "return { walk_speed = 6.0 }");
+    TempTuningDir elsewhere;
+    elsewhere.write("movement.lua", "return { walk_speed = 1.0 }");
+
+    const std::string found = resolveTuningDirectory(compiled.str(), elsewhere.str());
+    CHECK(fs::equivalent(found, compiled.path()));
+}
+
+TEST_CASE("a stale compiled-in path falls back to the tuning beside the executable") {
+    // The reported symptom: a build configured from a directory that has since
+    // moved loads nothing, and the only visible sign is the difficulty level
+    // reading "default" forever.
+    TempTuningDir root;
+    TempTuningDir empty;  // stands in for a path that no longer exists, and as a cwd
+    ScopedWorkingDirectory elsewhere{empty.path()};
+
+    // Lay out <root>/build/config/game/<exe> alongside <root>/tuning, which is the
+    // shape of a source-tree build as well as a packaged install.
+    const fs::path tuningDir = root.path() / "tuning";
+    fs::create_directories(tuningDir);
+    std::ofstream(tuningDir / "difficulty.lua") << "return { levels = { { name = \"only\" } } }";
+
+    const fs::path exeDir = root.path() / "build" / "config" / "game";
+    fs::create_directories(exeDir);
+
+    const std::string found =
+        resolveTuningDirectory((empty.path() / "gone-away").string(), exeDir.string());
+    CHECK(fs::equivalent(found, tuningDir));
+
+    // And it really loads through that path.
+    TuningStore store;
+    REQUIRE(store.loadAll(found));
+    CHECK(store.tables().difficulty.levelCount == 1);
+    CHECK(std::string(store.tables().difficulty.name(0)) == "only");
+}
+
+TEST_CASE("a directory with no tables cannot shadow the real one") {
+    TempTuningDir root;
+    TempTuningDir cwd;
+    ScopedWorkingDirectory elsewhere{cwd.path()};
+
+    // An empty `tuning` beside the executable, and the real one a level up.
+    const fs::path exeDir = root.path() / "bin";
+    fs::create_directories(exeDir / "tuning");
+
+    const fs::path tuningDir = root.path() / "tuning";
+    fs::create_directories(tuningDir);
+    std::ofstream(tuningDir / "movement.lua") << "return { walk_speed = 6.0 }";
+
+    const std::string found =
+        resolveTuningDirectory((root.path() / "missing").string(), exeDir.string());
+    CHECK(fs::equivalent(found, tuningDir));
+}
+
+TEST_CASE("with nothing to find, the compiled-in path is reported unchanged") {
+    // Reporting the guess is what lets the warning name a location the user can
+    // check, rather than an empty string.
+    TempTuningDir scratch;
+    ScopedWorkingDirectory here{scratch.path()};
+
+    const std::string compiled = (scratch.path() / "no-such-tuning").string();
+    CHECK(resolveTuningDirectory(compiled, (scratch.path() / "bin").string()) == compiled);
+}
+
+TEST_CASE("the current directory is searched, which is how running from the repo works") {
+    TempTuningDir root;
+    fs::create_directories(root.path() / "tuning");
+    std::ofstream(root.path() / "tuning" / "movement.lua") << "return { walk_speed = 6.0 }";
+    ScopedWorkingDirectory here{root.path()};
+
+    const std::string found = resolveTuningDirectory("/definitely/not/here", "");
+    CHECK(fs::equivalent(found, root.path() / "tuning"));
 }

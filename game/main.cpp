@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <string_view>
 
 #include <raylib.h>
@@ -95,7 +96,13 @@ int main(int argc, char** argv) {
     // arena's gravity come from it, and edits land live while the game runs
     // (DESIGN.md 7.3). This is the ball-feel iteration loop.
     fb::TuningStore tuning;
-    tuning.loadAll(FOOTIE_TUNING_DIR);
+    // Resolved rather than assumed: the compiled-in path is only the first guess,
+    // and a build configured from a directory that has since moved would
+    // otherwise load nothing while looking almost fine, because every table but
+    // difficulty has defaults close to the shipped values.
+    const std::string tuningDir =
+        fb::resolveTuningDirectory(FOOTIE_TUNING_DIR, GetApplicationDirectory());
+    tuning.loadAll(tuningDir);
 
     fb::Simulation sim(0x5052494b45525321ULL);
     sim.world().tuning = tuning.tables();
@@ -162,6 +169,13 @@ int main(int argc, char** argv) {
         // does not smother, so a Super Strike can actually be rehearsed.
         if (IsKeyPressed(KEY_F7)) {
             fb::World& w = sim.world();
+            if (w.tuning.difficulty.levelCount == 0) {
+                // Answer the key press rather than doing nothing silently: with no
+                // levels loaded there is nothing to cycle, and the reason is that
+                // the file was not found where tuning was loaded from.
+                fb::logWarn("no AI difficulty levels loaded from {} — expected difficulty.lua",
+                            tuning.directory());
+            }
             const int count = std::max(1, w.tuning.difficulty.levelCount);
             // Clamped before stepping, because the stored index starts above the
             // top level (see World::aiDifficulty) so that whatever difficulty.lua

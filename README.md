@@ -90,7 +90,12 @@ cooldown before the ball can be captured again — but it costs nothing and cann
 Carriers can sprint too; they are simply slower than the player chasing them.
 
 **Difficulty.** The levels live in `tuning/difficulty.lua`, easiest first, and F7 cycles
-them live. Difficulty only changes decision quality — how eagerly the AI commits, how
+them live; the overlay shows the active level and how many there are (`hard (4/4)`). If it
+says *no levels loaded* instead, the tuning directory being used does not contain
+`difficulty.lua` — the startup log line `tuning: loaded N file(s) from <path>` says which
+directory that is. The client looks for it in the path baked in at configure time, then
+`./tuning`, then beside the executable and up to three directories above it, so a build
+configured from a directory that has since moved still finds the tables. Difficulty only changes decision quality — how eagerly the AI commits, how
 noisy its scoring is, how well it aims, how quickly it reacts. It never changes the rules
 and never gives the AI something a player cannot do. The lowest level, `practice`, does
 not chase, tackle, sprint-steal, or smother in goal, which is what makes rare mechanics

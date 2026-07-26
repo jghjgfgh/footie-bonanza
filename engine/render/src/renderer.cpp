@@ -1,5 +1,6 @@
 #include "footie/render/renderer.h"
 
+#include <algorithm>
 #include <cmath>
 #include <iterator>
 
@@ -472,9 +473,19 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
 
     line(TextFormat("match %s  clock %u", matchPhaseName(world.match.phase),
                     world.match.clockRemaining / 60u));
-    line(TextFormat("AI difficulty %s   (F7 cycles)",
-                    world.tuning.difficulty.name(world.aiDifficulty)),
-         world.aiDifficulty == 0 ? Color{150, 255, 170, 255} : RAYWHITE);
+    if (world.tuning.difficulty.levelCount == 0) {
+        // Distinguishable from a level actually named something: with no levels
+        // loaded, F7 has nothing to cycle and the AI is on built-in behaviour.
+        line("AI difficulty: no levels loaded (tuning/difficulty.lua)",
+             Color{255, 150, 130, 255});
+    } else {
+        line(TextFormat("AI difficulty %s  (%d/%d, F7 cycles)",
+                        world.tuning.difficulty.name(world.aiDifficulty),
+                        std::clamp(world.aiDifficulty, 0,
+                                   world.tuning.difficulty.levelCount - 1) + 1,
+                        world.tuning.difficulty.levelCount),
+             world.aiDifficulty == 0 ? Color{150, 255, 170, 255} : RAYWHITE);
+    }
     line(TextFormat("items owed  team0 %u  team1 %u",
                     world.pendingItemAwards[0], world.pendingItemAwards[1]));
     if (slowMoRemaining_ > 0.0f) {
