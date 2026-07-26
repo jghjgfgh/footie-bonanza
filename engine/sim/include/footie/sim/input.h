@@ -122,6 +122,16 @@ public:
         for (auto& a : age_) a = kExpired;
     }
 
+    // Clears every buffered press except the given buttons. The rules layer uses
+    // this to freeze play without also swallowing the switch button: choosing
+    // who you control is not a gameplay action and should stay available while
+    // the whistle has not gone.
+    void clearExcept(std::uint32_t keepMask) {
+        for (std::size_t i = 0; i < static_cast<std::size_t>(kButtonCount); ++i) {
+            if ((keepMask & (1u << i)) == 0u) age_[i] = kExpired;
+        }
+    }
+
 private:
     static constexpr std::uint8_t kExpired = 0xFF;
 

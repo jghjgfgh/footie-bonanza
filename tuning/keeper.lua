@@ -56,7 +56,7 @@ return {
     -- denies attacking altogether: at 5.5m the keeper swallowed every attack and
     -- a whole match produced a single shot. This should be a zone you can see and
     -- deliberately shoot from outside of.
-    smother_radius = 2.6,
+    smother_radius = 3.4,
     smother_max_distance = 7.0,
     smother_cooldown_ticks = 45,
     smother_lunge_speed = 12.0,

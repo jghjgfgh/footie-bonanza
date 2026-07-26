@@ -266,10 +266,20 @@ void sysRules(World& w) {
     if (match.inputFrozen()) {
         const bool celebrating = match.phase == MatchPhase::GoalCelebration ||
                                  match.phase == MatchPhase::GoalScored;
+
+        // Switching is exempt. Picking which player you control is not a
+        // gameplay action, and the countdown before kickoff is exactly when you
+        // want to choose — wiping it left the player stuck with whoever the
+        // formation happened to hand them.
+        constexpr std::uint32_t kAllowed = bit(Button::Switch);
+
         for (auto [entity, input, controller, state] :
              w.registry.view<CPlayerInput, CCharController, CCharState>().each()) {
-            input.frame = InputFrame{};
-            input.buffer.clear();
+            input.frame.move = Vec2{};
+            input.frame.held &= kAllowed;
+            input.frame.pressed &= kAllowed;
+            input.frame.released &= kAllowed;
+            input.buffer.clearExcept(kAllowed);
             controller.velocity = Vec3{};
             if (celebrating) {
                 state.state = CharState::Celebrate;

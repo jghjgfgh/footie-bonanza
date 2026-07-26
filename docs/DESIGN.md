@@ -379,6 +379,11 @@ Local multiplayer is first-class: 1–4 humans, any split across the two teams.
   - A pass into space (no resolved receiver, §4.8 pass targeting) does not switch.
   - On interception, `OnPass` reverts control to the passer; `Full` switches to the
     best defensive candidate instead.
+  - **Switching stays available while play is frozen.** Kickoff countdowns,
+    celebrations and half time all block movement and actions, but choosing which
+    player you control is not a gameplay action — and the countdown is exactly
+    when you want to choose. Freezing input wholesale left the player stuck with
+    whoever the formation reset happened to hand them.
   - Auto-switch is **not** deferred by the passer's committed state. Passing puts
     the passer into `Pass`/`Lob`, so deferring on "mid-action" would block every
     auto-switch there is. The passer plays their release animation out under AI

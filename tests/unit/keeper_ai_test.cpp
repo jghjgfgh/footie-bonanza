@@ -398,6 +398,63 @@ TEST_CASE("an AI match reaches a conclusion") {
     CHECK(m.world().match.phase == MatchPhase::MatchEnd);
 }
 
+TEST_CASE("you can pick your player during the kickoff countdown") {
+    // The countdown is exactly when you want to choose who to control, and
+    // freezing play used to wipe the switch press along with everything else.
+    Match m(/*humans=*/1);
+    World& w = m.world();
+    // A realistic countdown: the fixture shortens it to a few ticks, which is
+    // not long enough to actually be inside the phase while testing it.
+    w.tuning.rules.kickoffCountdownTicks = 120;
+
+    // Get into the countdown, where play is frozen.
+    for (int i = 0; i < 400 && w.match.phase != MatchPhase::Kickoff; ++i) m.run(1);
+    REQUIRE(w.match.phase == MatchPhase::Kickoff);
+    REQUIRE(w.match.inputFrozen());
+
+    const auto controlled = [&]() -> entt::entity {
+        for (const entt::entity entity : w.registry.view<CHumanControlled>()) return entity;
+        return entt::null;
+    };
+    const entt::entity before = controlled();
+    REQUIRE((before != entt::null));
+
+    InputFrame frame;
+    frame.held = bit(Button::Switch);
+    w.humanInput[0] = frame;
+    m.run(1);
+    w.humanInput[0] = InputFrame{};
+    m.run(3);
+
+    CHECK((controlled() != before));
+    CHECK((controlled() != entt::null));
+}
+
+TEST_CASE("freezing play still blocks movement and actions") {
+    // Exempting the switch button must not accidentally unfreeze everything else.
+    Match m(/*humans=*/1);
+    World& w = m.world();
+    w.tuning.rules.kickoffCountdownTicks = 120;
+    for (int i = 0; i < 400 && w.match.phase != MatchPhase::Kickoff; ++i) m.run(1);
+    REQUIRE(w.match.phase == MatchPhase::Kickoff);
+
+    entt::entity player = entt::null;
+    for (const entt::entity entity : w.registry.view<CHumanControlled>()) player = entity;
+    REQUIRE((player != entt::null));
+    const Vec3 before = w.registry.get<CTransform>(player).pos;
+
+    InputFrame frame;
+    frame.move = Vec2{1.0f, 0.0f};
+    frame.held = bit(Button::Sprint) | bit(Button::Shoot) | bit(Button::Tackle);
+    for (int i = 0; i < 20 && w.match.phase == MatchPhase::Kickoff; ++i) {
+        w.humanInput[0] = frame;
+        m.run(1);
+    }
+
+    CHECK(distance(before, w.registry.get<CTransform>(player).pos) < 0.2f);
+    CHECK_FALSE(w.registry.all_of<CTackle>(player));
+}
+
 TEST_CASE("a full AI match stays deterministic") {
     const auto runOnce = [](std::uint64_t seed) {
         Simulation sim(seed);

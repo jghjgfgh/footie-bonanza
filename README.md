@@ -70,7 +70,7 @@ player slot; the press-to-join flow lands in Phase 4):
 | Tackle | L | B / circle |
 | Slide tackle | sprint + tackle | RB + B |
 | Use item *(Phase 6)* | E | d-pad down |
-| Switch player *(Phase 4)* | Q | LT |
+| Switch player | Q | LT |
 | Call keeper *(Phase 4)* | R | start |
 | Near fence | F1 | — |
 | Controls panel | F2 | — |

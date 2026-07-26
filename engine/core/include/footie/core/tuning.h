@@ -246,7 +246,7 @@ struct KeeperTuning {
     // close, it denies attacking altogether: at 5.5m the keeper hoovered up every
     // attack and a whole match produced one shot. This has to be a zone you can
     // see and choose to shoot from outside of.
-    float smotherRadius = 2.6f;
+    float smotherRadius = 3.4f;
     // Capped so he is never stranded upfield leaving an open goal.
     float smotherMaxDistance = 7.0f;
     TickCount smotherCooldownTicks = 45;

@@ -233,7 +233,7 @@ void Renderer::drawMatchHud(const World& world) {
     switch (match.phase) {
         case MatchPhase::MatchIntro:        banner = "GET READY"; break;
         case MatchPhase::Kickoff:
-        case MatchPhase::GoldenGoalKickoff: banner = "KICKOFF"; break;
+        case MatchPhase::GoldenGoalKickoff: banner = "KICKOFF  -  Q to pick your player"; break;
         case MatchPhase::GoalScored:
         case MatchPhase::GoalCelebration:   banner = "GOAL!"; break;
         case MatchPhase::HalfTime:          banner = "HALF TIME"; break;
