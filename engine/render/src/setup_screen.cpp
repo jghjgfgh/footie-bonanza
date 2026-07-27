@@ -70,9 +70,12 @@ bool deviceWantsLeave(int deviceId) {
 
 }  // namespace
 
-void SetupScreen::open(InputDevices& devices) {
+void SetupScreen::open(InputDevices& devices, const DifficultyTuning& levels, int difficulty) {
     open_ = true;
     focus_ = 0;
+    // Opens on the level the match would actually use, clamped the same way every
+    // other read of this index is.
+    difficulty_ = std::clamp(difficulty, 0, std::max(0, levels.levelCount - 1));
     devices.refresh();
     refreshSlots(devices);
 }
@@ -94,7 +97,8 @@ void SetupScreen::refreshSlots(const InputDevices& devices) {
     }
 }
 
-SetupScreen::Result SetupScreen::update(InputDevices& devices, MatchSetup& setup) {
+SetupScreen::Result SetupScreen::update(InputDevices& devices, const DifficultyTuning& levels,
+                                        MatchSetup& setup) {
     if (!open_) return Result::Waiting;
 
     // Devices are re-scanned every frame here rather than once a second: this is
@@ -150,7 +154,10 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, MatchSetup& setup
         if (in.down) focus_ = (focus_ + 1) % 2;
         const int step = in.right ? 1 : (in.left ? -1 : 0);
         if (step != 0) {
-            if (focus_ == 0) difficulty_ = std::clamp(difficulty_ + step, -1, 5);
+            if (focus_ == 0) {
+                difficulty_ = std::clamp(difficulty_ + step, 0,
+                                         std::max(0, levels.levelCount - 1));
+            }
             if (focus_ == 1) halfMinutes_ = std::clamp(halfMinutes_ + step, 1, 10);
         }
     }
@@ -176,7 +183,7 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, MatchSetup& setup
     return Result::Waiting;
 }
 
-void SetupScreen::draw(const Typography& type, const InputDevices& devices) const {
+void SetupScreen::draw(const Typography& type, const DifficultyTuning& levels) const {
     if (!open_) return;
 
     const float width = static_cast<float>(GetScreenWidth());
@@ -248,8 +255,12 @@ void SetupScreen::draw(const Typography& type, const InputDevices& devices) cons
     const float settingsY = top + cardHeight + height * 0.06f;
     const float settingSize = 22.0f * scale;
 
-    const char* difficultyText =
-        difficulty_ < 0 ? "default" : TextFormat("level %d", difficulty_ + 1);
+    // The level's own name from tuning/difficulty.lua — "practice", "hard" — rather
+    // than a number or the word "default". "Default" was what this said, which is
+    // both uninformative and the exact string the game prints when difficulty.lua
+    // fails to load: a display choice that looked identical to a real bug.
+    const char* difficultyText = levels.levelCount > 0 ? levels.name(difficulty_)
+                                                       : "no levels loaded";
     const std::string difficultyRow = std::string("AI difficulty      ") + difficultyText;
     const std::string lengthRow = "Half length        " + std::to_string(halfMinutes_) + " min";
 
@@ -269,8 +280,6 @@ void SetupScreen::draw(const Typography& type, const InputDevices& devices) cons
                                        : "nobody has joined — START or F1 plays AI vs AI";
     type.drawCentred(TypeFace::Ui, startHint, height * 0.9f, 18.0f * scale,
                      Color{150, 165, 190, 255});
-
-    (void)devices;
 }
 
 }  // namespace fb

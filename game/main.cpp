@@ -115,7 +115,7 @@ int main(int argc, char** argv) {
     // controller support exists, had no way in (DESIGN.md 3.6).
     fb::SetupScreen setup;
     fb::MatchSetup matchSetup;
-    setup.open(devices);
+    setup.open(devices, sim.world().tuning.difficulty, sim.world().aiDifficulty);
 
     // Juice subscribes on the presentation lane and can never write simulation
     // state — the split that makes it safe to add feel freely (DESIGN.md 5.2).
@@ -149,7 +149,7 @@ int main(int argc, char** argv) {
         // registry alone leaves the previous match's collision bodies standing.
         // Subscriptions survive it, so juice, audio and mods stay attached.
         sim.world().reset(0x5052494b45525321ULL);
-        if (chosen.aiDifficulty >= 0) sim.world().aiDifficulty = chosen.aiDifficulty;
+        sim.world().aiDifficulty = chosen.aiDifficulty;
         if (chosen.halfLengthTicks > 0) {
             sim.world().tuning.rules.halfLengthTicks = chosen.halfLengthTicks;
         }
@@ -190,12 +190,13 @@ int main(int argc, char** argv) {
         // opens it is not also delivered to the pitch.
         // Setup owns the frame while it is up: no ticks, no pause menu, no HUD.
         if (setup.isOpen()) {
-            const fb::SetupScreen::Result result = setup.update(devices, matchSetup);
+            const fb::SetupScreen::Result result =
+                setup.update(devices, sim.world().tuning.difficulty, matchSetup);
             if (result == fb::SetupScreen::Result::Quit) break;
             if (result == fb::SetupScreen::Result::Start) startMatch(matchSetup);
 
             BeginDrawing();
-            setup.draw(renderer.type(), devices);
+            setup.draw(renderer.type(), sim.world().tuning.difficulty);
             EndDrawing();
 
             ++frame;
@@ -229,7 +230,7 @@ int main(int argc, char** argv) {
 
             if (action == fb::MenuAction::RestartMatch) {
                 menu.close();
-                setup.open(devices);
+                setup.open(devices, sim.world().tuning.difficulty, sim.world().aiDifficulty);
                 continue;
             }
             if (action == fb::MenuAction::Quit) break;

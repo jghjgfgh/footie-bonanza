@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "footie/core/tuning.h"
 #include "footie/render/input_devices.h"
 #include "footie/render/typography.h"
 #include "footie/sim/input.h"
@@ -25,7 +26,7 @@ namespace fb {
 // What the setup screen hands back to the host when it is done.
 struct MatchSetup {
     int humanSlots = 0;
-    int aiDifficulty = -1;      // -1 leaves whatever the world already has
+    int aiDifficulty = 0;
     TickCount halfLengthTicks = 0;  // 0 leaves the tuned value alone
 };
 
@@ -33,14 +34,16 @@ class SetupScreen {
 public:
     enum class Result { Waiting, Start, Quit };
 
-    void open(InputDevices& devices);
+    // `difficulty` is the level the world is currently on, so the screen opens
+    // showing what you would get by pressing start.
+    void open(InputDevices& devices, const DifficultyTuning& levels, int difficulty);
     bool isOpen() const { return open_; }
     void close() { open_ = false; }
 
     // Polls devices, handles joining, leaving and team changes. Returns Start when
     // the players have said they are ready.
-    Result update(InputDevices& devices, MatchSetup& setup);
-    void draw(const Typography& type, const InputDevices& devices) const;
+    Result update(InputDevices& devices, const DifficultyTuning& levels, MatchSetup& setup);
+    void draw(const Typography& type, const DifficultyTuning& levels) const;
 
 private:
     struct SlotView {
@@ -60,7 +63,7 @@ private:
     // slot 0 — someone has to own the match settings, and the first player in is
     // the least surprising answer.
     int focus_ = 0;
-    int difficulty_ = -1;
+    int difficulty_ = 0;
     int halfMinutes_ = 3;
     float repeatCooldown_ = 0.0f;
 };
