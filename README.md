@@ -103,6 +103,12 @@ over looks like falling over rather than teleporting. Delete the asset and the g
 did. Skeleton conversion is `gltf2ozz --file=test_human.glb`, run by hand — see
 `tools/spikes/ozz_raylib/README.md`.
 
+**Feel** — shake, flashes, slow-motion depths, particle counts — lives in
+`tuning/juice.lua` and hot-reloads like every other table. Tackles kick up dust,
+fence slams throw sparks back off the wall they hit, and a goal rains confetti in
+both team colours. Particles are pooled and presentation-only: two machines watching
+the same match are allowed to see different sparks.
+
 **Sound.** There are no audio assets yet, so the bank is synthesised at startup —
 shaped tones and noise bursts, obvious placeholders, but real audio at the right
 moment, which is what tells you whether a hit landed. A machine with no audio device

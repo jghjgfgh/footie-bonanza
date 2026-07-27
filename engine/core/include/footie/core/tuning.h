@@ -400,6 +400,50 @@ struct AIDifficulty {
 //
 // Fixed-capacity and trivially copyable so it stays snapshottable like every
 // other tuning table; names are inline char arrays for the same reason.
+// Feel, as data (DESIGN.md 5.2). Everything here is presentation-side — shake,
+// flashes, slow-motion depths, particle counts — so none of it can change a match,
+// and all of it is worth iterating on at the same speed as ball feel. It was
+// hardcoded in the renderer while every other number in the game was hot-reloadable
+// Lua, which is exactly backwards for the numbers you tune by eye.
+struct JuiceTuning {
+    // Screen shake, as trauma: added on impact, squared when applied, decayed
+    // continuously. Squaring is what makes a small knock subtle and a big one
+    // violent from the same knob.
+    float traumaTackle = 0.35f;
+    float traumaKnockdown = 0.25f;
+    float traumaFenceSlam = 0.8f;
+    float traumaGoal = 1.0f;
+    float traumaSave = 0.3f;
+    float traumaDecayPerSecond = 1.6f;
+    float shakeMaxOffset = 0.55f;   // metres of camera displacement at full trauma
+
+    // Slow motion, in real seconds and depth. Outer loop only.
+    float superSlowMoSeconds = 1.1f;
+    float superSlowMoScale = 0.25f;
+    float perfectShotSlowMoSeconds = 0.45f;
+    float perfectShotSlowMoScale = 0.4f;
+    float chargedShotSlowMoSeconds = 0.3f;
+    float chargedShotSlowMoScale = 0.55f;
+    float goalSlowMoSeconds = 0.5f;
+    float goalSlowMoScale = 0.45f;
+
+    float goalFlashSeconds = 0.35f;
+    float hitstopFlashSeconds = 0.06f;
+
+    // Particles. Counts are per event; a burst is short-lived by design, since a
+    // pitch littered with three seconds of debris reads as a bug.
+    int dustPerTackle = 14;
+    int sparksPerFenceSlam = 26;
+    int confettiPerGoal = 90;
+    int dustPerSlide = 20;
+    float particleGravity = -14.0f;
+    float particleDragPerSecond = 1.8f;
+    float dustLifeSeconds = 0.5f;
+    float sparkLifeSeconds = 0.7f;
+    float confettiLifeSeconds = 2.2f;
+    int maxParticles = 1200;
+};
+
 struct DifficultyTuning {
     static constexpr int kMaxLevels = 6;
     static constexpr int kNameLength = 16;
@@ -422,6 +466,7 @@ struct DifficultyTuning {
 
 struct TuningTables {
     MovementTuning movement;
+    JuiceTuning juice;
     BallTuning ball;
     CombatTuning combat;
     RulesTuning rules;

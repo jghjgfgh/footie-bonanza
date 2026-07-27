@@ -285,6 +285,27 @@ TEST_CASE("the shipped difficulty levels run from harmless to the developed-agai
     }
 }
 
+TEST_CASE("juice tuning parses, and is presentation-only by construction") {
+    // Worth pinning: nothing in this table may ever be read by a system in
+    // engine/sim. It lives in TuningTables because that is how tuning reaches the
+    // renderer, not because the tick has any business with it.
+    TempTuningDir dir;
+    dir.write("juice.lua", R"LUA(
+return {
+    trauma_goal = 0.5,
+    confetti_per_goal = 7,
+    particle_gravity = -3.5,
+})LUA");
+
+    TuningStore store;
+    REQUIRE(store.loadAll(dir.str()));
+    CHECK(store.tables().juice.traumaGoal == doctest::Approx(0.5f));
+    CHECK(store.tables().juice.confettiPerGoal == 7);
+    CHECK(store.tables().juice.particleGravity == doctest::Approx(-3.5f));
+    // Untouched values keep their defaults, like every other table.
+    CHECK(store.tables().juice.traumaFenceSlam == doctest::Approx(JuiceTuning{}.traumaFenceSlam));
+}
+
 TEST_CASE("the shipped tuning files parse") {
     // Guards against a typo in the real tuning/ tables reaching a build.
     const fs::path repoTuning = fs::path(FOOTIE_SOURCE_DIR) / "tuning";

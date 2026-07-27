@@ -218,6 +218,47 @@ void readSuper(lua_State* L, SuperTuning& t) {
     readTicks(L, "team_cooldown_ticks", t.teamCooldownTicks);
 }
 
+// Counts, as integers. Everything else in the tables is a float or a tick count,
+// so this is the one place that needs it.
+void readInt(lua_State* L, const char* key, int& out) {
+    lua_getfield(L, -1, key);
+    if (lua_isnumber(L, -1)) out = static_cast<int>(lua_tointeger(L, -1));
+    lua_pop(L, 1);
+}
+
+void readJuice(lua_State* L, JuiceTuning& t) {
+    readFloat(L, "trauma_tackle", t.traumaTackle);
+    readFloat(L, "trauma_knockdown", t.traumaKnockdown);
+    readFloat(L, "trauma_fence_slam", t.traumaFenceSlam);
+    readFloat(L, "trauma_goal", t.traumaGoal);
+    readFloat(L, "trauma_save", t.traumaSave);
+    readFloat(L, "trauma_decay_per_second", t.traumaDecayPerSecond);
+    readFloat(L, "shake_max_offset", t.shakeMaxOffset);
+
+    readFloat(L, "super_slow_mo_seconds", t.superSlowMoSeconds);
+    readFloat(L, "super_slow_mo_scale", t.superSlowMoScale);
+    readFloat(L, "perfect_shot_slow_mo_seconds", t.perfectShotSlowMoSeconds);
+    readFloat(L, "perfect_shot_slow_mo_scale", t.perfectShotSlowMoScale);
+    readFloat(L, "charged_shot_slow_mo_seconds", t.chargedShotSlowMoSeconds);
+    readFloat(L, "charged_shot_slow_mo_scale", t.chargedShotSlowMoScale);
+    readFloat(L, "goal_slow_mo_seconds", t.goalSlowMoSeconds);
+    readFloat(L, "goal_slow_mo_scale", t.goalSlowMoScale);
+
+    readFloat(L, "goal_flash_seconds", t.goalFlashSeconds);
+    readFloat(L, "hitstop_flash_seconds", t.hitstopFlashSeconds);
+
+    readInt(L, "dust_per_tackle", t.dustPerTackle);
+    readInt(L, "sparks_per_fence_slam", t.sparksPerFenceSlam);
+    readInt(L, "confetti_per_goal", t.confettiPerGoal);
+    readInt(L, "dust_per_slide", t.dustPerSlide);
+    readFloat(L, "particle_gravity", t.particleGravity);
+    readFloat(L, "particle_drag_per_second", t.particleDragPerSecond);
+    readFloat(L, "dust_life_seconds", t.dustLifeSeconds);
+    readFloat(L, "spark_life_seconds", t.sparkLifeSeconds);
+    readFloat(L, "confetti_life_seconds", t.confettiLifeSeconds);
+    readInt(L, "max_particles", t.maxParticles);
+}
+
 void readDifficultyLevel(lua_State* L, AIDifficulty& t) {
     readFloat(L, "chase_nearest", t.chaseNearest);
     readFloat(L, "chase_second", t.chaseSecond);
@@ -326,6 +367,8 @@ bool TuningStore::loadFile(const std::string& path) {
         readCamera(L, staged.camera);
     } else if (filename == "super.lua") {
         readSuper(L, staged.super);
+    } else if (filename == "juice.lua") {
+        readJuice(L, staged.juice);
     } else if (filename == "difficulty.lua") {
         readDifficulty(L, staged.difficulty);
     } else {
@@ -421,6 +464,7 @@ bool TuningStore::pollForChanges() {
 std::uint64_t TuningStore::contentHash() const {
     StateHasher h;
     h.bytes(&tables_.movement, sizeof(tables_.movement));
+    h.bytes(&tables_.juice, sizeof(tables_.juice));
     h.bytes(&tables_.ball, sizeof(tables_.ball));
     h.bytes(&tables_.combat, sizeof(tables_.combat));
     h.bytes(&tables_.rules, sizeof(tables_.rules));

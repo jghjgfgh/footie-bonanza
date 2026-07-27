@@ -74,74 +74,97 @@ double Renderer::timeScale() const {
 void Renderer::subscribeJuice(World& world) {
     // Presentation lane only. The simulation has already decided what happened;
     // this decides how it feels, and cannot alter the outcome.
-    world.bus.subscribePresentation<OnTackle>([this](const OnTackle& e) {
-        if (e.hit) trauma_ = std::min(1.0f, trauma_ + 0.35f);
+    //
+    // Every number comes from world.tuning.juice, read when the event arrives
+    // rather than captured now, so editing tuning/juice.lua mid-match changes the
+    // next tackle — which was the whole reason for moving them out of here.
+    World* w = &world;
+
+    world.bus.subscribePresentation<OnTackle>([this, w](const OnTackle& e) {
+        if (!e.hit) return;
+        const JuiceTuning& j = w->tuning.juice;
+        trauma_ = std::min(1.0f, trauma_ + j.traumaTackle);
+
+        const entt::entity victim = World::fromId(e.victim);
+        if (!w->registry.valid(victim)) return;
+        const Vec3 at = w->registry.get<CTransform>(victim).pos;
+
+        // Dust thrown away from the tackler, so a challenge has a direction.
+        Vec3 away{0.0f, 1.0f, 0.0f};
+        const entt::entity tackler = World::fromId(e.tackler);
+        if (w->registry.valid(tackler)) {
+            const Vec3 delta = at - w->registry.get<CTransform>(tackler).pos;
+            away = Vec3{delta.x, 1.2f, delta.z};
+        }
+        particles_.burst(ParticleKind::Dust, Vec3{at.x, 0.1f, at.z},
+                         e.kind == TackleKind::Slide ? j.dustPerSlide : j.dustPerTackle, j, away);
     });
-    world.bus.subscribePresentation<OnKnockdown>([this](const OnKnockdown&) {
-        trauma_ = std::min(1.0f, trauma_ + 0.25f);
+    world.bus.subscribePresentation<OnKnockdown>([this, w](const OnKnockdown& e) {
+        const JuiceTuning& j = w->tuning.juice;
+        trauma_ = std::min(1.0f, trauma_ + j.traumaKnockdown);
+
+        const entt::entity victim = World::fromId(e.victim);
+        if (!w->registry.valid(victim)) return;
+        const Vec3 at = w->registry.get<CTransform>(victim).pos;
+        particles_.burst(ParticleKind::Dust, Vec3{at.x, 0.1f, at.z}, j.dustPerTackle / 2, j);
     });
-    world.bus.subscribePresentation<OnFenceSlam>([this](const OnFenceSlam&) {
-        // The biggest hit in the game gets the biggest shake.
-        trauma_ = std::min(1.0f, trauma_ + 0.8f);
+    world.bus.subscribePresentation<OnFenceSlam>([this, w](const OnFenceSlam& e) {
+        // The biggest hit in the game gets the biggest shake, and the only sparks.
+        const JuiceTuning& j = w->tuning.juice;
+        trauma_ = std::min(1.0f, trauma_ + j.traumaFenceSlam);
+
+        const entt::entity victim = World::fromId(e.victim);
+        if (!w->registry.valid(victim)) return;
+        const Vec3 at = w->registry.get<CTransform>(victim).pos;
+
+        // Sparks come back off whichever wall they hit, which is the nearer one.
+        const Vec3 half = w->arena.halfExtents;
+        Vec3 inward{0.0f, 0.6f, 0.0f};
+        if (std::abs(std::abs(at.x) - half.x) < std::abs(std::abs(at.z) - half.z)) {
+            inward.x = at.x > 0.0f ? -1.0f : 1.0f;
+        } else {
+            inward.z = at.z > 0.0f ? -1.0f : 1.0f;
+        }
+        particles_.burst(ParticleKind::Spark, Vec3{at.x, 1.0f, at.z}, j.sparksPerFenceSlam, j,
+                         inward);
     });
     // Slow motion on the shots that are meant to feel like events. Deliberately
     // not on ordinary passes or taps, or it stops reading as emphasis.
-    world.bus.subscribePresentation<OnShot>([this](const OnShot& e) {
+    world.bus.subscribePresentation<OnShot>([this, w](const OnShot& e) {
+        const JuiceTuning& j = w->tuning.juice;
         if (e.kind == ShotKind::Super) {
-            slowMoRemaining_ = 1.1f;
-            slowMoScale_ = 0.25f;
+            slowMoRemaining_ = j.superSlowMoSeconds;
+            slowMoScale_ = j.superSlowMoScale;
         } else if (e.kind == ShotKind::OneTimer && e.perfect) {
-            slowMoRemaining_ = 0.45f;
-            slowMoScale_ = 0.4f;
+            slowMoRemaining_ = j.perfectShotSlowMoSeconds;
+            slowMoScale_ = j.perfectShotSlowMoScale;
         } else if (e.kind == ShotKind::Charged && e.charge > 0.75f) {
-            slowMoRemaining_ = 0.3f;
-            slowMoScale_ = 0.55f;
+            slowMoRemaining_ = j.chargedShotSlowMoSeconds;
+            slowMoScale_ = j.chargedShotSlowMoScale;
         }
     });
-    // The Super Strike meter is *observed* through events rather than polled.
-    // sysCharState removes CSuperMeter on the same tick as the second click, so a
-    // renderer that only polled the component would never see a completed meter —
-    // the click that mattered most would be the one it could not draw.
-    world.bus.subscribePresentation<OnSuperStrikeStart>([this](const OnSuperStrikeStart&) {
-        superView_ = SuperMeterView{};
-        superView_.valid = true;
-        superView_.holdRemaining = 1.0f;
-    });
-    world.bus.subscribePresentation<OnSuperStrikeMeter>([this](const OnSuperStrikeMeter& e) {
-        const int index = e.orbCount >= 2 ? 1 : 0;
-        superView_.valid = true;
-        superView_.clicks = e.orbCount > 2 ? 2 : e.orbCount;
-        superView_.clickAt[index] = e.cursor;
-        superView_.accuracy[index] = e.accuracy;
-        superView_.grades[index] = static_cast<std::uint8_t>(e.cursorResult);
-        superView_.flashRemaining = 0.45f;
-        superView_.holdRemaining = 1.0f;
-        // A perfect click is worth feeling, not just seeing.
-        if (e.cursorResult == SuperMeterResult::Perfect) {
-            flashRemaining_ = 0.12f;
-            flashR_ = 255; flashG_ = 235; flashB_ = 150;
-        }
-    });
-    world.bus.subscribePresentation<OnShot>([this](const OnShot& e) {
-        if (e.kind == ShotKind::Super) superView_.fired = true;
-    });
-    world.bus.subscribePresentation<OnGoal>([this](const OnGoal&) {
-        trauma_ = 1.0f;
-        flashRemaining_ = 0.35f;
+    world.bus.subscribePresentation<OnGoal>([this, w](const OnGoal&) {
+        const JuiceTuning& j = w->tuning.juice;
+        trauma_ = j.traumaGoal;
+        flashRemaining_ = j.goalFlashSeconds;
         flashR_ = 255; flashG_ = 240; flashB_ = 190;
         // A goal ends the phase anyway, so the dip is pure punctuation.
-        slowMoRemaining_ = 0.5f;
-        slowMoScale_ = 0.45f;
+        slowMoRemaining_ = j.goalSlowMoSeconds;
+        slowMoScale_ = j.goalSlowMoScale;
+
+        // Confetti over the pitch, falling. Bursting it at the goalmouths put it
+        // at the edges of a camera that frames the play, where nobody saw it.
+        particles_.burst(ParticleKind::Confetti, Vec3{0.0f, 7.0f, 0.0f}, j.confettiPerGoal, j);
     });
-    world.bus.subscribePresentation<OnSave>([this](const OnSave&) {
-        trauma_ = std::min(1.0f, trauma_ + 0.3f);
+    world.bus.subscribePresentation<OnSave>([this, w](const OnSave&) {
+        trauma_ = std::min(1.0f, trauma_ + w->tuning.juice.traumaSave);
     });
-    world.bus.subscribePresentation<OnParry>([this](const OnParry&) {
-        trauma_ = std::min(1.0f, trauma_ + 0.35f);
+    world.bus.subscribePresentation<OnParry>([this, w](const OnParry&) {
+        trauma_ = std::min(1.0f, trauma_ + w->tuning.juice.traumaSave);
     });
-    world.bus.subscribePresentation<OnHitstop>([this](const OnHitstop&) {
+    world.bus.subscribePresentation<OnHitstop>([this, w](const OnHitstop&) {
         // Paired with the sim-side freeze so the two land together.
-        flashRemaining_ = 0.06f;
+        flashRemaining_ = w->tuning.juice.hitstopFlashSeconds;
         flashR_ = 255; flashG_ = 255; flashB_ = 255;
     });
     world.bus.subscribePresentation<OnOffBallTackle>([this](const OnOffBallTackle& e) {
@@ -821,7 +844,8 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
                         static_cast<double>(slowMoRemaining_)),
              Color{255, 210, 120, 255});
     }
-    line(TextFormat("tuning reloads %d", stats.tuningReloads));
+    line(TextFormat("tuning reloads %d   particles %d", stats.tuningReloads,
+                    particles_.liveCount()));
     line(TextFormat("F1 fence [%s]  F2 controls [%s]  F3 debug",
                     showNearFence_ ? "on" : "off", showControls_ ? "on" : "off"),
          Color{150, 200, 255, 255});
@@ -1061,12 +1085,11 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
     const CameraTuning& ct = world.tuning.camera;
     const float pitchRad = ct.pitchDegrees * (kPi / 180.0f);
 
-    // Trauma decays in real time rather than per tick: it is presentation, so
-    // slow-motion should stretch it like everything else visual.
     // Decayed in real time rather than per tick: these are presentation, so slow
     // motion should stretch them like everything else visual.
+    const JuiceTuning& juice = world.tuning.juice;
     const float realDt = GetFrameTime();
-    trauma_ = std::max(0.0f, trauma_ - realDt * 1.6f);
+    trauma_ = std::max(0.0f, trauma_ - realDt * juice.traumaDecayPerSecond);
     slowMoRemaining_ = std::max(0.0f, slowMoRemaining_ - realDt);
     flashRemaining_ = std::max(0.0f, flashRemaining_ - realDt);
     const float shake = trauma_ * trauma_;
@@ -1203,7 +1226,7 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
         // Deterministic-looking wobble from the frame clock; presentation-only,
         // so it deliberately does not draw from the simulation's RNG.
         const float t = static_cast<float>(GetTime());
-        const float amplitude = shake * 0.9f;
+        const float amplitude = shake * juice.shakeMaxOffset;
         cam.position.x += std::sin(t * 47.0f) * amplitude;
         cam.position.y += std::sin(t * 61.0f) * amplitude * 0.6f;
     }
@@ -1219,6 +1242,11 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
     BeginMode3D(cam);
     drawArena(world.arena);
     drawEntities(world, alpha);
+
+    // After the characters, so debris sits in front of them rather than being
+    // hidden inside a body, and before the HUD, which is 2D and comes later.
+    particles_.update(realDt, juice);
+    particles_.draw();
     drawBallDebug(world);
     EndMode3D();
 

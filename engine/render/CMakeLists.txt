@@ -8,6 +8,7 @@ add_library(footie_render STATIC
     src/renderer.cpp
     src/typography.cpp
     src/menu.cpp
+    src/particles.cpp
     src/input_devices.cpp
 )
 

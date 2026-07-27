@@ -13,6 +13,7 @@
 
 #include "footie/anim/skinned_model.h"
 #include "footie/render/menu.h"
+#include "footie/render/particles.h"
 #include "footie/render/typography.h"
 #include <vector>
 
@@ -125,6 +126,10 @@ private:
     // knocks subtle and big ones violent, and accumulating means overlapping
     // events compose instead of one cancelling the other (DESIGN.md 5.2).
     float trauma_ = 0.0f;
+
+    // Debris. Presentation-only, and fed from the same drained event queue as the
+    // rest of the juice.
+    ParticleSystem particles_;
 
     // The Super Strike meter, mirrored presentation-side.
     //

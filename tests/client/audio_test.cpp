@@ -18,6 +18,7 @@
 
 #include "footie/audio/audio.h"
 #include "footie/render/input_devices.h"
+#include "footie/render/particles.h"
 #include "footie/sim/scenario.h"
 #include "footie/sim/simulation.h"
 
@@ -170,4 +171,36 @@ TEST_CASE("resetting to defaults really does") {
     bindings.resetToDefaults();
     CHECK(bindings.keys[buttonIndex(Button::Pass)] == KEY_J);
     CHECK(bindings.pads[buttonIndex(Button::Pass)] == GAMEPAD_BUTTON_RIGHT_FACE_LEFT);
+}
+
+// --- particles -------------------------------------------------------------------
+// Drawing needs a GL context, but the parts worth testing do not: whether debris
+// expires, and whether the pool holds when something asks for far too much.
+
+TEST_CASE("particles expire, and the pool refuses to grow") {
+    JuiceTuning juice;
+    juice.maxParticles = 50;
+    juice.dustLifeSeconds = 0.2f;
+
+    ParticleSystem particles;
+    particles.burst(ParticleKind::Dust, Vec3{0.0f, 1.0f, 0.0f}, 20, juice);
+    CHECK(particles.liveCount() == 20);
+
+    // Well past the pool size: the oldest are overwritten rather than the vector
+    // growing, because a frame that wants a thousand sparks is a bug and a slow
+    // leak is the worse failure.
+    particles.burst(ParticleKind::Dust, Vec3{0.0f, 1.0f, 0.0f}, 500, juice);
+    CHECK(particles.liveCount() <= juice.maxParticles);
+
+    // Lives are jittered around the tuned value, so run well past the longest.
+    for (int frame = 0; frame < 120; ++frame) particles.update(1.0f / 60.0f, juice);
+    CHECK(particles.liveCount() == 0);
+}
+
+TEST_CASE("a burst of nothing is nothing") {
+    JuiceTuning juice;
+    ParticleSystem particles;
+    particles.burst(ParticleKind::Confetti, Vec3{}, 0, juice);
+    particles.burst(ParticleKind::Spark, Vec3{}, -5, juice);
+    CHECK(particles.liveCount() == 0);
 }
