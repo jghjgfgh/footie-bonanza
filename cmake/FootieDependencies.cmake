@@ -174,6 +174,36 @@ else()
     add_library(footie::lua ALIAS footie_lua)
 endif()
 
+# --- sol2 -----------------------------------------------------------------------
+# The C++ binding layer for the modding API (DESIGN.md 6.4). Two headers from the
+# release, not a clone: sol2 ships a single-header amalgamation precisely so it can
+# be vendored this way.
+#
+# Lua above is compiled as C, which is what sol2 expects by default — it includes
+# the Lua headers with C linkage unless told otherwise.
+find_package(sol2 CONFIG QUIET)
+if(NOT sol2_FOUND)
+    footie_fetch_header(footie_sol2
+        "https://github.com/ThePhD/sol2/releases/download/v3.3.0/sol.hpp"
+        "e095a961a5189863745e6c101124fce944af991f3d4726a1e82c5b4a885a187f"
+        "sol/sol.hpp")
+    footie_fetch_header(footie_sol2_forward
+        "https://github.com/ThePhD/sol2/releases/download/v3.3.0/forward.hpp"
+        "8fc34d74e9b4b8baa381f5e6ab7b6f6b44114cd355c718505495943ff6b85740"
+        "sol/forward.hpp")
+    target_link_libraries(footie_sol2 INTERFACE footie_sol2_forward footie::lua)
+    # sol.hpp includes <sol/config.hpp>, which the single-header distribution
+    # deliberately leaves to the consumer: it is where SOL_* switches go. We take
+    # the defaults, so an empty file is the whole configuration.
+    file(WRITE "${CMAKE_BINARY_DIR}/_headers/sol/config.hpp"
+         "#pragma once\n// Intentionally empty: sol2 defaults (see FootieDependencies.cmake).\n")
+    add_library(sol2::sol2 ALIAS footie_sol2)
+else()
+    # vcpkg's sol2 does not pull Lua in by itself.
+    add_library(footie_sol2 INTERFACE)
+    target_link_libraries(footie_sol2 INTERFACE sol2 footie::lua)
+endif()
+
 # --- doctest (tests only) --------------------------------------------------------
 if(FOOTIE_BUILD_TESTS)
     find_package(doctest CONFIG QUIET)

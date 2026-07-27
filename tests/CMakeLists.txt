@@ -24,10 +24,11 @@ add_executable(footie_tests
     unit/rules_test.cpp
     unit/keeper_ai_test.cpp
     unit/super_strike_test.cpp
+    modapi/mod_api_test.cpp
 )
 
 target_link_libraries(footie_tests
-    PRIVATE footie_sim doctest::doctest footie_common_flags
+    PRIVATE footie_sim footie_script doctest::doctest footie_common_flags
 )
 
 # Lets the tuning test parse the tuning/ files this repository actually ships,

@@ -1,0 +1,80 @@
+#pragma once
+
+// Host-internal view of a loaded mod. Not part of the public header, because
+// nothing outside engine/script should be able to reach into a mod's VM.
+
+#include <sol/sol.hpp>
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "footie/core/event_catalog.h"
+#include "footie/core/rng.h"
+#include "footie/core/time.h"
+#include "footie/script/lua_vm.h"
+#include "footie/script/mod_manifest.h"
+
+namespace fb {
+
+class World;
+
+// Everything a mod has registered, so unloading it is walking one list rather
+// than remembering every subsystem it might have touched (DESIGN.md 6.7).
+struct ModLedger {
+    // Event subscriptions, bucketed by catalog index and kept in registration
+    // order — the order handlers run in has to be decidable, not hash-ordered.
+    struct Subscription {
+        std::uint64_t id = 0;
+        std::size_t eventIndex = 0;
+        sol::protected_function handler;
+    };
+    std::vector<Subscription> subscriptions;
+
+    struct Timer {
+        std::uint64_t id = 0;
+        Tick dueTick = 0;
+        TickCount interval = 0;  // 0 = one-shot
+        sol::protected_function handler;
+    };
+    std::vector<Timer> timers;
+
+    // Entities this mod spawned. Despawned on unload, which is what makes a mod
+    // deletable mid-match without leaving props on the pitch.
+    std::vector<EntityId> entities;
+
+    // Content ids registered by this mod, in registration order.
+    std::vector<ContentId> content;
+
+    void clear() {
+        subscriptions.clear();
+        timers.clear();
+        entities.clear();
+        content.clear();
+    }
+};
+
+struct Mod {
+    ModManifest manifest;
+    LuaVm vm;
+    ModLedger ledger;
+
+    // Per-mod RNG substream. Seeded from the match seed and the mod id, so adding
+    // or removing a mod cannot shift the numbers any other mod sees.
+    Pcg32 rng;
+
+    // Suspension and strikes (DESIGN.md 6.6).
+    bool disabled = false;         // stopped until someone re-enables it
+    Tick suspendedUntil = 0;
+    int strikes = 0;
+    Tick firstStrikeTick = 0;
+    std::string lastError;
+
+    // Script mtimes, for hot reload.
+    std::map<std::string, std::int64_t> scriptTimes;
+
+    bool runnable(Tick tick) const { return !disabled && tick >= suspendedUntil; }
+};
+
+}  // namespace fb

@@ -24,6 +24,7 @@
 #include "footie/sim/components.h"
 #include "footie/sim/input.h"
 #include "footie/sim/jolt_world.h"
+#include "footie/sim/mod_host.h"
 #include "footie/sim/rules.h"
 
 namespace fb {
@@ -106,6 +107,11 @@ public:
     // Physics. Created on demand so a test that only needs component logic does
     // not pay for a Jolt world.
     std::unique_ptr<JoltWorld> physics;
+
+    // The modding layer, if one is running. Non-owning and usually null: the
+    // simulation is complete without it, and every test that does not care about
+    // mods pays nothing for them (DESIGN.md 6.4).
+    IModHost* mods = nullptr;
 
     // Tuning is an input to the simulation, not part of its state: the host
     // copies the loaded tables in, and Phase 8's parity handshake makes sure

@@ -37,7 +37,12 @@ void sysJoltStep(World& w) {
     if (w.physics) w.physics->step();
 }
 void sysItemsHazards(World&) {}     // Phase 6
-void sysScriptTick(World&) {}       // Phase 6
+void sysScriptTick(World& w) {
+    // Mod timers and per-tick callbacks, at a fixed point in the order so they
+    // land identically every run. Everything else a mod does arrives through the
+    // event bus (DESIGN.md 6.4).
+    if (w.mods) w.mods->tick(w);
+}
 
 void sysStatus(World& w) {
     // Every countdown lives here, so "how long does this last" has exactly one

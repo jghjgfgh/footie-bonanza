@@ -45,6 +45,7 @@ enable_testing()
 
 add_subdirectory(engine/core)
 add_subdirectory(engine/sim)
+add_subdirectory(engine/script)
 add_subdirectory(headless)
 
 if(FOOTIE_BUILD_CLIENT)
