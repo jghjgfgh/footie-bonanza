@@ -66,6 +66,14 @@ struct RenderStats {
     int simTicksThisFrame = 0;
     bool clamped = false;
     int tuningReloads = 0;
+
+    // Online status, drawn as a connection indicator. Empty means a local match and
+    // nothing is drawn at all — a permanent "offline" badge on a couch game is
+    // noise. `netStalling` is the state the design insists on making visible: the
+    // simulation waiting for input rather than mispredicting further, which without
+    // an indicator reads as the game having frozen (DESIGN.md 3.7).
+    std::string netText;
+    bool netStalling = false;
 };
 
 class Renderer {
@@ -120,6 +128,7 @@ private:
     void drawDebugOverlay(const World& world, const RenderStats& stats);
     void drawBallDebug(const World& world);
     void drawMatchHud(const World& world);
+    void drawNetworkStatus(const RenderStats& stats);
     void drawSuperMeter(const World& world);
 
     // Trauma-based shake: accumulate, square it, decay. Squaring makes small

@@ -200,6 +200,12 @@ bool Renderer::init(int width, int height, const char* title) {
 
 void Renderer::shutdown() {
     if (!initialised_) return;
+    // Everything GPU-side goes first, while there is still a context. Anything
+    // released after CloseWindow is released into nothing, and raylib's unload
+    // calls do not check.
+    type_.unload();
+    characterModel_.unload();
+    particles_.clear();
     CloseWindow();
     initialised_ = false;
 }
@@ -1269,12 +1275,35 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
     RenderStats withCount = stats;
     withCount.entitiesDrawn = static_cast<int>(interpolated_.size());
     drawDebugOverlay(world, withCount);
+    drawNetworkStatus(withCount);
 
     // Last, so it covers the HUD as well as the pitch, and inside this frame
     // rather than a second one.
     if (menu_) menu_->draw(type_);
 
     EndDrawing();
+}
+
+void Renderer::drawNetworkStatus(const RenderStats& stats) {
+    if (stats.netText.empty()) return;
+
+    const float scale = static_cast<float>(GetScreenHeight()) / 720.0f;
+    const float size = 20.0f * scale;
+    const Vector2 extent = type_.measure(TypeFace::Ui, stats.netText.c_str(), size);
+    const float pad = 10.0f * scale;
+    const float x = static_cast<float>(GetScreenWidth()) - extent.x - pad * 2.0f - 12.0f * scale;
+    const float y = 12.0f * scale;
+
+    // Amber while waiting on the network, so a stall reads as "the connection",
+    // not as the game having locked up. Everything else about a stall is invisible
+    // by design: the simulation simply does not advance.
+    const Color background = stats.netStalling ? Color{120, 70, 20, 200} : Color{20, 26, 38, 170};
+    const Color foreground = stats.netStalling ? Color{255, 205, 130, 255}
+                                               : Color{175, 195, 220, 255};
+    DrawRectangleRounded(Rectangle{x, y, extent.x + pad * 2.0f, extent.y + pad}, 0.35f, 6,
+                         background);
+    type_.draw(TypeFace::Ui, stats.netText.c_str(), Vector2{x + pad, y + pad * 0.4f}, size,
+               foreground);
 }
 
 }  // namespace fb

@@ -59,6 +59,10 @@ public:
     SkinnedModel();
     ~SkinnedModel();
 
+    // Releases the GPU-side mesh and shader. Must be called while the graphics
+    // context still exists — see the destructor.
+    void unload();
+
     SkinnedModel(const SkinnedModel&) = delete;
     SkinnedModel& operator=(const SkinnedModel&) = delete;
 

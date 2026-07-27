@@ -1,7 +1,7 @@
 add_executable(footie_game main.cpp)
 
 target_link_libraries(footie_game
-    PRIVATE footie_render footie_audio footie_script footie_common_flags
+    PRIVATE footie_render footie_audio footie_script footie_net footie_common_flags
 )
 
 # Development builds read tuning straight from the source tree so edits are

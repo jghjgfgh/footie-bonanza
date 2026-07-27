@@ -74,6 +74,7 @@ add_executable(footie_netsim_tests
     netsim/netsim_test.cpp
     netsim/session_test.cpp
     netsim/protocol_test.cpp
+    netsim/enet_test.cpp
 )
 target_link_libraries(footie_netsim_tests
     PRIVATE footie_net footie_sim doctest::doctest footie_common_flags

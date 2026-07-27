@@ -233,11 +233,23 @@ struct SkinnedModel::Impl {
 
 SkinnedModel::SkinnedModel() : impl_(std::make_unique<Impl>()) {}
 
+void SkinnedModel::unload() {
+    if (!impl_->uploaded) return;
+    UnloadMesh(impl_->mesh);
+    UnloadShader(impl_->shader);
+    impl_->uploaded = false;
+}
+
 SkinnedModel::~SkinnedModel() {
+    // Deliberately not unloading here. These are GL calls, and by the time a
+    // destructor at the end of main runs, the window — and the context — is gone;
+    // the game segfaulted on exit for exactly that reason, after a clean shutdown
+    // and a cheerful "Window closed successfully" in the log. Renderer::shutdown
+    // releases this while there is still a context to release it into, and the
+    // `uploaded` flag makes doing so twice harmless.
     if (impl_->uploaded) {
-        UnloadMesh(impl_->mesh);
-        UnloadShader(impl_->shader);
-        impl_->uploaded = false;
+        logWarn("anim: skinned model still uploaded at teardown — "
+                "Renderer::shutdown was not called");
     }
 }
 

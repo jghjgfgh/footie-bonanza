@@ -6,6 +6,7 @@
 // simulation time meet.
 
 #include <algorithm>
+#include <span>
 #include <filesystem>
 #include <cstdio>
 #include <cstdlib>
@@ -22,6 +23,8 @@
 #include "footie/render/input_devices.h"
 #include "footie/audio/audio.h"
 #include "footie/render/menu.h"
+#include "footie/net/enet_transport.h"
+#include "footie/net/session.h"
 #include "footie/render/setup_screen.h"
 #include "footie/render/renderer.h"
 #include "footie/script/mod_host.h"
@@ -42,6 +45,18 @@ struct Options {
     int exitAfterFrames = 0;         // 0 = run until the window closes
     const char* screenshotPath = nullptr;
     int screenshotFrame = 60;        // capture once the scene has settled
+
+    // Online, from the command line. The setup screen can do all of this, but two
+    // clients that connect to each other without anybody typing is what makes an
+    // online match something CI and a developer can run in one command.
+    const char* joinAddress = nullptr;
+    bool hostOnline = false;
+    int port = 7777;
+
+    // Wall-clock limit, for smoke tests that are waiting on something real. A frame
+    // count is the wrong unit for "wait for another machine to connect": the lobby
+    // draws almost nothing and burns thousands of frames a second doing it.
+    double exitAfterSeconds = 0.0;
 };
 
 Options parseArgs(int argc, char** argv) {
@@ -58,12 +73,24 @@ Options parseArgs(int argc, char** argv) {
             opts.screenshotPath = argv[++i];
         } else if (arg == "--screenshot-frame" && i + 1 < argc) {
             opts.screenshotFrame = std::atoi(argv[++i]);
+        } else if (arg == "--host") {
+            opts.hostOnline = true;
+        } else if (arg == "--join" && i + 1 < argc) {
+            opts.joinAddress = argv[++i];
+        } else if (arg == "--port" && i + 1 < argc) {
+            opts.port = std::atoi(argv[++i]);
+        } else if (arg == "--seconds" && i + 1 < argc) {
+            opts.exitAfterSeconds = std::atof(argv[++i]);
         } else if (arg == "--help" || arg == "-h") {
             std::puts(
                 "footie — the game client\n"
                 "  --frames N            run N frames then exit (smoke test)\n"
                 "  --screenshot PATH     write a PNG and continue\n"
-                "  --screenshot-frame N  which frame to capture (default 60)\n");
+                "  --screenshot-frame N  which frame to capture (default 60)\n"
+                "  --host                host an online match and wait for a player\n"
+                "  --join ADDRESS        join an online match\n"
+                "  --port N              which port to use (default 7777)\n"
+                "  --seconds N           run N seconds then exit\n");
             std::exit(0);
         }
     }
@@ -144,11 +171,11 @@ int main(int argc, char** argv) {
 
     // Starting a match from the setup screen's answer. Also the path back to it,
     // so "quit to setup" and "first launch" are the same code.
-    const auto startMatch = [&](const fb::MatchSetup& chosen) {
+    const auto startMatch = [&](const fb::MatchSetup& chosen, std::uint64_t seed) {
         // Through World::reset, which also drops the physics world: clearing the
         // registry alone leaves the previous match's collision bodies standing.
         // Subscriptions survive it, so juice, audio and mods stay attached.
-        sim.world().reset(0x5052494b45525321ULL);
+        sim.world().reset(seed);
         sim.world().aiDifficulty = chosen.aiDifficulty;
         if (chosen.halfLengthTicks > 0) {
             sim.world().tuning.rules.halfLengthTicks = chosen.halfLengthTicks;
@@ -170,12 +197,90 @@ int main(int argc, char** argv) {
     const std::string settingsPath = "footie-settings.cfg";
     devices.bindings().load(settingsPath, masterVolume, audioEnabled);
 
+    // Online play. Both are null for a local match, which is the case that must
+    // keep working exactly as it did: a couch game should not pay for netcode.
+    std::unique_ptr<fb::EnetTransport> transport;
+    std::unique_ptr<fb::Session> session;
+    std::string netText;
+    bool netStalling = false;
+    bool awaitingSession = false;
+
+    // Identity for the parity handshake. The build id is the one number here that
+    // is still a placeholder — it wants to be the release hash, and until there are
+    // releases, agreeing on the protocol version and the content is what matters.
+    const auto identityFor = [&](int localPlayers) {
+        fb::SessionIdentity identity;
+        identity.buildId = 0x464F4F544945ULL;
+        identity.contentHash = mods.contentHash();
+        identity.tuningHash = tuning.contentHash();
+        identity.displayName = "player";
+        identity.localPlayers = std::max(1, localPlayers);
+        return identity;
+    };
+
+    // Opens a session and waits for the other side. The match is not spawned here:
+    // a joiner does not know what it is joining until the Welcome arrives, and the
+    // host does not know how many humans are in the match until someone joins.
+    const auto beginOnline = [&](const fb::MatchSetup& chosen) {
+        transport = std::make_unique<fb::EnetTransport>();
+        session = std::make_unique<fb::Session>();
+
+        fb::SessionConfig config;
+        config.rollback.inputDelayTicks = 2;
+        config.rollback.maxRollbackTicks = 8;
+        config.rollback.historyTicks = 24;
+
+        if (chosen.network == fb::NetworkRole::Host) {
+            fb::SessionMatch settings;
+            settings.seed = 0x5052494b45525321ULL;
+            settings.aiDifficulty = chosen.aiDifficulty;
+            settings.halfLengthTicks = chosen.halfLengthTicks;
+            settings.squads[0] = chosen.squads[0];
+            settings.squads[1] = chosen.squads[1];
+            settings.arena = chosen.arena;
+            if (!session->host(*transport, chosen.port, identityFor(chosen.humanSlots), settings,
+                               config)) {
+                netText = session->failureText();
+                session.reset();
+                transport.reset();
+                return;
+            }
+            netText = "waiting for a player on port " + std::to_string(chosen.port);
+            awaitingSession = true;
+        } else {
+            if (!session->join(*transport, chosen.address, chosen.port,
+                               identityFor(chosen.humanSlots), config)) {
+                netText = session->failureText();
+                session.reset();
+                transport.reset();
+                return;
+            }
+            netText = "connecting to " + chosen.address;
+            awaitingSession = true;
+        }
+    };
+
+    if (opts.hostOnline || opts.joinAddress != nullptr) {
+        matchSetup.network = opts.hostOnline ? fb::NetworkRole::Host : fb::NetworkRole::Join;
+        if (opts.joinAddress != nullptr) matchSetup.address = opts.joinAddress;
+        matchSetup.port = static_cast<std::uint16_t>(opts.port);
+        matchSetup.humanSlots = 1;
+        setup.close();
+        beginOnline(matchSetup);
+    }
+
     fb::FixedTimestep timestep;
     double lastTime = GetTime();
     int frame = 0;
 
+    const double startedAt = GetTime();
     while (!renderer.shouldClose()) {
         const double now = GetTime();
+        if (opts.exitAfterSeconds > 0.0 && now - startedAt >= opts.exitAfterSeconds) {
+            fb::logInfo("time limit reached ({:.1f}s, tick {})", now - startedAt,
+                        sim.currentTick());
+            break;
+        }
         const double realDt = now - lastTime;
         lastTime = now;
 
@@ -195,7 +300,13 @@ int main(int argc, char** argv) {
             const fb::SetupScreen::Result result =
                 setup.update(devices, sim.world(), matchSetup);
             if (result == fb::SetupScreen::Result::Quit) break;
-            if (result == fb::SetupScreen::Result::Start) startMatch(matchSetup);
+            if (result == fb::SetupScreen::Result::Start) {
+                if (matchSetup.network == fb::NetworkRole::Local) {
+                    startMatch(matchSetup, 0x5052494b45525321ULL);
+                } else {
+                    beginOnline(matchSetup);
+                }
+            }
 
             BeginDrawing();
             setup.draw(renderer.type(), sim.world());
@@ -205,7 +316,72 @@ int main(int argc, char** argv) {
             if (opts.screenshotPath && frame == opts.screenshotFrame) {
                 TakeScreenshot(opts.screenshotPath);
             }
+            // The frame limit applies here too. Without it, --frames on a build that
+            // opens on the setup screen never exits, which is a smoke test that
+            // hangs rather than one that passes.
+            if (opts.exitAfterFrames > 0 && frame >= opts.exitAfterFrames) break;
             continue;
+        }
+
+        // Waiting for the other end. No ticks and no world yet: a joiner does not
+        // know what match it is joining until the Welcome arrives, and a host does
+        // not know how many humans are in it until someone does.
+        if (session && awaitingSession) {
+            session->pump();
+
+            if (session->state() == fb::SessionState::Failed) {
+                netText = "connection failed: " + session->failureText();
+                fb::logError("{}", netText);
+                session.reset();
+                transport.reset();
+                awaitingSession = false;
+                setup.open(devices, sim.world());
+                continue;
+            }
+
+            // The host waits for somebody; a joiner waits to be told who it is.
+            const std::vector<fb::SessionPeerView> peers = session->peers();
+            const bool guestReady = !(matchSetup.network == fb::NetworkRole::Host) &&
+                                    session->state() == fb::SessionState::Lobby;
+            bool hostReady = false;
+            int remotePlayers = 0;
+            for (const fb::SessionPeerView& peer : peers) {
+                if (peer.ready && peer.connected) {
+                    hostReady = true;
+                    remotePlayers += peer.localPlayers;
+                }
+            }
+
+            if (guestReady || ((matchSetup.network == fb::NetworkRole::Host) && hostReady)) {
+                fb::MatchSetup agreed = matchSetup;
+                const fb::SessionMatch& settings = session->match();
+                agreed.aiDifficulty = settings.aiDifficulty;
+                agreed.halfLengthTicks = settings.halfLengthTicks;
+                agreed.squads = {settings.squads[0], settings.squads[1]};
+                agreed.arena = settings.arena;
+                // Every peer spawns the same scene: one character per human in the
+                // session, in slot order, on both machines.
+                agreed.humanSlots = session->localPlayers() + remotePlayers;
+
+                startMatch(agreed, settings.seed);
+                session->beginMatch(sim);
+                awaitingSession = false;
+                netText.clear();
+            } else {
+                BeginDrawing();
+                ClearBackground(Color{12, 16, 24, 255});
+                const float size = 28.0f * static_cast<float>(GetScreenHeight()) / 720.0f;
+                const Vector2 extent = renderer.type().measure(fb::TypeFace::Ui, netText.c_str(),
+                                                               size);
+                renderer.type().draw(fb::TypeFace::Ui, netText.c_str(),
+                                     Vector2{(static_cast<float>(GetScreenWidth()) - extent.x) * 0.5f,
+                                             static_cast<float>(GetScreenHeight()) * 0.45f},
+                                     size, Color{200, 215, 235, 255});
+                EndDrawing();
+                ++frame;
+                if (opts.exitAfterFrames > 0 && frame >= opts.exitAfterFrames) break;
+                continue;
+            }
         }
 
         bool openedThisFrame = false;
@@ -244,11 +420,17 @@ int main(int argc, char** argv) {
             }
         }
 
-        devices.poll(sim.world().humanInput);
+        // Polled into a scratch array rather than straight into the world, because
+        // online the driver owns world.humanInput: it writes every slot every tick,
+        // including the remote ones, and anything written there beforehand is either
+        // overwritten or — worse — survives into a slot it does not belong to.
+        std::array<fb::InputFrame, fb::kMaxHumanSlots> polled{};
+        devices.poll(polled);
         // A paused world takes no input at all: the frames that reach the tick
         // while a menu is up would otherwise be whatever the sticks happen to be
         // resting on.
-        if (menu.isOpen()) sim.world().humanInput = {};
+        if (menu.isOpen()) polled = {};
+        if (!session) sim.world().humanInput = polled;
 
         // Pick up tuning edits. Checked a few times a second rather than every
         // frame: it stats files, and no one saves faster than that.
@@ -317,8 +499,47 @@ int main(int argc, char** argv) {
         timestep.setTimeScale(menu.isOpen() ? 0.0 : renderer.timeScale());
 
         const fb::FixedTimestep::Step step = timestep.advance(realDt);
-        for (int i = 0; i < step.ticks; ++i) {
-            sim.tick();
+        if (session) {
+            session->pump();
+
+            if (session->state() == fb::SessionState::Failed ||
+                session->state() == fb::SessionState::Ended) {
+                // A desync, a refusal, or the other side leaving. Say what happened
+                // and go back to setup rather than carrying on with a match that is
+                // no longer shared.
+                fb::logError("net: session over — {}", session->failureText().empty()
+                                                            ? "the other player left"
+                                                            : session->failureText());
+                session->leave();
+                session.reset();
+                transport.reset();
+                setup.open(devices, sim.world());
+                continue;
+            }
+
+            // Online the stall is the whole point: past the rollback window the
+            // simulation waits rather than mispredicting further, and the frame is
+            // drawn again with an indicator instead of the match running on a guess.
+            netStalling = false;
+            for (int i = 0; i < step.ticks; ++i) {
+                if (!session->advance(std::span<const fb::InputFrame>(
+                        polled.data(), static_cast<std::size_t>(session->localPlayers())))) {
+                    netStalling = true;
+                    break;
+                }
+            }
+
+            const std::vector<fb::SessionPeerView> peers = session->peers();
+            int rtt = -1;
+            for (const fb::SessionPeerView& peer : peers) {
+                if (peer.connected) rtt = std::max(rtt, peer.roundTripMs);
+            }
+            netText = netStalling ? "waiting for the network"
+                                  : (rtt >= 0 ? std::to_string(rtt) + " ms" : "online");
+        } else {
+            for (int i = 0; i < step.ticks; ++i) {
+                sim.tick();
+            }
         }
 
         if (step.clamped) {
@@ -342,6 +563,8 @@ int main(int argc, char** argv) {
         stats.simTicksThisFrame = step.ticks;
         stats.clamped = step.clamped;
         stats.tuningReloads = tuning.reloadCount();
+        stats.netText = session ? netText : std::string();
+        stats.netStalling = netStalling;
 
         renderer.drawFrame(sim.world(), step.alpha, stats);
 

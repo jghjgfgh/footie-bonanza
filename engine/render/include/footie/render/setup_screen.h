@@ -13,6 +13,7 @@
 // join), focus navigation that works from a pad, and the same panel look.
 
 #include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,11 @@
 
 namespace fb {
 
+// Whether this match is played on one machine or across the network
+// (DESIGN.md 3.7). Hosting and joining are the same match: the only difference is
+// who decides the settings and who is told them.
+enum class NetworkRole : std::uint8_t { Local, Host, Join };
+
 // What the setup screen hands back to the host when it is done.
 struct MatchSetup {
     int humanSlots = 0;
@@ -34,6 +40,10 @@ struct MatchSetup {
     // which is also what an unmodded build gets.
     std::array<ContentId, 2> squads{};
     ContentId arena = kNoContent;
+
+    NetworkRole network = NetworkRole::Local;
+    std::string address = "127.0.0.1";
+    std::uint16_t port = 7777;
 };
 
 class SetupScreen {
@@ -57,6 +67,22 @@ public:
     void draw(const Typography& type, const World& world) const;
 
 private:
+    // The settings rows that exist right now. Built once and used by both the
+    // input handling and the drawing, because the two reading the same list from
+    // different ends is how a row gets edited while a different one is highlighted
+    // — which is what happened the moment the online rows were added to a switch
+    // that indexed rows by hand.
+    enum class Row : std::uint8_t {
+        Difficulty,
+        HalfLength,
+        HomeSquad,
+        AwaySquad,
+        Arena,
+        Network,
+        Address,
+    };
+    std::vector<Row> rows(const World& world) const;
+
     struct SlotView {
         bool joined = false;
         int deviceId = 0;
@@ -78,6 +104,9 @@ private:
     int halfMinutes_ = 3;
     std::array<int, 2> squad_{};   // index into the roster's presets, per team
     int arena_ = 0;                // index into the arena table
+    int network_ = 0;              // NetworkRole
+    std::string address_ = "127.0.0.1";
+    bool editingAddress_ = false;
     float repeatCooldown_ = 0.0f;
 };
 

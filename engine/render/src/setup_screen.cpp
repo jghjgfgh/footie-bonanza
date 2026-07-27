@@ -106,6 +106,19 @@ void SetupScreen::refreshSlots(const InputDevices& devices) {
     }
 }
 
+std::vector<SetupScreen::Row> SetupScreen::rows(const World& world) const {
+    std::vector<Row> out{Row::Difficulty, Row::HalfLength};
+    if (world.roster.presetCount > 0) {
+        out.push_back(Row::HomeSquad);
+        out.push_back(Row::AwaySquad);
+    }
+    if (world.arenaTable.count > 0) out.push_back(Row::Arena);
+    out.push_back(Row::Network);
+    // Only worth showing when there is something to type into.
+    if (network_ == static_cast<int>(NetworkRole::Join)) out.push_back(Row::Address);
+    return out;
+}
+
 SetupScreen::Result SetupScreen::update(InputDevices& devices, const World& world,
                                         MatchSetup& setup) {
     const DifficultyTuning& levels = world.tuning.difficulty;
@@ -161,37 +174,45 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, const World& worl
         std::any_of(slots_.begin(), slots_.end(),
                     [](const SlotView& s) { return s.joined && s.deviceId == kKeyboardDeviceId; });
 
-    const int settingCount = 2 + (roster.presetCount > 0 ? 2 : 0) + (arenas.count > 0 ? 1 : 0);
-    if (!keyboardIsPlaying) {
+    const std::vector<Row> settingRows = rows(world);
+    const int settingCount = static_cast<int>(settingRows.size());
+    focus_ = std::clamp(focus_, 0, settingCount - 1);
+
+    // Typing an address takes the keyboard away from everything else, including
+    // the arrow keys — otherwise entering "1" in an address would also step the
+    // difficulty.
+    if (editingAddress_) {
+        for (int c = GetCharPressed(); c > 0; c = GetCharPressed()) {
+            const bool allowed = (c >= '0' && c <= '9') || c == '.' || c == ':' ||
+                                 (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-';
+            if (allowed && address_.size() < 40) address_.push_back(static_cast<char>(c));
+        }
+        if (IsKeyPressed(KEY_BACKSPACE) && !address_.empty()) address_.pop_back();
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_ESCAPE)) editingAddress_ = false;
+    } else if (!keyboardIsPlaying) {
         if (in.up) focus_ = (focus_ + settingCount - 1) % settingCount;
         if (in.down) focus_ = (focus_ + 1) % settingCount;
+
+        const Row focused = settingRows[static_cast<std::size_t>(focus_)];
+        if (focused == Row::Address && in.confirm) editingAddress_ = true;
 
         const int step = in.right ? 1 : (in.left ? -1 : 0);
         if (step != 0) {
             const int presets = std::max(1, roster.presetCount);
-            switch (focus_) {
-                case 0:
+            const int arenaCount = std::max(1, arenas.count);
+            switch (focused) {
+                case Row::Difficulty:
                     difficulty_ = std::clamp(difficulty_ + step, 0,
                                              std::max(0, levels.levelCount - 1));
                     break;
-                case 1: halfMinutes_ = std::clamp(halfMinutes_ + step, 1, 10); break;
-                case 2:
-                    if (roster.presetCount > 0) {
-                        squad_[0] = (squad_[0] + step + presets) % presets;
-                    } else {
-                        arena_ = (arena_ + step + std::max(1, arenas.count)) %
-                                 std::max(1, arenas.count);
-                    }
+                case Row::HalfLength:
+                    halfMinutes_ = std::clamp(halfMinutes_ + step, 1, 10);
                     break;
-                case 3:
-                    if (roster.presetCount > 0) {
-                        squad_[1] = (squad_[1] + step + presets) % presets;
-                    }
-                    break;
-                default:
-                    arena_ = (arena_ + step + std::max(1, arenas.count)) %
-                             std::max(1, arenas.count);
-                    break;
+                case Row::HomeSquad: squad_[0] = (squad_[0] + step + presets) % presets; break;
+                case Row::AwaySquad: squad_[1] = (squad_[1] + step + presets) % presets; break;
+                case Row::Arena: arena_ = (arena_ + step + arenaCount) % arenaCount; break;
+                case Row::Network: network_ = (network_ + step + 3) % 3; break;
+                case Row::Address: break;   // typed, not stepped
             }
         }
     }
@@ -207,7 +228,9 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, const World& worl
     // Start is deliberately its own button rather than "everyone presses confirm":
     // confirm is how you join, and overloading it means the first player starts the
     // match by trying to pick a team.
-    if (in.start) {
+    if (in.start && !editingAddress_) {
+        setup.network = static_cast<NetworkRole>(network_);
+        setup.address = address_;
         setup.humanSlots = joined;
         setup.aiDifficulty = difficulty_;
         setup.halfLengthTicks = static_cast<TickCount>(halfMinutes_) * 60u * 60u;
@@ -319,25 +342,40 @@ void SetupScreen::draw(const Typography& type, const World& world) const {
         return slash == std::string::npos ? full : full.substr(slash + 1);
     };
 
+    const auto arenaName = [&](int index) -> std::string {
+        if (world.arenaTable.count == 0) return "default";
+        const World::ArenaDef& arena = world.arenaTable.arenas[static_cast<std::size_t>(
+            std::min(index, world.arenaTable.count - 1))];
+        const std::string full = world.contentName(arena.id);
+        const std::size_t slash = full.find('/');
+        return slash == std::string::npos ? full : full.substr(slash + 1);
+    };
+
     struct SettingRow {
         std::string label;
         std::string value;
     };
-    std::vector<SettingRow> rows{
-        {"AI difficulty", difficultyText},
-        {"Half length", std::to_string(halfMinutes_) + " min"},
-    };
-    if (roster.presetCount > 0) {
-        rows.push_back({"Home squad", squadName(squad_[0])});
-        rows.push_back({"Away squad", squadName(squad_[1])});
-    }
-    if (world.arenaTable.count > 0) {
-        const World::ArenaDef& arena =
-            world.arenaTable.arenas[static_cast<std::size_t>(
-                std::min(arena_, world.arenaTable.count - 1))];
-        const std::string full = world.contentName(arena.id);
-        const std::size_t slash = full.find('/');
-        rows.push_back({"Arena", slash == std::string::npos ? full : full.substr(slash + 1)});
+    std::vector<SettingRow> rows;
+    for (const Row row : this->rows(world)) {
+        switch (row) {
+            case Row::Difficulty: rows.push_back({"AI difficulty", difficultyText}); break;
+            case Row::HalfLength:
+                rows.push_back({"Half length", std::to_string(halfMinutes_) + " min"});
+                break;
+            case Row::HomeSquad: rows.push_back({"Home squad", squadName(squad_[0])}); break;
+            case Row::AwaySquad: rows.push_back({"Away squad", squadName(squad_[1])}); break;
+            case Row::Arena: rows.push_back({"Arena", arenaName(arena_)}); break;
+            case Row::Network:
+                rows.push_back({"Match", network_ == 0   ? "on this machine"
+                                         : network_ == 1 ? "host online"
+                                                         : "join online"});
+                break;
+            case Row::Address:
+                // The caret is the only signal that typing goes here rather than to
+                // the row list, so it is not decoration.
+                rows.push_back({"Address", editingAddress_ ? address_ + "_" : address_});
+                break;
+        }
     }
 
     float labelWidth = 0.0f;
