@@ -44,6 +44,12 @@ interpolation, EnTT + event bus scaffolding, CI building both platforms.
   run `gltf2ozz`, sample an animation, upload joint matrices to a raylib skinning
   shader. Throwaway code in `tools/spikes/ozz_raylib/`. This is deliberately in
   Phase 1 because it's the least-proven integration in the stack (see Risks).
+  **Done — and it works, so neither fallback is needed.** raylib 5.5 has 4-influence
+  GPU skinning natively and ozz feeds it directly. Findings, including the one trap
+  that fails silently, are in `tools/spikes/ozz_raylib/README.md`. It was run late
+  (during Phase 6) rather than in Phase 1; that was a risk carried for no good
+  reason, and the only thing that made it survivable is that nothing had been built
+  on the assumption yet.
 
 **Milestone (demo):** window with a flat lit arena and fence, debug capsules sliding
 around — one per connected gamepad (plus keyboard) — at rock-solid interpolated 60 Hz sim under any render framerate
@@ -61,7 +67,7 @@ in a side window; CI green on both platforms.
 
 | Risk | Mitigation |
 |---|---|
-| ozz/raylib integration friction (raylib's mesh/skinning path is opinionated) | The Phase-1 spike; fallback decision documented if painful: custom skinned-mesh draw bypassing `rlgl` model API, or CPU skinning for placeholder art |
+| ozz/raylib integration friction (raylib's mesh/skinning path is opinionated) | ~~The Phase-1 spike; fallback decision documented if painful: custom skinned-mesh draw bypassing `rlgl` model API, or CPU skinning for placeholder art~~ **Retired.** The spike ran and passed: raylib 5.5's `mesh.boneIds`/`boneWeights`/`boneMatrices` path takes ozz's matrices directly. Remaining unknown is cost at ten characters × ~40 joints, which Phase 5 measures |
 | vcpkg port gaps/version pins (esp. ozz-animation port lacking tools) | `gltf2ozz` built separately in `tools/` from source; overlay ports directory established day one |
 | Fixed-timestep interpolation jitter | The framerate-limiter test toggle exists from day one; jitter bugs are 10× harder to see later with animation on top |
 
