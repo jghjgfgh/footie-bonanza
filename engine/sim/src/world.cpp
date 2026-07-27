@@ -127,6 +127,7 @@ void World::reset(std::uint64_t seed) {
     itemSpawnCooldown = {};
     itemTable.clear();
     roster.chosen = {};
+    arenaTable.chosen = kNoContent;
     ball = entt::null;
     ballPreviousPos = Vec3{};
     humanSlots = {};

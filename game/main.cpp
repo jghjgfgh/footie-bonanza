@@ -115,8 +115,7 @@ int main(int argc, char** argv) {
     // controller support exists, had no way in (DESIGN.md 3.6).
     fb::SetupScreen setup;
     fb::MatchSetup matchSetup;
-    setup.open(devices, sim.world().tuning.difficulty, sim.world().aiDifficulty,
-               sim.world().roster);
+    setup.open(devices, sim.world());
 
     // Juice subscribes on the presentation lane and can never write simulation
     // state — the split that makes it safe to add feel freely (DESIGN.md 5.2).
@@ -155,6 +154,7 @@ int main(int argc, char** argv) {
             sim.world().tuning.rules.halfLengthTicks = chosen.halfLengthTicks;
         }
         sim.world().roster.chosen = chosen.squads;
+        sim.world().arenaTable.chosen = chosen.arena;
         fb::spawnMatchScene(sim.world(), chosen.humanSlots);
     };
 
@@ -193,8 +193,7 @@ int main(int argc, char** argv) {
         // Setup owns the frame while it is up: no ticks, no pause menu, no HUD.
         if (setup.isOpen()) {
             const fb::SetupScreen::Result result =
-                setup.update(devices, sim.world().tuning.difficulty, sim.world().roster,
-                             matchSetup);
+                setup.update(devices, sim.world(), matchSetup);
             if (result == fb::SetupScreen::Result::Quit) break;
             if (result == fb::SetupScreen::Result::Start) startMatch(matchSetup);
 
@@ -233,8 +232,7 @@ int main(int argc, char** argv) {
 
             if (action == fb::MenuAction::RestartMatch) {
                 menu.close();
-                setup.open(devices, sim.world().tuning.difficulty, sim.world().aiDifficulty,
-               sim.world().roster);
+                setup.open(devices, sim.world());
                 continue;
             }
             if (action == fb::MenuAction::Quit) break;

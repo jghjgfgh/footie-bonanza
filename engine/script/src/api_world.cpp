@@ -307,7 +307,26 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         sol::table out = lua.create_table();
         out["half_extents"] = pushVec3(lua, w->arena.halfExtents);
         out["goal_half_width"] = w->arena.goalHalfWidth;
+        out["goal_height"] = w->arena.goalHeight;
+
+        const World::ArenaDef* active = w->arenaTable.find(w->arenaTable.chosen);
+        out["id"] = active ? sol::make_object(lua, ModHost::contentName(active->id))
+                           : sol::object(sol::lua_nil);
+
+        // The hazards this arena asked for, so a hazard mod can sit installed and
+        // silent in an arena that never wanted it.
+        sol::table hazards = lua.create_table();
+        if (active) {
+            for (int i = 0; i < active->hazardCount; ++i) {
+                hazards[i + 1] = ModHost::contentName(active->hazards[static_cast<std::size_t>(i)]);
+            }
+        }
+        out["hazards"] = hazards;
         return out;
+    });
+    arena.set_function("has_hazard", [worldOf](const std::string& hazardId) {
+        World* w = worldOf();
+        return w && w->arenaHasHazard(ModHost::internContent(hazardId));
     });
 
     // --- spawning ------------------------------------------------------------------
@@ -501,6 +520,55 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
             throw sol::error("register_team_preset: too many presets");
         }
         self->ledger.content.push_back(preset.id);
+        return fullId;
+    });
+
+    content.set_function("register_arena", [worldOf, self](sol::table definition) {
+        World* w = worldOf();
+        sol::optional<std::string> id = definition["id"];
+        if (!id || id->empty()) throw sol::error("register_arena needs an id");
+
+        const std::string fullId = self->manifest.id + "/" + *id;
+        World::ArenaDef definitionOut;
+        definitionOut.id = ModHost::internContent(fullId);
+
+        // Geometry is clamped to what the rest of the game can cope with: the
+        // camera fit, the keeper's arc and the AI's zones are all expressed in
+        // fractions of these, and a 400-metre pitch would break all three quietly.
+        sol::optional<sol::table> extents = definition["half_extents"];
+        if (extents) {
+            const Vec3 half = readVec3(*extents);
+            definitionOut.desc.halfExtents = Vec3{std::clamp(half.x, 10.0f, 60.0f),
+                                          std::clamp(half.y, 2.0f, 12.0f),
+                                          std::clamp(half.z, 7.0f, 40.0f)};
+        }
+        definitionOut.desc.goalHalfWidth =
+            std::clamp(definition.get_or("goal_half_width", definitionOut.desc.goalHalfWidth), 1.5f,
+                       definitionOut.desc.halfExtents.z * 0.8f);
+        definitionOut.desc.goalHeight = std::clamp(definition.get_or("goal_height", definitionOut.desc.goalHeight),
+                                           1.5f, definitionOut.desc.halfExtents.y);
+        definitionOut.desc.fenceRestitution =
+            std::clamp(definition.get_or("fence_restitution", definitionOut.desc.fenceRestitution), 0.0f,
+                       0.95f);
+
+        // Hazards are named, not defined: what one does belongs to whichever mod
+        // registered it, and an arena only says which it wants.
+        sol::optional<sol::table> hazards = definition["hazards"];
+        if (hazards) {
+            for (std::size_t i = 1; i <= hazards->size(); ++i) {
+                sol::optional<std::string> hazard = (*hazards)[i];
+                if (!hazard) continue;
+                if (definitionOut.hazardCount >= World::ArenaDef::kMaxHazards) break;
+                const std::string hazardId = hazard->find('/') == std::string::npos
+                                                 ? self->manifest.id + "/" + *hazard
+                                                 : *hazard;
+                definitionOut.hazards[static_cast<std::size_t>(definitionOut.hazardCount++)] =
+                    ModHost::internContent(hazardId);
+            }
+        }
+
+        if (w && !w->arenaTable.add(definitionOut)) throw sol::error("register_arena: too many arenas");
+        self->ledger.content.push_back(definitionOut.id);
         return fullId;
     });
 

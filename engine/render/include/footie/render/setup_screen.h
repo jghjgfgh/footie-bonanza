@@ -33,6 +33,7 @@ struct MatchSetup {
     // Which squad each side plays as. kNoContent means "whatever is registered",
     // which is also what an unmodded build gets.
     std::array<ContentId, 2> squads{};
+    ContentId arena = kNoContent;
 };
 
 class SetupScreen {
@@ -43,15 +44,13 @@ public:
     // showing what you would get by pressing start.
     // `roster` supplies the squads to choose between; an empty one just hides the
     // rows, since a build with no characters has nothing to pick.
-    void open(InputDevices& devices, const DifficultyTuning& levels, int difficulty,
-              const World::Roster& roster);
+    void open(InputDevices& devices, const World& world);
     bool isOpen() const { return open_; }
     void close() { open_ = false; }
 
     // Polls devices, handles joining, leaving and team changes. Returns Start when
     // the players have said they are ready.
-    Result update(InputDevices& devices, const DifficultyTuning& levels,
-                  const World::Roster& roster, MatchSetup& setup);
+    Result update(InputDevices& devices, const World& world, MatchSetup& setup);
     // Takes the world rather than the pieces: it needs the roster, the difficulty
     // names *and* the content-name lookup, and that lookup lives on World precisely
     // so presentation does not have to link the modding layer to read a string.
@@ -78,6 +77,7 @@ private:
     int difficulty_ = 0;
     int halfMinutes_ = 3;
     std::array<int, 2> squad_{};   // index into the roster's presets, per team
+    int arena_ = 0;                // index into the arena table
     float repeatCooldown_ = 0.0f;
 };
 

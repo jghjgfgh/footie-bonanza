@@ -12,6 +12,12 @@ local SHOCK_TICKS = 90
 strikers.events.subscribe("OnFenceSlam", function(e)
     if not e.victim then return end
 
+    -- Only in an arena that asked for it. The engine owns the slam — being thrown
+    -- into the fence hurts everywhere — and the *electricity* is this mod's, which
+    -- is the split the design asked for. An arena that never declared the hazard
+    -- gets a plain slam and no sparks.
+    if not strikers.arena.has_hazard("base-hazards/shocked") then return end
+
     -- Slowed rather than stunned again: the slam has already put them down, and
     -- stacking another stun on top would be the engine's job, not ours.
     strikers.player.apply_status(e.victim, "base-hazards/shocked", {

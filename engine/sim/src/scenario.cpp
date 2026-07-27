@@ -130,6 +130,12 @@ BallScene spawnBallScene(World& w, int humanSlots) {
 }
 
 BallScene spawnMatchScene(World& w, int humanSlots) {
+    // The arena is applied before physics is built, because the collision world is
+    // made from it: choosing an arena after initPhysics would leave the game
+    // playing on one shape and colliding with another.
+    if (const World::ArenaDef* arena = w.arenaTable.find(w.arenaTable.chosen)) {
+        w.arena = arena->desc;
+    }
     if (!w.physics) w.initPhysics();
 
     BallScene scene;

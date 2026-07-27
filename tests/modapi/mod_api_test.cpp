@@ -633,23 +633,26 @@ TEST_CASE("the shipped mods load and register their content") {
     CHECK(sim.world().itemTable.count == 0);
 }
 
-TEST_CASE("the electric fence is content, not engine") {
-    // Delete the folder and slams stop sparking: that is the whole claim, so it is
-    // tested by running the same slam with the mod and without it.
+TEST_CASE("the electric fence is content, and belongs to an arena") {
+    // Two claims in one. Delete mods/base-hazards and slams stop sparking, which is
+    // the dogfooding claim. And with it installed, the shock only happens in an
+    // arena that declared it — the engine owns being thrown into a fence, the
+    // electricity is the Dome's.
     const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
     if (!fs::is_directory(repoMods)) return;
 
-    const auto slamAndCheckStatus = [&](bool withMod) {
+    const auto slamIn = [&](bool withMods, const char* arenaId) {
         Simulation sim{0x5AAB};
         ModHost host;
         host.attach(sim.world());
-        if (withMod) {
+        if (withMods) {
             ModHostOptions options;
             options.modsDirectory = repoMods.string();
             REQUIRE(host.loadAll(options) >= 1);
         }
 
         World& w = sim.world();
+        if (arenaId) w.arenaTable.chosen = ModHost::internContent(arenaId);
         w.initPhysics();
         const entt::entity victim =
             spawnCharacter(w, kNoHumanSlot, Vec3{0.0f, 0.0f, 0.0f}, 1, Role::Mid);
@@ -665,8 +668,36 @@ TEST_CASE("the electric fence is content, not engine") {
         return shocked;
     };
 
-    CHECK(slamAndCheckStatus(true));
-    CHECK_FALSE(slamAndCheckStatus(false));
+    CHECK(slamIn(true, "base-arenas/thunder-dome"));
+    CHECK_FALSE(slamIn(true, "base-arenas/training-yard"));
+    CHECK_FALSE(slamIn(false, "base-arenas/thunder-dome"));
+}
+
+TEST_CASE("an arena decides the pitch the match is played on") {
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!fs::is_directory(repoMods)) return;
+
+    Simulation sim{0xA2E4A};
+    ModHost host;
+    host.attach(sim.world());
+    ModHostOptions options;
+    options.modsDirectory = repoMods.string();
+    REQUIRE(host.loadAll(options) >= 4);
+
+    World& w = sim.world();
+    REQUIRE(w.arenaTable.count >= 2);
+
+    const ArenaDesc before = w.arena;
+    w.arenaTable.chosen = ModHost::internContent("base-arenas/thunder-dome");
+    spawnMatchScene(w, 0);
+
+    // The Dome is tighter than the default, and the physics world was built from
+    // the arena that was chosen rather than the one that happened to be there.
+    CHECK(w.arena.halfExtents.x == doctest::Approx(19.0f));
+    CHECK(w.arena.halfExtents.x != doctest::Approx(before.halfExtents.x));
+    CHECK(w.arena.fenceRestitution == doctest::Approx(0.75f));
+
+    host.unloadAll();
 }
 
 TEST_CASE("the award pool pays out as a pickup a player can collect") {

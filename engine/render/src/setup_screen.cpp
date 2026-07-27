@@ -70,13 +70,16 @@ bool deviceWantsLeave(int deviceId) {
 
 }  // namespace
 
-void SetupScreen::open(InputDevices& devices, const DifficultyTuning& levels, int difficulty,
-                       const World::Roster& roster) {
+void SetupScreen::open(InputDevices& devices, const World& world) {
     open_ = true;
     focus_ = 0;
     // Opens on the level the match would actually use, clamped the same way every
     // other read of this index is.
-    difficulty_ = std::clamp(difficulty, 0, std::max(0, levels.levelCount - 1));
+    difficulty_ = std::clamp(world.aiDifficulty, 0,
+                             std::max(0, world.tuning.difficulty.levelCount - 1));
+    arena_ = 0;
+
+    const World::Roster& roster = world.roster;
     // Two different squads by default when there are two to have: a match between
     // identical teams is the thing the roster exists to stop.
     squad_[0] = 0;
@@ -103,8 +106,11 @@ void SetupScreen::refreshSlots(const InputDevices& devices) {
     }
 }
 
-SetupScreen::Result SetupScreen::update(InputDevices& devices, const DifficultyTuning& levels,
-                                        const World::Roster& roster, MatchSetup& setup) {
+SetupScreen::Result SetupScreen::update(InputDevices& devices, const World& world,
+                                        MatchSetup& setup) {
+    const DifficultyTuning& levels = world.tuning.difficulty;
+    const World::Roster& roster = world.roster;
+    const World::ArenaTable& arenas = world.arenaTable;
     if (!open_) return Result::Waiting;
 
     // Devices are re-scanned every frame here rather than once a second: this is
@@ -155,7 +161,7 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, const DifficultyT
         std::any_of(slots_.begin(), slots_.end(),
                     [](const SlotView& s) { return s.joined && s.deviceId == kKeyboardDeviceId; });
 
-    const int settingCount = roster.presetCount > 0 ? 4 : 2;
+    const int settingCount = 2 + (roster.presetCount > 0 ? 2 : 0) + (arenas.count > 0 ? 1 : 0);
     if (!keyboardIsPlaying) {
         if (in.up) focus_ = (focus_ + settingCount - 1) % settingCount;
         if (in.down) focus_ = (focus_ + 1) % settingCount;
@@ -169,8 +175,23 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, const DifficultyT
                                              std::max(0, levels.levelCount - 1));
                     break;
                 case 1: halfMinutes_ = std::clamp(halfMinutes_ + step, 1, 10); break;
-                case 2: squad_[0] = (squad_[0] + step + presets) % presets; break;
-                default: squad_[1] = (squad_[1] + step + presets) % presets; break;
+                case 2:
+                    if (roster.presetCount > 0) {
+                        squad_[0] = (squad_[0] + step + presets) % presets;
+                    } else {
+                        arena_ = (arena_ + step + std::max(1, arenas.count)) %
+                                 std::max(1, arenas.count);
+                    }
+                    break;
+                case 3:
+                    if (roster.presetCount > 0) {
+                        squad_[1] = (squad_[1] + step + presets) % presets;
+                    }
+                    break;
+                default:
+                    arena_ = (arena_ + step + std::max(1, arenas.count)) %
+                             std::max(1, arenas.count);
+                    break;
             }
         }
     }
@@ -190,6 +211,9 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, const DifficultyT
         setup.humanSlots = joined;
         setup.aiDifficulty = difficulty_;
         setup.halfLengthTicks = static_cast<TickCount>(halfMinutes_) * 60u * 60u;
+        setup.arena = arena_ < arenas.count
+                          ? arenas.arenas[static_cast<std::size_t>(arena_)].id
+                          : kNoContent;
         for (int team = 0; team < 2; ++team) {
             const int index = squad_[static_cast<std::size_t>(team)];
             setup.squads[static_cast<std::size_t>(team)] =
@@ -306,6 +330,14 @@ void SetupScreen::draw(const Typography& type, const World& world) const {
     if (roster.presetCount > 0) {
         rows.push_back({"Home squad", squadName(squad_[0])});
         rows.push_back({"Away squad", squadName(squad_[1])});
+    }
+    if (world.arenaTable.count > 0) {
+        const World::ArenaDef& arena =
+            world.arenaTable.arenas[static_cast<std::size_t>(
+                std::min(arena_, world.arenaTable.count - 1))];
+        const std::string full = world.contentName(arena.id);
+        const std::size_t slash = full.find('/');
+        rows.push_back({"Arena", slash == std::string::npos ? full : full.substr(slash + 1)});
     }
 
     float labelWidth = 0.0f;

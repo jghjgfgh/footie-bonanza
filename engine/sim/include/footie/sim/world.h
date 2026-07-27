@@ -266,6 +266,72 @@ public:
     };
     Roster roster;
 
+    // --- arenas (DESIGN.md 6.5) ---------------------------------------------
+    // An arena is geometry plus the hazards it declares. The engine owns the
+    // geometry, because collision and goal detection read it; the hazards are only
+    // *named* here, and what one does stays with the mod that registered it.
+    struct ArenaDef {
+        static constexpr int kMaxHazards = 4;
+        ContentId id = kNoContent;
+        ArenaDesc desc;
+        int hazardCount = 0;
+        std::array<ContentId, kMaxHazards> hazards{};
+
+        bool declares(ContentId hazard) const {
+            for (int i = 0; i < hazardCount; ++i) {
+                if (hazards[static_cast<std::size_t>(i)] == hazard) return true;
+            }
+            return false;
+        }
+    };
+
+    struct ArenaTable {
+        static constexpr int kMaxArenas = 16;
+        int count = 0;
+        std::array<ArenaDef, kMaxArenas> arenas{};
+        ContentId chosen = kNoContent;
+
+        void clear() { *this = ArenaTable{}; }
+
+        const ArenaDef* find(ContentId id) const {
+            for (int i = 0; i < count; ++i) {
+                if (arenas[static_cast<std::size_t>(i)].id == id) {
+                    return &arenas[static_cast<std::size_t>(i)];
+                }
+            }
+            return nullptr;
+        }
+
+        bool add(const ArenaDef& arena) {
+            for (int i = 0; i < count; ++i) {
+                if (arenas[static_cast<std::size_t>(i)].id != arena.id) continue;
+                arenas[static_cast<std::size_t>(i)] = arena;
+                return true;
+            }
+            if (count >= kMaxArenas) return false;
+            arenas[static_cast<std::size_t>(count++)] = arena;
+            return true;
+        }
+
+        void remove(ContentId id) {
+            for (int i = 0; i < count; ++i) {
+                if (arenas[static_cast<std::size_t>(i)].id != id) continue;
+                arenas[static_cast<std::size_t>(i)] = arenas[static_cast<std::size_t>(--count)];
+                if (chosen == id) chosen = kNoContent;
+                return;
+            }
+        }
+    };
+    ArenaTable arenaTable;
+
+    // True when the active arena declares this hazard. Content asks this before
+    // acting, so the same hazard mod can be installed and simply not fire in an
+    // arena that never asked for it.
+    bool arenaHasHazard(ContentId hazard) const {
+        const ArenaDef* active = arenaTable.find(arenaTable.chosen);
+        return active ? active->declares(hazard) : false;
+    }
+
     // Which difficulty level from tuning/difficulty.lua the AI plays at. Match
     // setup rather than tuning, so changing it mid-session survives a tuning
     // reload. Starts deliberately past the end: reads clamp, so the default is

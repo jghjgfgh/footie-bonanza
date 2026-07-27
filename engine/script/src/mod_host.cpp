@@ -578,6 +578,7 @@ void ModHost::Impl::unloadMod(Mod& mod) {
             for (ContentId& chosen : roster.chosen) {
                 if (chosen == id) chosen = kNoContent;
             }
+            world->arenaTable.remove(id);
         }
     }
     // Handlers hold references into the VM, so they have to go before it closes.

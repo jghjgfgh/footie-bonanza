@@ -98,7 +98,8 @@ strikers.player.info(h)   --> { pos, vel, team, role, state, stunned, has_iframe
 strikers.player.stats(h)  --> { speed, power, defense }
 strikers.ball.state()     --> { mode, pos, carrier, last_touch_team, perfect }
 strikers.query.players_in_radius(pos, r)  --> array, nearest first
-strikers.arena.info()     --> { half_extents, goal_half_width }
+strikers.arena.info()     --> { id, half_extents, goal_half_width, goal_height, hazards }
+strikers.arena.has_hazard("base-hazards/shocked")  --> bool
 strikers.tuning.get("combat.knockdown_ticks")  --> number or nil
 ```
 
@@ -166,6 +167,15 @@ strikers.content.register_character{
     stats = { speed = 9, power = 3, defense = 3, charge_rate = 5, mass = 3 },
     is_captain = false,   -- captaincy is the character's, not the squad slot's
     can_keep = false,
+}
+
+strikers.content.register_arena{
+    id = "thunder-dome", name = "Thunder Dome",
+    half_extents = { x = 19.0, y = 4.0, z = 12.0 },
+    goal_half_width = 3.8, goal_height = 3.0, fence_restitution = 0.75,
+    -- Named, not defined: what a hazard does belongs to the mod that registered
+    -- it, and an arena only says which ones it wants.
+    hazards = { "base-hazards/shocked" },
 }
 
 strikers.content.register_team_preset{
@@ -269,4 +279,5 @@ put what needs to survive in `strikers.state`.
 
 ## Not implemented yet
 
-`strikers.hud`, `strikers.ipc`, `spawn.zone`, `register_hazard`, `register_arena`, asset loading and virtual paths. See DESIGN.md §6 for the intended shape of each.
+`strikers.hud`, `strikers.ipc`, `spawn.zone`, `register_hazard` as its own registration (hazards are currently a mod reacting to
+events, gated on `arena.has_hazard`), asset loading and virtual paths. See DESIGN.md §6 for the intended shape of each.
