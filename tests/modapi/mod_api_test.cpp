@@ -1109,3 +1109,30 @@ TEST_CASE("unloading the roster mod takes its characters with it") {
     }
     CHECK(captains == 2);
 }
+
+TEST_CASE("content identity changes when the content does") {
+    // The parity handshake is only worth having if this number moves when it should
+    // and stays put when it should not (DESIGN.md 3.7).
+    TempMods mods;
+    mods.add("alpha", R"(
+        strikers.content.register_item{ id = "thing", name = "Thing" }
+    )");
+    ModdedWorld modded;
+    REQUIRE(modded.load(mods) == 1);
+
+    const std::uint64_t original = modded.host.contentHash();
+    CHECK(original != 0);
+
+    // Reloading identical content is not a change.
+    REQUIRE(modded.host.reload("alpha"));
+    CHECK(modded.host.contentHash() == original);
+
+    // Editing the script is a change, even though the version string has not moved.
+    // Two players can both have "alpha 1.0.0" and one of them can have edited it,
+    // and that is precisely the case a version-only check would wave through.
+    mods.writeScript("alpha", R"(
+        strikers.content.register_item{ id = "thing", name = "Thing", cooldown = 30 }
+    )");
+    REQUIRE(modded.host.reload("alpha"));
+    CHECK(modded.host.contentHash() != original);
+}

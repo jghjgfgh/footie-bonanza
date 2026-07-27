@@ -206,4 +206,16 @@ void sysPlayerSwitching(World& w) {
     }
 }
 
+void releaseHumanSlot(World& w, int slot) {
+    // Idempotent on purpose. The netcode applies this on every tick from the agreed
+    // one onward rather than once, so that a rollback across the takeover cannot
+    // leave a departed player's character controlled by nobody — and so that player
+    // switching cannot quietly hand the slot back to a peer that has gone.
+    for (auto [entity, human] : w.registry.view<CHumanControlled>().each()) {
+        if (human.slot != static_cast<std::int8_t>(slot)) continue;
+        w.registry.remove<CHumanControlled>(entity);
+        break;
+    }
+}
+
 }  // namespace fb

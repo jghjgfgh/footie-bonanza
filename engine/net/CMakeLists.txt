@@ -4,20 +4,26 @@
 # runner does: the netcode is exercised by an in-process harness with no window, no
 # GL and no real sockets, and the moment it needs a renderer that stops being true.
 #
-# The transport is deliberately not in here yet. Rollback is testable — and is worth
-# testing — long before a packet exists, and building it against a virtual clock
-# first means a desync found later is a transport bug rather than a rollback one.
+# ENet reaches exactly one translation unit, enet_transport.cpp, and is linked
+# PRIVATE so nothing above the transport interface can accidentally start including
+# <enet/enet.h>. Rollback was built and tested against a virtual clock long before a
+# packet existed, which is why a desync found now is a transport bug rather than a
+# rollback one.
 
 add_library(footie_net STATIC
     src/input_ring.cpp
     src/rollback_driver.cpp
+    src/protocol.cpp
+    src/loopback_transport.cpp
+    src/session.cpp
+    src/enet_transport.cpp
 )
 
 target_include_directories(footie_net PUBLIC include)
 
 target_link_libraries(footie_net
     PUBLIC  footie_sim footie_core
-    PRIVATE footie_common_flags
+    PRIVATE footie_common_flags footie::enet
 )
 
 add_library(footie::net ALIAS footie_net)

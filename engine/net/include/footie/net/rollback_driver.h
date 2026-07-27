@@ -77,6 +77,33 @@ public:
     // prediction. Returns false when the driver stalled instead of advancing.
     bool advance();
 
+    // Hands a slot to the AI from `at` onward, because its peer is gone
+    // (DESIGN.md 3.7).
+    //
+    // The tick is agreed on the control channel rather than decided locally, and
+    // that is the whole design: every peer applies the same change on the same tick,
+    // so the takeover is part of the deterministic simulation and a replay of the
+    // match is still exact. From `at` the slot's input is empty and *known* — not
+    // predicted — which is also what unblocks confirmation for a peer that is never
+    // going to send another frame.
+    //
+    // Scheduling a tick that has already been simulated is normal: the arbiter
+    // picks the last tick it had real input for, and a peer running ahead on
+    // predictions rolls back to it.
+    void scheduleAiTakeover(int slot, Tick at);
+    Tick aiTakeoverTick(int slot) const;
+
+    // The most recent tick this peer has real input for on a slot, searching back no
+    // further than the ring holds. The session uses it to answer "how long has this
+    // player been silent" and to pick the tick the AI takes over on.
+    Tick lastKnownTick(int slot) const;
+
+    // What this peer believes a slot pressed on a tick. Used to flush a departing
+    // player's final frames to everyone, and to tell the two kinds of desync apart:
+    // same inputs and different states means the simulation is not deterministic,
+    // different inputs means the driver was fed the wrong frame.
+    InputFrame inputFor(int slot, Tick tick) const;
+
     Tick currentTick() const { return sim_ ? sim_->currentTick() : 0; }
 
     // The earliest tick any peer could still contradict. Nothing before it will ever
@@ -115,6 +142,7 @@ private:
         bool used = false;
     };
 
+    void applyTakeovers(Tick tick);
     void takeSnapshot();
     bool restoreTo(Tick tick);
     void applyInputsFor(Tick tick);
@@ -124,6 +152,10 @@ private:
     RollbackStats stats_{};
 
     std::array<InputRing, kMaxHumanSlots> inputs_{};
+
+    // When each slot stops being a player. Past the end of a match by default, so
+    // the common case is one comparison against a number that is never reached.
+    std::array<Tick, kMaxHumanSlots> aiFrom_{};
     std::vector<Snapshot> history_;
 
     // The earliest tick known to be wrong. Set when a remote frame contradicts a

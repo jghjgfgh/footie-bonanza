@@ -31,4 +31,12 @@ void sysEventDispatch(World& w);     // 14 deliver this tick's events
 void sysPlayerSwitching(World& w);   // 15 manual + automatic control handover
 void sysSnapshot(World& w);          // 16 publish the render snapshot
 
+// Hands a slot's character back to the AI (DESIGN.md 3.7, disconnect handling).
+//
+// Simulation state, not presentation: who is human-controlled changes what the AI
+// system does, so online it must happen on the same tick for everyone. The netcode
+// therefore applies it from inside the tick loop at an agreed tick rather than the
+// moment a socket closes, and a rollback across that tick re-applies it.
+void releaseHumanSlot(World& w, int slot);
+
 }  // namespace fb

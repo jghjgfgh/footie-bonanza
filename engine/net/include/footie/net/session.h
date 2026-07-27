@@ -1,0 +1,157 @@
+#pragma once
+
+// The session layer (DESIGN.md 3.7).
+//
+// Everything between "there is a socket" and "the rollback driver has inputs":
+// the parity handshake, slot assignment, redundant input exchange, the desync
+// tripwire, and what happens when somebody's connection dies mid-match.
+//
+// There is no server. Every peer runs the whole simulation and only inputs cross
+// the wire. One peer is *arbiter*, and only for bookkeeping that has no bearing on
+// the match — who gets which slot, and which tick a departed player's character
+// starts being driven by the AI. It never decides an outcome, because the moment
+// something in here could decide an outcome, the peers would have to trust it, and
+// then the sim would be served rather than replicated.
+//
+// The session drives the transport but never touches a socket, which is what lets
+// a whole match be played over an in-memory network with 150 ms of latency and 3%
+// loss, deterministically, in under a second.
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "footie/core/time.h"
+#include "footie/net/protocol.h"
+#include "footie/net/rollback_driver.h"
+#include "footie/net/transport.h"
+#include "footie/sim/input.h"
+#include "footie/sim/simulation.h"
+
+namespace fb {
+
+enum class SessionState : std::uint8_t {
+    Idle,
+    Connecting,     // socket opened, waiting to be told we are connected
+    Handshaking,    // Hello sent, waiting for Welcome or Reject
+    Lobby,          // agreed on the match, not yet playing
+    Playing,
+    Ended,          // finished, or someone said goodbye
+    Failed,         // refused, timed out, or desynced — see failureText()
+};
+
+// Who we are, for the parity handshake. Any difference in the hashes means the two
+// machines would simulate different matches, so the session refuses rather than
+// letting it be discovered forty seconds in.
+struct SessionIdentity {
+    std::uint64_t buildId = 0;
+    std::uint64_t contentHash = 0;    // enabled mods: ids, versions, script sources
+    std::uint64_t tuningHash = 0;
+    std::string displayName;
+    int localPlayers = 1;             // couch co-op joining as a single peer
+};
+
+// What everyone has to agree the match *is*. The host decides it; joiners are told.
+struct SessionMatch {
+    std::uint64_t seed = 0;
+    int aiDifficulty = 0;
+    TickCount halfLengthTicks = 0;
+    std::uint64_t squads[2] = {0, 0};
+    std::uint64_t arena = 0;
+};
+
+struct SessionConfig {
+    RollbackConfig rollback;
+
+    // How often peers exchange a state hash, and how far back the hash refers to.
+    // The lag has to clear the rollback window (so the tick is settled) and stay
+    // inside the snapshot ring (so the receiver still has it to compare against).
+    TickCount hashIntervalTicks = 60;
+    TickCount hashLagTicks = 16;
+
+    // How long a peer may be silent before the arbiter hands its slots to the AI.
+    TickCount silenceBeforeTakeover = 120;   // 2 s
+
+    int maxPeers = 3;
+};
+
+struct SessionPeerView {
+    int index = 0;
+    int firstSlot = 0;
+    int localPlayers = 0;
+    std::string name;
+    bool connected = false;
+    bool ready = false;      // handshake complete
+    int roundTripMs = -1;
+};
+
+// What a desync looks like when it happens. Kept rather than logged and discarded,
+// because the first question is always "which tick, and by how much".
+struct DesyncReport {
+    bool detected = false;
+    Tick tick = 0;
+    std::uint64_t localHash = 0;
+    std::uint64_t remoteHash = 0;
+    int peerIndex = 0;
+};
+
+class Session {
+public:
+    Session();
+    ~Session();
+
+    Session(const Session&) = delete;
+    Session& operator=(const Session&) = delete;
+
+    // Opens a session others can join. The host is peer 0 and the arbiter, and
+    // takes the first slots.
+    bool host(Transport& transport, std::uint16_t port, const SessionIdentity& identity,
+              const SessionMatch& match, const SessionConfig& config);
+
+    // Connects to a host. Everything else — slots, seed, match settings — arrives
+    // in the Welcome, because a joiner does not get an opinion about the match it
+    // is joining.
+    bool join(Transport& transport, const std::string& address, std::uint16_t port,
+              const SessionIdentity& identity, const SessionConfig& config);
+
+    // Drains the transport and services whatever state we are in. Safe — and
+    // expected — every frame, including before a match exists.
+    void pump();
+
+    // Binds the simulation the session drives. Called once both ends agree on the
+    // match; the world must already be spawned from `match()`.
+    void beginMatch(Simulation& sim);
+
+    // One tick. `localFrames` holds this peer's own players' input, in slot order
+    // from firstSlot(). Returns false when the driver stalled rather than advancing
+    // — the caller should render the previous frame again and show a connection
+    // indicator rather than treating it as an error.
+    bool advance(std::span<const InputFrame> localFrames);
+
+    // Leaves cleanly, so the other end can tell quitting from crashing.
+    void leave();
+
+    SessionState state() const;
+    const std::string& failureText() const;
+
+    bool isArbiter() const;
+    int localIndex() const;
+    int firstSlot() const;
+    int localPlayers() const;
+    const SessionMatch& match() const;
+
+    std::vector<SessionPeerView> peers() const;
+    const DesyncReport& desync() const;
+
+    // Null until beginMatch. Exposed because the debug overlay and the connection
+    // indicator want the stall and rollback counters.
+    RollbackDriver* driver();
+    const RollbackDriver* driver() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace fb

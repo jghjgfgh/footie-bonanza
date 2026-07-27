@@ -5,6 +5,7 @@
 
 #include "footie/core/hash.h"
 #include "footie/core/log.h"
+#include "footie/sim/systems.h"
 #include "footie/sim/world.h"
 
 namespace fb {
@@ -15,6 +16,7 @@ void RollbackDriver::attach(Simulation& sim, const RollbackConfig& config) {
     stats_ = RollbackStats{};
 
     for (InputRing& ring : inputs_) ring.reset();
+    aiFrom_.fill(std::numeric_limits<Tick>::max());
     history_.assign(static_cast<std::size_t>(std::max(2, config.historyTicks)), Snapshot{});
     dirty_ = false;
     dirtyFrom_ = 0;
@@ -40,8 +42,58 @@ void RollbackDriver::submitLocal(int slot, const InputFrame& frame) {
     inputs_[static_cast<std::size_t>(slot)].submit(at, frame);
 }
 
+void RollbackDriver::scheduleAiTakeover(int slot, Tick at) {
+    if (!sim_ || slot < 0 || slot >= kMaxHumanSlots) return;
+    if (aiFrom_[static_cast<std::size_t>(slot)] <= at) return;   // already gone, earlier
+    aiFrom_[static_cast<std::size_t>(slot)] = at;
+
+    logInfo("net: slot {} is played by the AI from tick {}", slot, at);
+
+    // Ticks from `at` onward were simulated on a guess about a player who is not
+    // coming back. Correct them the same way any other wrong prediction is
+    // corrected, rather than living with a divergence nobody would ever detect.
+    if (at < sim_->currentTick() && (!dirty_ || at < dirtyFrom_)) {
+        dirty_ = true;
+        dirtyFrom_ = at;
+    }
+}
+
+Tick RollbackDriver::aiTakeoverTick(int slot) const {
+    if (slot < 0 || slot >= kMaxHumanSlots) return std::numeric_limits<Tick>::max();
+    return aiFrom_[static_cast<std::size_t>(slot)];
+}
+
+Tick RollbackDriver::lastKnownTick(int slot) const {
+    if (!sim_ || slot < 0 || slot >= kMaxHumanSlots) return 0;
+    const InputRing& ring = inputs_[static_cast<std::size_t>(slot)];
+    Tick tick = sim_->currentTick();
+    for (int scanned = 0; scanned < InputRing::kCapacity && tick > 0; ++scanned, --tick) {
+        if (ring.isKnown(tick)) return tick;
+    }
+    return tick;
+}
+
+InputFrame RollbackDriver::inputFor(int slot, Tick tick) const {
+    if (slot < 0 || slot >= kMaxHumanSlots) return InputFrame{};
+    return inputs_[static_cast<std::size_t>(slot)].at(tick);
+}
+
+void RollbackDriver::applyTakeovers(Tick tick) {
+    if (!sim_) return;
+    for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
+        if (tick < aiFrom_[static_cast<std::size_t>(slot)]) continue;
+        releaseHumanSlot(sim_->world(), slot);
+    }
+}
+
 void RollbackDriver::submitRemote(int slot, Tick tick, const InputFrame& frame) {
     if (!sim_ || slot < 0 || slot >= kMaxHumanSlots) return;
+
+    // Anything a departed peer managed to send for a tick it no longer owns is
+    // discarded. The takeover tick is agreed; what arrived after it is not, and one
+    // peer acting on a straggling packet that another peer never received is
+    // exactly the sort of thing that ends a match forty seconds later.
+    if (tick >= aiFrom_[static_cast<std::size_t>(slot)]) return;
 
     const bool contradicted = inputs_[static_cast<std::size_t>(slot)].submit(tick, frame);
     if (!contradicted) return;
@@ -107,6 +159,14 @@ void RollbackDriver::applyInputsFor(Tick tick) {
     if (!sim_) return;
     World& world = sim_->world();
     for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
+        if (tick >= aiFrom_[static_cast<std::size_t>(slot)]) {
+            // Submitted rather than merely used: an empty frame that is *known*
+            // advances confirmation, and without that the session would wait
+            // forever on input from a peer that has gone.
+            inputs_[static_cast<std::size_t>(slot)].submit(tick, InputFrame{});
+            world.humanInput[static_cast<std::size_t>(slot)] = InputFrame{};
+            continue;
+        }
         // predictFor rather than at: simulating a tick on a guess only counts as a
         // prediction if the guess is written down, and an unrecorded guess can
         // never be found wrong.
@@ -168,6 +228,7 @@ bool RollbackDriver::advance() {
             // because they are part of the deterministic simulation.
             for (Tick tick = dirtyFrom_; tick < present; ++tick) {
                 applyInputsFor(tick);
+                applyTakeovers(tick);
                 takeSnapshot();
                 sim_->tick();
             }
@@ -187,6 +248,7 @@ bool RollbackDriver::advance() {
     if (predicted) ++stats_.predictedTicks;
 
     applyInputsFor(present);
+    applyTakeovers(present);
     takeSnapshot();
     sim_->tick();
     return true;

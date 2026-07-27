@@ -1,0 +1,164 @@
+#pragma once
+
+// The wire format (DESIGN.md 3.7).
+//
+// Six message types, each a plain struct with an encoder and a decoder. Two rules
+// shape all of it.
+//
+// The first: everything arriving from the network is hostile until proven
+// otherwise. Every decode is bounds-checked against the buffer actually held and
+// every length is checked against a fixed maximum before anything is reserved.
+// This is the same lesson the snapshot framing learned the hard way — a truncated
+// snapshot once asked EnTT to allocate three gigabytes — except that a snapshot
+// came from our own disk and these bytes come from a stranger.
+//
+// The second: nothing on the wire refers to a peer by transport handle. Handles
+// are local numbering; the same machine is a different handle on every peer. Slots
+// and session-assigned indices are what both ends can agree about.
+//
+// Input frames carry `move` and `held` only. The edge masks are derived inside the
+// simulation from the previous tick's held mask, so sending them would be sending
+// something the receiver recomputes anyway — and if the two ever disagreed, the
+// disagreement would be invisible until it changed a match.
+
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "footie/core/time.h"
+#include "footie/sim/input.h"
+
+namespace fb {
+
+// Bumped whenever the meaning of any message changes. Peers that disagree here
+// cannot even parse each other's rejection, so it is the first field of the first
+// message and never moves.
+inline constexpr std::uint16_t kProtocolVersion = 1;
+
+inline constexpr int kMaxInputFramesPerPacket = 8;
+inline constexpr std::size_t kMaxDisplayName = 31;
+inline constexpr std::size_t kMaxDetailText = 255;
+inline constexpr std::size_t kMaxMessageBytes = 1200;   // below the usual MTU
+
+enum class MessageType : std::uint8_t {
+    Hello = 1,
+    Welcome,
+    Reject,
+    Inputs,
+    StateHash,
+    Control,
+};
+
+enum class Platform : std::uint8_t { Unknown = 0, Windows, Linux, MacOS };
+
+// Why a session was refused. The detail string carries the readable diff; this is
+// what the UI switches on.
+enum class RejectReason : std::uint8_t {
+    ProtocolMismatch = 1,
+    BuildMismatch,
+    ContentMismatch,
+    SessionFull,
+    AlreadyStarted,
+};
+
+enum class ControlKind : std::uint8_t {
+    // A slot's peer has gone quiet and everyone agrees the AI takes it from this
+    // tick. Sent by the arbiter, applied by everyone at the same tick, so replays
+    // stay exact.
+    AiTakeover = 1,
+
+    // The slot's peer is back and wants the state to catch up from.
+    RejoinRequest,
+
+    // Pause is a vote that takes effect at an agreed tick, not a local freeze:
+    // there is no such thing as pausing someone else's simulation.
+    PauseVote,
+
+    // A clean goodbye, so the other end can distinguish quitting from crashing.
+    Bye,
+};
+
+// --- messages ---------------------------------------------------------------------
+
+// Sent by a joiner the moment the socket comes up. Everything needed to decide
+// whether these two machines can play the same match.
+struct HelloMessage {
+    std::uint16_t protocolVersion = kProtocolVersion;
+    std::uint64_t buildId = 0;        // git describe, hashed
+    Platform platform = Platform::Unknown;
+    std::uint64_t contentHash = 0;    // enabled mods: ids, versions, script sources
+    std::uint64_t tuningHash = 0;     // every tuning table
+    std::uint8_t localPlayers = 1;    // couch co-op joining as one peer
+    std::string displayName;
+};
+
+// The host's answer: who you are in this session, and what match you are joining.
+struct WelcomeMessage {
+    std::uint8_t peerIndex = 0;       // session-wide, stable, arbiter is 0
+    std::uint8_t firstSlot = 0;       // input slots [firstSlot, firstSlot+localPlayers)
+    std::uint8_t localPlayers = 1;
+    std::uint64_t seed = 0;
+    std::uint8_t aiDifficulty = 0;
+    std::uint32_t halfLengthTicks = 0;
+    std::uint64_t squads[2] = {0, 0};
+    std::uint64_t arena = 0;
+    std::uint32_t startTick = 0;      // the tick the match begins on
+};
+
+struct RejectMessage {
+    RejectReason reason = RejectReason::ProtocolMismatch;
+    std::string detail;               // human-readable, shown verbatim
+};
+
+// The hot path. Redundant by design: every packet repeats the last several frames,
+// so a dropped packet costs nothing unless the whole window drops.
+struct InputsMessage {
+    std::uint8_t slot = 0;
+    Tick baseTick = 0;                // tick of frames[0]
+    std::vector<InputFrame> frames;   // consecutive from baseTick
+};
+
+// The desync tripwire, exchanged every 60 ticks on the reliable channel.
+struct StateHashMessage {
+    Tick tick = 0;
+    std::uint64_t hash = 0;
+};
+
+struct ControlMessage {
+    ControlKind kind = ControlKind::Bye;
+    Tick tick = 0;                    // the tick it takes effect on
+    std::uint8_t slot = 0;
+    std::uint8_t flag = 0;            // PauseVote: 1 to pause, 0 to resume
+};
+
+// --- coding -------------------------------------------------------------------------
+
+// Every encoder appends; every decoder returns false rather than throwing, and
+// leaves the output untouched when it does. A false return is a peer to drop, not
+// a condition to recover from.
+void encodeHello(const HelloMessage& message, std::vector<std::uint8_t>& out);
+void encodeWelcome(const WelcomeMessage& message, std::vector<std::uint8_t>& out);
+void encodeReject(const RejectMessage& message, std::vector<std::uint8_t>& out);
+void encodeInputs(const InputsMessage& message, std::vector<std::uint8_t>& out);
+void encodeStateHash(const StateHashMessage& message, std::vector<std::uint8_t>& out);
+void encodeControl(const ControlMessage& message, std::vector<std::uint8_t>& out);
+
+// Reads the leading type byte without consuming the message. False for an empty
+// buffer or a type this build has never heard of.
+bool peekMessageType(std::span<const std::uint8_t> bytes, MessageType& out);
+
+bool decodeHello(std::span<const std::uint8_t> bytes, HelloMessage& out);
+bool decodeWelcome(std::span<const std::uint8_t> bytes, WelcomeMessage& out);
+bool decodeReject(std::span<const std::uint8_t> bytes, RejectMessage& out);
+bool decodeInputs(std::span<const std::uint8_t> bytes, InputsMessage& out);
+bool decodeStateHash(std::span<const std::uint8_t> bytes, StateHashMessage& out);
+bool decodeControl(std::span<const std::uint8_t> bytes, ControlMessage& out);
+
+// The platform this build was compiled for, for the parity handshake.
+Platform currentPlatform();
+
+// A readable explanation of a refusal, for the UI and the log.
+std::string describeReject(const RejectMessage& message);
+
+}  // namespace fb

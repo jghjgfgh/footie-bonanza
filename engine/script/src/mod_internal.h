@@ -94,6 +94,12 @@ struct Mod {
     // Script mtimes, for hot reload.
     std::map<std::string, std::int64_t> scriptTimes;
 
+    // Hash of the script source as it was actually run. Not the mtime and not the
+    // version string: two players can both have "crazy-bombs 1.2.0" and one of them
+    // can have edited it, and the parity handshake has to catch that before kickoff
+    // rather than let it surface as a desync in the second half.
+    std::uint64_t sourceHash = 0;
+
     bool runnable(Tick tick) const { return !disabled && tick >= suspendedUntil; }
 };
 

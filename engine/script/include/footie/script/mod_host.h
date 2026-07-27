@@ -98,6 +98,13 @@ public:
 
     std::vector<ModStatus> status() const;
 
+    // Identity of the loaded content, for the online parity handshake
+    // (DESIGN.md 3.7). Covers every loaded mod's id, version, script source and
+    // whether it is disabled — everything that would make two peers simulate
+    // differently. A mismatch refuses the session with a readable diff instead of
+    // letting it become a desync twenty minutes later.
+    std::uint64_t contentHash() const;
+
     // Reads a number out of a mod's `strikers.state`. That store is the only legal
     // home for match-affecting mod state (DESIGN.md 6.10), which makes it the only
     // thing worth inspecting from outside — for the debug overlay now, and for the

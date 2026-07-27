@@ -225,6 +225,37 @@ else()
     target_link_libraries(footie_sol2 INTERFACE sol2 footie::lua)
 endif()
 
+# --- ENet (online transport) ------------------------------------------------------
+# UDP with optional reliability per channel, which is exactly the split the
+# netcode wants: inputs unreliable and redundant, handshake and control messages
+# reliable (DESIGN.md 3.7). Small enough to read end to end, which is worth a
+# great deal in a subsystem whose failures look like "the match desynced".
+#
+# The engine only ever sees the transport interface, so this dependency reaches
+# precisely one translation unit. That is deliberate: it is the piece most likely
+# to be swapped later, and the rollback driver must never learn what a socket is.
+find_package(unofficial-enet CONFIG QUIET)
+if(TARGET unofficial::enet::enet)
+    add_library(footie::enet ALIAS unofficial::enet::enet)
+else()
+    FetchContent_Declare(enet
+        URL      "https://github.com/lsalzman/enet/archive/refs/tags/v1.3.18.tar.gz"
+        URL_HASH SHA256=28603c895f9ed24a846478180ee72c7376b39b4bb1287b73877e5eae7d96b0dd
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        SYSTEM
+    )
+    FetchContent_MakeAvailable(enet)
+    if(NOT TARGET enet)
+        message(FATAL_ERROR "ENet target missing after dependency setup")
+    endif()
+    # ENet predates usage requirements: its CMakeLists calls include_directories()
+    # for itself and tells consumers nothing, so a link against the target compiles
+    # nothing. SYSTEM so its warnings are not ours to fix.
+    FetchContent_GetProperties(enet SOURCE_DIR footie_enet_dir)
+    target_include_directories(enet SYSTEM INTERFACE "${footie_enet_dir}/include")
+    add_library(footie::enet ALIAS enet)
+endif()
+
 # --- doctest (tests only) --------------------------------------------------------
 if(FOOTIE_BUILD_TESTS)
     find_package(doctest CONFIG QUIET)

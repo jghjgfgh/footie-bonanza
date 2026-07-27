@@ -11,6 +11,7 @@
 
 #include "api_common.h"
 #include "api_world.h"
+#include "footie/core/hash.h"
 #include "footie/core/log.h"
 #include "footie/sim/world.h"
 #include "mod_internal.h"
@@ -537,6 +538,7 @@ bool ModHost::Impl::loadMod(const ModManifest& manifest, std::string& error) {
         return false;
     }
     mod->scriptTimes[entry.string()] = fileWriteTime(entry);
+    mod->sourceHash = hashBytes(source.data(), source.size());
 
     const VmResult result = mod->vm.run(source, manifest.id + "/" + manifest.entry);
     if (!result) {
@@ -758,6 +760,20 @@ const std::vector<ModHost::FxCommand>& ModHost::drainCommands() {
     impl_->drained.swap(impl_->commands);
     impl_->commands.clear();
     return impl_->drained;
+}
+
+std::uint64_t ModHost::contentHash() const {
+    // Load order, not sorted order. Mods are loaded in dependency order, and two
+    // peers whose load orders differ are running different content whatever the set
+    // contains — so the hash should say so rather than paper over it.
+    StateHasher h;
+    for (const auto& mod : impl_->mods) {
+        h.text(mod->manifest.id);
+        h.text(mod->manifest.version);
+        h.value(mod->sourceHash);
+        h.value(mod->disabled);
+    }
+    return h.digest();
 }
 
 std::vector<ModStatus> ModHost::status() const {
