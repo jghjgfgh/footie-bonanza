@@ -1,0 +1,68 @@
+#pragma once
+
+// Match setup and press-to-join (DESIGN.md 3.6).
+//
+// The gap this closes: the game claimed every connected device at startup and
+// dealt them into alternating teams, which is a Phase 1 stand-in whose own comment
+// said Phase 4 would replace it. It never did, so couch multiplayer — the reason
+// controller support exists at all — had no way in. `pollForJoin` was written and
+// never called by anything.
+//
+// Built on the same pieces as the pause menu: raw device input rather than bound
+// actions (a player rebinding Pass to Enter must still be able to press Enter to
+// join), focus navigation that works from a pad, and the same panel look.
+
+#include <array>
+#include <string>
+#include <vector>
+
+#include "footie/render/input_devices.h"
+#include "footie/render/typography.h"
+#include "footie/sim/input.h"
+
+namespace fb {
+
+// What the setup screen hands back to the host when it is done.
+struct MatchSetup {
+    int humanSlots = 0;
+    int aiDifficulty = -1;      // -1 leaves whatever the world already has
+    TickCount halfLengthTicks = 0;  // 0 leaves the tuned value alone
+};
+
+class SetupScreen {
+public:
+    enum class Result { Waiting, Start, Quit };
+
+    void open(InputDevices& devices);
+    bool isOpen() const { return open_; }
+    void close() { open_ = false; }
+
+    // Polls devices, handles joining, leaving and team changes. Returns Start when
+    // the players have said they are ready.
+    Result update(InputDevices& devices, MatchSetup& setup);
+    void draw(const Typography& type, const InputDevices& devices) const;
+
+private:
+    struct SlotView {
+        bool joined = false;
+        int deviceId = 0;
+        std::string deviceName;
+        TeamId team = 0;
+        bool ready = false;
+    };
+
+    void refreshSlots(const InputDevices& devices);
+
+    bool open_ = false;
+    std::array<SlotView, kMaxHumanSlots> slots_{};
+
+    // Difficulty and half length sit under the join list, driven by whoever is in
+    // slot 0 — someone has to own the match settings, and the first player in is
+    // the least surprising answer.
+    int focus_ = 0;
+    int difficulty_ = -1;
+    int halfMinutes_ = 3;
+    float repeatCooldown_ = 0.0f;
+};
+
+}  // namespace fb

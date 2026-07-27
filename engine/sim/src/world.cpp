@@ -113,6 +113,22 @@ void World::reset(std::uint64_t seed) {
     rng.reseed(seed);
     tick = 0;
     humanInput = {};
+
+    // The physics world goes with them. Clearing the registry destroys the
+    // entities but not the Jolt bodies they owned, so a restarted match would have
+    // played inside the collision shapes of the last one — invisible, and exactly
+    // the kind of thing that reads as "the ball bounced off nothing".
+    // spawnMatchScene rebuilds it on demand.
+    physics.reset();
+
+    // Match state and the per-team pools are part of a match, not of the world.
+    match = MatchState{};
+    pendingItemAwards = {};
+    itemSpawnCooldown = {};
+    itemTable.clear();
+    ball = entt::null;
+    ballPreviousPos = Vec3{};
+    humanSlots = {};
 }
 
 }  // namespace fb

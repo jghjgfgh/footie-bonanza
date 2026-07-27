@@ -22,6 +22,7 @@
 #include "footie/render/input_devices.h"
 #include "footie/audio/audio.h"
 #include "footie/render/menu.h"
+#include "footie/render/setup_screen.h"
 #include "footie/render/renderer.h"
 #include "footie/script/mod_host.h"
 #include "footie/sim/rules.h"
@@ -69,20 +70,6 @@ Options parseArgs(int argc, char** argv) {
     return opts;
 }
 
-// Phase 1 stands in for the press-to-join flow (DESIGN.md 3.6) by claiming every
-// connected device at startup. Phase 4 replaces this with the real join UI;
-// the assignment model underneath is already the final one.
-void autoAssignDevices(fb::InputDevices& devices) {
-    devices.refresh();
-    int slot = 0;
-    for (const fb::DeviceInfo& device : devices.devices()) {
-        if (slot >= fb::kMaxHumanSlots) break;
-        devices.assign(device.id, slot, static_cast<fb::TeamId>(slot % 2));
-        ++slot;
-    }
-    fb::logInfo("{} device(s) assigned to human slots", slot);
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -95,7 +82,6 @@ int main(int argc, char** argv) {
     }
 
     fb::InputDevices devices;
-    autoAssignDevices(devices);
 
     // Tuning is loaded before the world is built: the ball's radius and the
     // arena's gravity come from it, and edits land live while the game runs
@@ -123,8 +109,13 @@ int main(int argc, char** argv) {
     modOptions.seed = 0x5052494b45525321ULL;
     mods.loadAll(modOptions);
 
-    const int humanSlots = static_cast<int>(devices.assignments().size());
-    fb::spawnMatchScene(sim.world(), humanSlots);
+    // No match yet. The setup screen decides who is playing, and only then is a
+    // scene spawned — this used to claim every connected device at startup and deal
+    // them into alternating teams, which meant couch multiplayer, the reason
+    // controller support exists, had no way in (DESIGN.md 3.6).
+    fb::SetupScreen setup;
+    fb::MatchSetup matchSetup;
+    setup.open(devices);
 
     // Juice subscribes on the presentation lane and can never write simulation
     // state — the split that makes it safe to add feel freely (DESIGN.md 5.2).
@@ -150,6 +141,20 @@ int main(int argc, char** argv) {
     // raylib exits on Escape by default, which cannot coexist with Escape opening
     // the pause menu.
     SetExitKey(KEY_NULL);
+
+    // Starting a match from the setup screen's answer. Also the path back to it,
+    // so "quit to setup" and "first launch" are the same code.
+    const auto startMatch = [&](const fb::MatchSetup& chosen) {
+        // Through World::reset, which also drops the physics world: clearing the
+        // registry alone leaves the previous match's collision bodies standing.
+        // Subscriptions survive it, so juice, audio and mods stay attached.
+        sim.world().reset(0x5052494b45525321ULL);
+        if (chosen.aiDifficulty >= 0) sim.world().aiDifficulty = chosen.aiDifficulty;
+        if (chosen.halfLengthTicks > 0) {
+            sim.world().tuning.rules.halfLengthTicks = chosen.halfLengthTicks;
+        }
+        fb::spawnMatchScene(sim.world(), chosen.humanSlots);
+    };
 
     fb::PauseMenu menu;
     renderer.setPauseMenu(&menu);
@@ -183,6 +188,23 @@ int main(int argc, char** argv) {
 
         // Opening the menu is checked before input is polled, so the press that
         // opens it is not also delivered to the pitch.
+        // Setup owns the frame while it is up: no ticks, no pause menu, no HUD.
+        if (setup.isOpen()) {
+            const fb::SetupScreen::Result result = setup.update(devices, matchSetup);
+            if (result == fb::SetupScreen::Result::Quit) break;
+            if (result == fb::SetupScreen::Result::Start) startMatch(matchSetup);
+
+            BeginDrawing();
+            setup.draw(renderer.type(), devices);
+            EndDrawing();
+
+            ++frame;
+            if (opts.screenshotPath && frame == opts.screenshotFrame) {
+                TakeScreenshot(opts.screenshotPath);
+            }
+            continue;
+        }
+
         bool openedThisFrame = false;
         if (IsKeyPressed(KEY_ESCAPE) && !menu.isOpen()) {
             menu.open();
@@ -205,7 +227,11 @@ int main(int argc, char** argv) {
             audio.setEnabled(audioEnabled);
             audio.setMasterVolume(masterVolume);
 
-            if (action == fb::MenuAction::RestartMatch) fb::startMatch(sim.world(), 0);
+            if (action == fb::MenuAction::RestartMatch) {
+                menu.close();
+                setup.open(devices);
+                continue;
+            }
             if (action == fb::MenuAction::Quit) break;
             // Saved on the way out rather than on every keystroke: a settings file
             // rewritten sixty times a second is one that a crash at the wrong moment

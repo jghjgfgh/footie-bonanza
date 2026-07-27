@@ -1,6 +1,7 @@
 #include "footie/render/typography.h"
 
 #include <filesystem>
+#include <vector>
 
 #include "footie/core/log.h"
 
@@ -11,13 +12,29 @@ namespace {
 // a glyph atlas is what made the old bitmap font look chewed.
 constexpr int kAtlasSize = 96;
 
+// The glyphs to bake. raylib's default is ASCII only, so an em-dash or an ellipsis
+// — both of which read better than the alternatives and both of which I had already
+// used — came out as "?". Latin-1 covers the accented names a roster will want
+// later; the tail is the typography a UI actually uses.
+std::vector<int> glyphSet() {
+    std::vector<int> codepoints;
+    for (int c = 32; c <= 126; ++c) codepoints.push_back(c);       // ASCII
+    for (int c = 0xA1; c <= 0xFF; ++c) codepoints.push_back(c);    // Latin-1 supplement
+    for (const int c : {0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026, 0x00D7}) {
+        codepoints.push_back(c);  // en/em dash, curly quotes, ellipsis, multiply
+    }
+    return codepoints;
+}
+
 Font loadFace(const std::filesystem::path& path, bool& ok) {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) {
         ok = false;
         return GetFontDefault();
     }
-    Font font = LoadFontEx(path.string().c_str(), kAtlasSize, nullptr, 0);
+    std::vector<int> codepoints = glyphSet();
+    Font font = LoadFontEx(path.string().c_str(), kAtlasSize, codepoints.data(),
+                           static_cast<int>(codepoints.size()));
     if (font.texture.id == 0) {
         ok = false;
         return GetFontDefault();

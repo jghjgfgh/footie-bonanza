@@ -57,8 +57,12 @@ sudo apt-get install libgl1-mesa-dev libx11-dev libxrandr-dev \
 ./build/default/headless/footie-headless --list-events
 ```
 
-Controls (placeholder — every connected pad plus the keyboard is auto-assigned to a
-player slot; the press-to-join flow lands in Phase 4):
+**Getting into a match.** The game opens on a setup screen: press your confirm button
+(Enter, or A on a pad) to claim a slot, left/right to switch team, and START or F1 to
+kick off. Up to four players, any team split, and starting with nobody joined plays an
+AI-vs-AI match. Backspace or B leaves a slot; Escape quits.
+
+Controls:
 
 | Action | Keyboard | Gamepad |
 |---|---|---|

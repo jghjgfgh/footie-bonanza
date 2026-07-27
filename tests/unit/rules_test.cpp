@@ -266,3 +266,49 @@ TEST_CASE("a ball held against the fence stays inside the arena") {
         REQUIRE(w.arena.contains(pos, 0.1f));
     }
 }
+
+// --- restarting a match ----------------------------------------------------------
+// The setup screen can send you back and start another match, so resetting has to
+// leave nothing of the last one behind.
+
+TEST_CASE("resetting a world drops the physics bodies with the entities") {
+    // The bug this pins: clearing the registry destroys the entities but not the
+    // Jolt bodies they owned, so the next match would be played inside the previous
+    // match's collision shapes — invisible, and it reads as the ball bouncing off
+    // nothing.
+    Simulation sim{0x8E5E7ULL};
+    World& w = sim.world();
+    spawnMatchScene(w, 0);
+    REQUIRE(w.physics != nullptr);
+
+    w.reset(0x1234);
+
+    CHECK(w.physics == nullptr);
+    CHECK(w.registry.view<CCharState>().size() == 0);
+    CHECK_FALSE(w.registry.valid(w.ball));
+    CHECK(w.tick == 0);
+
+    // And a fresh match builds its own, rather than inheriting anything.
+    spawnMatchScene(w, 0);
+    CHECK(w.physics != nullptr);
+    CHECK(w.registry.view<CCharState>().size() == 10);
+}
+
+TEST_CASE("resetting clears match state and the item pools") {
+    Simulation sim{0xC1EA2};
+    World& w = sim.world();
+    spawnMatchScene(w, 0);
+
+    w.match.score = {3, 1};
+    w.pendingItemAwards = {2, 2};
+    w.itemSpawnCooldown = {60, 60};
+
+    w.reset(0x1234);
+
+    CHECK(w.match.score[0] == 0);
+    CHECK(w.match.score[1] == 0);
+    CHECK(w.match.phase == MatchPhase::Boot);
+    CHECK(w.pendingItemAwards[0] == 0);
+    CHECK(w.itemSpawnCooldown[0] == 0);
+    CHECK(w.itemTable.count == 0);
+}
