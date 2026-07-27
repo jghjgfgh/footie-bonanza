@@ -65,6 +65,21 @@ struct Session::Impl {
     std::vector<std::uint8_t> scratch;
     Tick lastHashSent = 0;
 
+    // The hash of the world as it was before anybody had played a tick, and any
+    // peer's copy of it that arrived before we had spawned ours.
+    //
+    // This is the most useful single number in the whole protocol. Comparing it
+    // says whether the two machines even started from the same match, which is a
+    // completely different problem from drifting apart during play — different
+    // builds, different content, or something in the world that the handshake's
+    // hashes do not cover. Without it, a session that never agreed about anything
+    // reports "desynced at tick 44", which is simply the first tick the two
+    // happened to compare and says nothing about the cause.
+    std::uint64_t startHash = 0;
+    bool started = false;
+    std::uint64_t pendingStartHash = 0;
+    int pendingStartPeer = -1;
+
     Peer* peerByHandle(PeerHandle handle) {
         for (Peer& peer : peers) {
             if (peer.handle == handle) return &peer;
@@ -104,6 +119,7 @@ struct Session::Impl {
         HelloMessage hello;
         hello.protocolVersion = kProtocolVersion;
         hello.buildId = identity.buildId;
+        hello.buildLabel = identity.buildLabel;
         hello.platform = currentPlatform();
         hello.contentHash = identity.contentHash;
         hello.tuningHash = identity.tuningHash;
@@ -124,7 +140,11 @@ struct Session::Impl {
         }
         if (hello.buildId != identity.buildId) {
             reject.reason = RejectReason::BuildMismatch;
-            reject.detail = "build " + hex(hello.buildId) + " against " + hex(identity.buildId);
+            const std::string theirs = hello.buildLabel.empty() ? hex(hello.buildId)
+                                                                : hello.buildLabel;
+            const std::string ours = identity.buildLabel.empty() ? hex(identity.buildId)
+                                                                 : identity.buildLabel;
+            reject.detail = "they are running " + theirs + ", this is " + ours;
             return false;
         }
         if (hello.contentHash != identity.contentHash) {
@@ -247,8 +267,34 @@ struct Session::Impl {
         }
     }
 
+    void reportStartMismatch(int peerIndex, std::uint64_t theirs) {
+        desyncReport.detected = true;
+        desyncReport.tick = 0;
+        desyncReport.localHash = startHash;
+        desyncReport.remoteHash = theirs;
+        desyncReport.peerIndex = peerIndex;
+        fail("the two machines did not start from the same match (" + hex(startHash) +
+             " against " + hex(theirs) +
+             ") — same protocol and content, so this is a difference the handshake "
+             "cannot see: check both are the same build");
+    }
+
     void onStateHash(Peer& peer, const StateHashMessage& message) {
-        if (sim == nullptr || desyncReport.detected) return;
+        if (desyncReport.detected) return;
+
+        // Tick zero is answered from the stored start hash rather than from a
+        // snapshot, because it can arrive before this peer has spawned its world.
+        if (message.tick == 0) {
+            if (!started) {
+                pendingStartHash = message.hash;
+                pendingStartPeer = peer.index;
+                return;
+            }
+            if (message.hash != startHash) reportStartMismatch(peer.index, message.hash);
+            return;
+        }
+
+        if (sim == nullptr) return;
 
         std::uint64_t local = 0;
         // Not an error when it is missing: the tick may have aged out of the ring
@@ -491,6 +537,21 @@ void Session::beginMatch(Simulation& sim) {
     self.driver.attach(sim, rollback);
     self.state = SessionState::Playing;
     self.lastHashSent = 0;
+
+    // Announce the starting state immediately, and check anything that arrived
+    // before we were ready.
+    self.startHash = sim.world().stateHash();
+    self.started = true;
+
+    StateHashMessage start;
+    start.tick = 0;
+    start.hash = self.startHash;
+    encodeStateHash(start, self.scratch);
+    self.broadcast(Channel::Control);
+
+    if (self.pendingStartPeer >= 0 && self.pendingStartHash != self.startHash) {
+        self.reportStartMismatch(self.pendingStartPeer, self.pendingStartHash);
+    }
 }
 
 bool Session::advance(std::span<const InputFrame> localFrames) {
@@ -544,9 +605,15 @@ bool Session::advance(std::span<const InputFrame> localFrames) {
 
     // The desync tripwire. A tick far enough back to be settled and recent enough
     // to still be in everyone's snapshot ring.
+    // Early on, every 15 ticks rather than every 60. A desync usually happens in
+    // the first seconds if it is going to, and the difference between "diverged
+    // somewhere in the last second" and "diverged somewhere in the last four" is
+    // most of the diagnosis.
     const Tick now = self.driver.currentTick();
+    const TickCount interval = now < 600 ? std::min<TickCount>(15, self.config.hashIntervalTicks)
+                                         : self.config.hashIntervalTicks;
     if (self.config.hashIntervalTicks > 0 && now > self.config.hashLagTicks &&
-        now % self.config.hashIntervalTicks == 0 && now != self.lastHashSent) {
+        now % interval == 0 && now != self.lastHashSent) {
         self.lastHashSent = now;
         StateHashMessage message;
         message.tick = now - self.config.hashLagTicks;

@@ -17,6 +17,7 @@
 #include <raylib.h>
 
 #include "footie/core/fixed_timestep.h"
+#include "footie/core/hash.h"
 #include "footie/core/log.h"
 #include "footie/core/paths.h"
 #include "footie/core/tuning.h"
@@ -190,7 +191,7 @@ int main(int argc, char** argv) {
         }
         sim.world().roster.chosen = chosen.squads;
         sim.world().arenaTable.chosen = chosen.arena;
-        fb::spawnMatchScene(sim.world(), chosen.humanSlots);
+        fb::spawnMatchScene(sim.world(), chosen.humanSlots, chosen.slotTeams);
     };
 
     fb::PauseMenu menu;
@@ -213,12 +214,14 @@ int main(int argc, char** argv) {
     bool netStalling = false;
     bool awaitingSession = false;
 
-    // Identity for the parity handshake. The build id is the one number here that
-    // is still a placeholder — it wants to be the release hash, and until there are
-    // releases, agreeing on the protocol version and the content is what matters.
+    // Identity for the parity handshake: which build this is, and what content it
+    // has loaded. Two machines that differ in any of it would simulate different
+    // matches, so the session refuses rather than letting it surface as a desync
+    // once somebody is already playing.
     const auto identityFor = [&](int localPlayers) {
         fb::SessionIdentity identity;
-        identity.buildId = 0x464F4F544945ULL;
+        identity.buildLabel = FOOTIE_BUILD_ID;
+        identity.buildId = fb::hashBytes(identity.buildLabel.data(), identity.buildLabel.size());
         identity.contentHash = mods.contentHash();
         identity.tuningHash = tuning.contentHash();
         identity.displayName = "player";
@@ -376,6 +379,16 @@ int main(int argc, char** argv) {
                 // Every peer spawns the same scene: one character per human in the
                 // session, in slot order, on both machines.
                 agreed.humanSlots = session->localPlayers() + remotePlayers;
+
+                // Sides are derived from the session slot, not from either menu:
+                // both peers must place the same people on the same teams, and each
+                // one's own setup screen knows only what it picked locally. Slot 0
+                // is home, slot 1 away, so a host and a joiner are opponents by
+                // default rather than sharing a side.
+                for (int slot = 0; slot < fb::kMaxHumanSlots; ++slot) {
+                    agreed.slotTeams[static_cast<std::size_t>(slot)] =
+                        static_cast<fb::TeamId>(slot % 2);
+                }
 
                 startMatch(agreed, settings.seed);
                 session->beginMatch(sim);

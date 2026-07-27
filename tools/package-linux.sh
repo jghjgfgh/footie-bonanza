@@ -36,7 +36,7 @@ cmake -S "$root" -B "$build" \
       > /dev/null
 
 echo "==> building"
-cmake --build "$build" --target footie_game -j"$(nproc)" > /dev/null
+cmake --build "$build" --target footie_game footie_headless -j"$(nproc)" > /dev/null
 
 binary="$build/game/footie"
 [ -x "$binary" ] || { echo "no binary at $binary" >&2; exit 1; }
@@ -45,10 +45,14 @@ echo "==> staging"
 rm -rf "$stage"
 mkdir -p "$stage"
 cp "$binary" "$stage/footie"
+# Shipped alongside the game so a desync can be diagnosed without networking:
+# same seed, same tick count, two machines, compare the hash.
+cp "$build/headless/footie-headless" "$stage/footie-headless"
 # Symbols are most of the size and are only useful with the matching source, so
 # the shipped binary is stripped and the debug half stays here.
 objcopy --only-keep-debug "$stage/footie" "$outdir/$name.debug" 2>/dev/null || true
 strip --strip-debug "$stage/footie" 2>/dev/null || true
+strip --strip-debug "$stage/footie-headless" 2>/dev/null || true
 
 cp -r "$root/assets" "$root/tuning" "$root/mods" "$stage/"
 
@@ -89,6 +93,28 @@ reason if they differ — do not edit one side's tuning and not the other's.
 
 While playing, the top right shows the round trip. If it turns amber the game is
 waiting on the network rather than guessing further ahead; that is deliberate.
+
+If it desyncs
+-------------
+
+The game checks, at kickoff and then continuously, that both machines are
+simulating the same match, and ends the session rather than letting two people
+play two different matches without being told. What it says matters:
+
+  "did not start from the same match"
+      The two machines built different worlds before a single tick was played.
+      Almost always different builds — check that `./footie --help` came from the
+      same tarball on both machines.
+
+  "desynced ... at tick N"  (N greater than zero)
+      They started identically and drifted apart during play. That points at the
+      machines rather than at the build. To confirm it, run this on both:
+
+          ./footie-headless --ticks 3600 --quiet
+
+      Same seed, same ticks, no networking. If the two hashes differ, the two
+      CPUs are computing different answers to the same arithmetic — please send
+      both lines along with what CPU each machine has.
 
 Requirements
 ------------

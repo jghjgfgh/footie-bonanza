@@ -41,6 +41,10 @@ struct MatchSetup {
     std::array<ContentId, 2> squads{};
     ContentId arena = kNoContent;
 
+    // Which side each human slot plays for, in slot order. Filled from the join
+    // list, so the team a player picked on the setup screen is the team they get.
+    std::array<TeamId, kMaxHumanSlots> slotTeams{};
+
     NetworkRole network = NetworkRole::Local;
     std::string address = "127.0.0.1";
     std::uint16_t port = 7777;

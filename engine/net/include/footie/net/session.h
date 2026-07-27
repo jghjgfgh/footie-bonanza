@@ -46,6 +46,7 @@ enum class SessionState : std::uint8_t {
 // letting it be discovered forty seconds in.
 struct SessionIdentity {
     std::uint64_t buildId = 0;
+    std::string buildLabel;           // what to call it when refusing a session
     std::uint64_t contentHash = 0;    // enabled mods: ids, versions, script sources
     std::uint64_t tuningHash = 0;
     std::string displayName;

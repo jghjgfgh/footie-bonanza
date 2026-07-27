@@ -110,6 +110,7 @@ void encodeHello(const HelloMessage& message, std::vector<std::uint8_t>& out) {
     Writer w{out};
     w.u16(message.protocolVersion);
     w.u64(message.buildId);
+    w.text(message.buildLabel, kMaxBuildLabel);
     w.u8(static_cast<std::uint8_t>(message.platform));
     w.u64(message.contentHash);
     w.u64(message.tuningHash);
@@ -123,6 +124,7 @@ bool decodeHello(std::span<const std::uint8_t> bytes, HelloMessage& out) {
     HelloMessage m;
     m.protocolVersion = r.u16();
     m.buildId = r.u64();
+    m.buildLabel = r.text(kMaxBuildLabel);
     m.platform = static_cast<Platform>(r.u8());
     m.contentHash = r.u64();
     m.tuningHash = r.u64();

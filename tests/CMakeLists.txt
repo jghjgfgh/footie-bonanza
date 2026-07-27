@@ -23,6 +23,7 @@ add_executable(footie_tests
     unit/combat_test.cpp
     unit/rules_test.cpp
     unit/keeper_ai_test.cpp
+    unit/scenario_test.cpp
     unit/super_strike_test.cpp
     modapi/mod_api_test.cpp
 )

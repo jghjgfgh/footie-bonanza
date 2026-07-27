@@ -28,4 +28,6 @@ else()
     )
 endif()
 
+target_compile_definitions(footie_game PRIVATE FOOTIE_BUILD_ID="${FOOTIE_BUILD_ID}")
+
 set_target_properties(footie_game PROPERTIES OUTPUT_NAME footie)

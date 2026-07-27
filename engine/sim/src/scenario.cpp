@@ -129,7 +129,7 @@ BallScene spawnBallScene(World& w, int humanSlots) {
     return scene;
 }
 
-BallScene spawnMatchScene(World& w, int humanSlots) {
+BallScene spawnMatchScene(World& w, int humanSlots, std::span<const TeamId> slotTeams) {
     // The arena is applied before physics is built, because the collision world is
     // made from it: choosing an arena after initPhysics would leave the game
     // playing on one shape and colliding with another.
@@ -177,6 +177,30 @@ BallScene spawnMatchScene(World& w, int humanSlots) {
         return nullptr;
     };
 
+    // Which side each human slot is on, defaulting to alternating.
+    std::array<TeamId, kMaxHumanSlots> teamOfSlot{};
+    for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
+        teamOfSlot[static_cast<std::size_t>(slot)] =
+            slot < static_cast<int>(slotTeams.size())
+                ? slotTeams[static_cast<std::size_t>(slot)]
+                : static_cast<TeamId>(slot % 2);
+    }
+
+    // Walked in slot order per team, so slot 2 sits behind slot 0 on the same side
+    // rather than wherever the loop happened to reach.
+    const auto nextHumanFor = [&](TeamId team, int& cursor) {
+        for (int slot = cursor; slot < humans; ++slot) {
+            if (teamOfSlot[static_cast<std::size_t>(slot)] == team) {
+                cursor = slot + 1;
+                return slot;
+            }
+        }
+        cursor = humans;
+        return kNoHumanSlot;
+    };
+
+    std::array<int, 2> humanCursor{0, 0};
+    std::array<int, 2> humansOnTeam{0, 0};
     int humansPlaced = 0;
     for (const TeamId team : {TeamId{0}, TeamId{1}}) {
         for (std::size_t i = 0; i < std::size(kSquad); ++i) {
@@ -186,12 +210,16 @@ BallScene spawnMatchScene(World& w, int humanSlots) {
                                                                w.arena.halfExtents.x * 2.0f,
                            0.0f, slot.across * w.arena.halfExtents.z};
 
-            // Humans take field slots on team 0 first; keepers are never
-            // directly controlled (DESIGN.md assumption 2).
-            const bool giveToHuman =
-                team == 0 && slot.role != Role::Keeper && humansPlaced < humans;
-            const int humanSlot = giveToHuman ? humansPlaced : kNoHumanSlot;
-            if (giveToHuman) ++humansPlaced;
+            // Keepers are never directly controlled (DESIGN.md assumption 2), so
+            // humans take outfield slots on whichever side they chose.
+            int& cursor = humanCursor[static_cast<std::size_t>(team)];
+            const int humanSlot =
+                slot.role == Role::Keeper ? kNoHumanSlot : nextHumanFor(team, cursor);
+            const bool giveToHuman = humanSlot != kNoHumanSlot;
+            if (giveToHuman) {
+                ++humansPlaced;
+                ++humansOnTeam[static_cast<std::size_t>(team)];
+            }
 
             const entt::entity e = spawnCharacter(w, humanSlot, pos, team, slot.role);
             if (giveToHuman && scene.player == entt::null) scene.player = e;
@@ -228,7 +256,8 @@ BallScene spawnMatchScene(World& w, int humanSlots) {
     scene.ball = spawnBall(w, Vec3{0.0f, w.tuning.ball.radius, 0.0f});
     startMatch(w, 0);
 
-    logInfo("match scene: 5v5, {} human(s) on team 0", humansPlaced);
+    logInfo("match scene: 5v5, {} human(s): {} home, {} away", humansPlaced, humansOnTeam[0],
+            humansOnTeam[1]);
     return scene;
 }
 

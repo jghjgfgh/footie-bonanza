@@ -33,6 +33,31 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CMakeDependentOption)
 option(FOOTIE_BUILD_CLIENT "Build the graphical client (needs raylib + a GL stack)" ON)
 option(FOOTIE_BUILD_TESTS  "Build unit and determinism tests" ON)
+
+# Build identity, for the online parity handshake (DESIGN.md 3.7).
+#
+# This was a constant, which meant the handshake could not tell two different
+# builds apart: two people on different commits agreed they were compatible and
+# then desynced a few seconds in, with nothing to point at. A commit-derived
+# label turns that into a refusal that names both builds.
+#
+# `--dirty` matters as much as the hash. A developer with uncommitted changes is
+# running something nobody else has, and the label should say so out loud.
+find_package(Git QUIET)
+set(FOOTIE_BUILD_ID "unknown")
+if(GIT_FOUND)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" describe --always --dirty --abbrev=12
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        OUTPUT_VARIABLE FOOTIE_GIT_DESCRIBE
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+        RESULT_VARIABLE FOOTIE_GIT_RESULT)
+    if(FOOTIE_GIT_RESULT EQUAL 0 AND FOOTIE_GIT_DESCRIBE)
+        set(FOOTIE_BUILD_ID "${FOOTIE_GIT_DESCRIBE}")
+    endif()
+endif()
+message(STATUS "  build id ......... ${FOOTIE_BUILD_ID}")
 option(FOOTIE_PORTABLE "Ship content beside the binary rather than baking in source-tree paths" OFF)
 option(FOOTIE_WERROR       "Treat warnings as errors" OFF)
 option(FOOTIE_STRICT_WARNINGS "Enable -Wconversion/-Wold-style-cast (noisy; opt-in)" OFF)

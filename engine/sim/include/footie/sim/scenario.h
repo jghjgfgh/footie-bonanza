@@ -1,5 +1,7 @@
 #pragma once
 
+#include <span>
+
 // Scenario setup helpers.
 //
 // Phase 1 has no match rules, roster or ball yet, so these build the debug
@@ -45,7 +47,14 @@ BallScene spawnContactScene(World& w, int humanSlots, int opponents = 2);
 
 // A full 5v5 match: four field players and a keeper per side, AI on every slot a
 // human is not using, rules running. This is the Phase 4 milestone scene.
-BallScene spawnMatchScene(World& w, int humanSlots);
+// Spawns a full match. `slotTeams` says which side each human slot plays for; an
+// empty span means alternating — slot 0 home, slot 1 away — which is what two
+// people sitting down expect and what an online 1v1 needs.
+//
+// Before this took teams at all, every human was placed on team 0: the setup
+// screen's team-swap did nothing, and two people playing online both controlled
+// the home side while the away side was entirely AI.
+BallScene spawnMatchScene(World& w, int humanSlots, std::span<const TeamId> slotTeams = {});
 
 // Puts the ball back on the centre spot, loose and stationary, without touching
 // anything else. The practice affordance: recovering from a ball that has ended

@@ -259,6 +259,11 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, const World& worl
         setup.network = static_cast<NetworkRole>(network_);
         setup.address = address_;
         setup.humanSlots = joined;
+        for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
+            const SlotView& view = slots_[static_cast<std::size_t>(slot)];
+            setup.slotTeams[static_cast<std::size_t>(slot)] =
+                view.joined ? view.team : static_cast<TeamId>(slot % 2);
+        }
         setup.aiDifficulty = difficulty_;
         setup.halfLengthTicks = static_cast<TickCount>(halfMinutes_) * 60u * 60u;
         setup.arena = arena_ < arenas.count

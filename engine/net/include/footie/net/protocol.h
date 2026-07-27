@@ -34,7 +34,7 @@ namespace fb {
 // Bumped whenever the meaning of any message changes. Peers that disagree here
 // cannot even parse each other's rejection, so it is the first field of the first
 // message and never moves.
-inline constexpr std::uint16_t kProtocolVersion = 1;
+inline constexpr std::uint16_t kProtocolVersion = 2;
 
 inline constexpr int kMaxInputFramesPerPacket = 8;
 inline constexpr std::size_t kMaxDisplayName = 31;
@@ -85,13 +85,20 @@ enum class ControlKind : std::uint8_t {
 // whether these two machines can play the same match.
 struct HelloMessage {
     std::uint16_t protocolVersion = kProtocolVersion;
-    std::uint64_t buildId = 0;        // git describe, hashed
+
+    // The build, as a hash for comparing and as a label for saying out loud. Both,
+    // because "they have a different build" is useless and "they have 878f8e4, you
+    // have 1d2f077-dirty" is something a player can act on.
+    std::uint64_t buildId = 0;
+    std::string buildLabel;
     Platform platform = Platform::Unknown;
     std::uint64_t contentHash = 0;    // enabled mods: ids, versions, script sources
     std::uint64_t tuningHash = 0;     // every tuning table
     std::uint8_t localPlayers = 1;    // couch co-op joining as one peer
     std::string displayName;
 };
+
+inline constexpr std::size_t kMaxBuildLabel = 63;
 
 // The host's answer: who you are in this session, and what match you are joining.
 struct WelcomeMessage {
