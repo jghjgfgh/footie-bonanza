@@ -50,6 +50,7 @@ add_subdirectory(headless)
 
 if(FOOTIE_BUILD_CLIENT)
     add_subdirectory(engine/render)
+    add_subdirectory(engine/audio)
     add_subdirectory(game)
 endif()
 

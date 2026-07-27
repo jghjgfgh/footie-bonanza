@@ -84,6 +84,12 @@ player slot; the press-to-join flow lands in Phase 4):
 The controls panel is shown in-game by default (F2 to hide). Actions marked with a
 phase are bound but not implemented yet.
 
+**Sound.** There are no audio assets yet, so the bank is synthesised at startup —
+shaped tones and noise bursts, obvious placeholders, but real audio at the right
+moment, which is what tells you whether a hit landed. A machine with no audio device
+runs silent and plays identically. Mods call `strikers.audio.play("sfx/boom")` and
+the path is mapped onto the bank until the asset pipeline exists.
+
 **Items.** Tackling someone who is not carrying awards the *other* team an item, which
 appears as a floating cube in their half a few seconds later. Run into it to pick it up
 (one slot, no inventory), and press `E` to use it. What items exist and what they do is

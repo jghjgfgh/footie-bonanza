@@ -52,6 +52,20 @@ target_compile_definitions(footie_determinism_tests
     PRIVATE FOOTIE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 
+# Presentation-side tests, built only with the client. They link raylib, and the
+# suites above must never: running where there is no GL and no sound card is the
+# whole point of them, and linking presentation in would quietly delete that.
+if(FOOTIE_BUILD_CLIENT)
+    add_executable(footie_client_tests
+        unit/test_main.cpp
+        client/audio_test.cpp
+    )
+    target_link_libraries(footie_client_tests
+        PRIVATE footie_audio footie_sim doctest::doctest footie_common_flags
+    )
+    add_test(NAME client COMMAND footie_client_tests)
+endif()
+
 add_test(NAME unit         COMMAND footie_tests)
 add_test(NAME determinism  COMMAND footie_determinism_tests)
 

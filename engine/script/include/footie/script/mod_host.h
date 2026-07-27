@@ -83,6 +83,19 @@ public:
     void tick(World& world) override;
     float itemUtility(World& world, EntityId user, ContentId item) override;
 
+    // Fire-and-forget presentation commands a mod asked for during the tick. The
+    // simulation never reads them back, so nothing here can change a match; the
+    // app drains them once per frame. Phase 8 dedupes by tick when rollback
+    // re-simulates, which is why the tick travels with each one.
+    struct FxCommand {
+        std::string path;
+        Tick tick = 0;
+        float volume = 1.0f;
+        float pitch = 1.0f;
+        bool isAudio = true;
+    };
+    const std::vector<FxCommand>& drainCommands();
+
     std::vector<ModStatus> status() const;
 
     // Reads a number out of a mod's `strikers.state`. That store is the only legal

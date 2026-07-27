@@ -446,13 +446,31 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
     // Command emitters: they must never be readable by the simulation, so for now
     // they only log. When the particle and audio systems land they will enqueue onto
     // the presentation lane, and mods will not have to change.
+    const auto enqueue = [worldOf, context](const std::string& path, sol::optional<sol::table> options,
+                                            bool isAudio) {
+        World* w = worldOf();
+        ModHost::FxCommand command;
+        command.path = path;
+        command.tick = w ? w->tick : 0;
+        command.isAudio = isAudio;
+        if (options) {
+            command.volume = options->get_or("volume", 1.0f);
+            command.pitch = options->get_or("pitch", 1.0f);
+        }
+        context.commands->push_back(std::move(command));
+    };
+
     sol::table fx = strikers.create_named("fx");
-    fx.set_function("play", [self](const std::string& path, sol::optional<sol::table>) {
-        logDebug("[{}] fx {}", self->manifest.id, path);
+    fx.set_function("play", [enqueue](const std::string& path, sol::optional<sol::table> options) {
+        enqueue(path, options, /*isAudio=*/false);
     });
     sol::table audio = strikers.create_named("audio");
-    audio.set_function("play", [self](const std::string& path, sol::optional<sol::table>) {
-        logDebug("[{}] audio {}", self->manifest.id, path);
+    audio.set_function("play",
+                       [enqueue](const std::string& path, sol::optional<sol::table> options) {
+                           enqueue(path, options, /*isAudio=*/true);
+                       });
+    audio.set_function("stinger", [enqueue](const std::string& path) {
+        enqueue(path, sol::nullopt, /*isAudio=*/true);
     });
 }
 

@@ -219,9 +219,19 @@ strikers.fx.play(path, pos)
 strikers.audio.play(path)
 ```
 
+```lua
+strikers.audio.play(path, { volume = 1.0, pitch = 1.0 })
+strikers.audio.stinger(path)
+```
+
 Fire-and-forget command emitters. The simulation never reads their results, so
-calling them cannot change a match. They currently log; when the particle and audio
-systems land, mods will not have to change.
+calling them cannot change a match: the call queues a command during the tick and
+the app drains it after, which is also what will let rollback dedupe them.
+
+Audio plays for real. There are no assets yet, so a path is matched onto the
+built-in placeholder bank by substring — `sfx/boom` bangs, `sfx/zap` cracks,
+anything unrecognised makes a neutral blip so a typo is audible rather than silent.
+`fx.play` still only queues; the particle system is not built.
 
 ## Budgets and what happens when a mod misbehaves
 

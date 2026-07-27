@@ -151,6 +151,9 @@ ContentId ModHost::internContent(const std::string& name) {
 }
 
 struct ModHost::Impl {
+    std::vector<ModHost::FxCommand> commands;
+    std::vector<ModHost::FxCommand> drained;
+
     // Held by address rather than by value in the bindings: the host outlives any
     // one match, and a lambda that captured a World& would dangle at the next one.
     World* world = nullptr;
@@ -524,7 +527,7 @@ bool ModHost::Impl::loadMod(const ModManifest& manifest, std::string& error) {
     }
 
     installApi(*mod);
-    installWorldApi(*mod, WorldApiContext{&world});
+    installWorldApi(*mod, WorldApiContext{&world, &commands});
 
     const fs::path entry = fs::path(manifest.directory) / manifest.entry;
     bool ok = false;
@@ -727,6 +730,12 @@ bool ModHost::stateNumber(const std::string& modId, const std::string& key, doub
         return true;
     }
     return false;
+}
+
+const std::vector<ModHost::FxCommand>& ModHost::drainCommands() {
+    impl_->drained.swap(impl_->commands);
+    impl_->commands.clear();
+    return impl_->drained;
 }
 
 std::vector<ModStatus> ModHost::status() const {

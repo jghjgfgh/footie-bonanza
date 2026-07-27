@@ -18,6 +18,7 @@
 #include "footie/core/log.h"
 #include "footie/core/tuning.h"
 #include "footie/render/input_devices.h"
+#include "footie/audio/audio.h"
 #include "footie/render/renderer.h"
 #include "footie/script/mod_host.h"
 #include "footie/sim/rules.h"
@@ -126,6 +127,12 @@ int main(int argc, char** argv) {
     // state — the split that makes it safe to add feel freely (DESIGN.md 5.2).
     renderer.subscribeJuice(sim.world());
 
+    // Audio is the same lane and the same rule. A box with no sound device runs
+    // silent and plays identically, which is why this is not checked for success.
+    fb::AudioSystem audio;
+    audio.init();
+    audio.subscribe(sim.world());
+
     fb::FixedTimestep timestep;
     double lastTime = GetTime();
     int frame = 0;
@@ -224,6 +231,14 @@ int main(int argc, char** argv) {
         // Presentation drains what the tick(s) emitted. Juice systems subscribe
         // on this lane and can never write back into the simulation.
         sim.world().bus.dispatchPresentation();
+
+        // Whatever the mods asked for during those ticks. Drained after dispatch so
+        // a mod reacting to an event and playing a sound lands in the same frame as
+        // the engine's own sound for it.
+        audio.update(static_cast<float>(realDt));
+        for (const fb::ModHost::FxCommand& command : mods.drainCommands()) {
+            if (command.isAudio) audio.playNamed(command.path, command.volume, command.pitch);
+        }
 
         fb::RenderStats stats;
         stats.alpha = step.alpha;
