@@ -138,6 +138,16 @@ void PauseMenu::buildRows(const Bindings& bindings, float masterVolume, bool aud
             break;
 
         case Page::Controls: {
+            static constexpr Bindings::Move kMoves[] = {
+                Bindings::Move::Up, Bindings::Move::Down, Bindings::Move::Left,
+                Bindings::Move::Right};
+            static constexpr const char* kMoveLabels[] = {"Move up", "Move down", "Move left",
+                                                          "Move right"};
+            for (std::size_t i = 0; i < std::size(kMoves); ++i) {
+                rows_.push_back(
+                    {kMoveLabels[i],
+                     keyName(bindings.moveKeys[static_cast<std::size_t>(kMoves[i])]), true});
+            }
             for (const Button action : kBindableActions) {
                 const int index = buttonIndex(action);
                 rows_.push_back(
@@ -193,7 +203,11 @@ MenuAction PauseMenu::update(Bindings& bindings, float& masterVolume, bool& audi
         } else {
             const int key = capturedKey();
             if (key != 0) {
-                bindings.keys[static_cast<std::size_t>(capturing_)] = key;
+                if (capturingMove_) {
+                    bindings.moveKeys[static_cast<std::size_t>(capturing_)] = key;
+                } else {
+                    bindings.keys[static_cast<std::size_t>(capturing_)] = key;
+                }
                 capturing_ = -1;
             }
         }
@@ -217,6 +231,7 @@ MenuAction PauseMenu::update(Bindings& bindings, float& masterVolume, bool& audi
     }
 
     const int bindableCount = static_cast<int>(std::size(kBindableActions));
+    constexpr int kMoveCount = static_cast<int>(Bindings::Move::Count);
 
     // Left and right adjust values in place, which is what a slider is without
     // being a slider.
@@ -242,13 +257,19 @@ MenuAction PauseMenu::update(Bindings& bindings, float& masterVolume, bool& audi
             break;
 
         case Page::Controls:
-            if (focus_ < bindableCount) {
-                capturing_ = buttonIndex(kBindableActions[focus_]);
+            if (focus_ < kMoveCount) {
+                capturing_ = focus_;
+                capturingMove_ = true;
                 capturingPad_ = false;
-            } else if (focus_ < bindableCount * 2) {
-                capturing_ = buttonIndex(kBindableActions[focus_ - bindableCount]);
+            } else if (focus_ < kMoveCount + bindableCount) {
+                capturing_ = buttonIndex(kBindableActions[focus_ - kMoveCount]);
+                capturingMove_ = false;
+                capturingPad_ = false;
+            } else if (focus_ < kMoveCount + bindableCount * 2) {
+                capturing_ = buttonIndex(kBindableActions[focus_ - kMoveCount - bindableCount]);
+                capturingMove_ = false;
                 capturingPad_ = true;
-            } else if (focus_ == bindableCount * 2) {
+            } else if (focus_ == kMoveCount + bindableCount * 2) {
                 bindings.resetToDefaults();
             } else {
                 page_ = Page::Root;
@@ -315,7 +336,10 @@ void PauseMenu::draw(const Typography& type) const {
     // wrong without being obviously broken.
     const bool twoColumns = page_ == Page::Controls;
     const int bindableCount = static_cast<int>(std::size(kBindableActions));
-    const int perColumn = twoColumns ? bindableCount : static_cast<int>(rows_.size());
+    // The keyboard column is movement plus every action; the pad column is the
+    // same actions again, and the two page-level rows below them.
+    const int perColumn = twoColumns ? bindableCount + static_cast<int>(Bindings::Move::Count)
+                                     : static_cast<int>(rows_.size());
     const int columns = twoColumns ? 2 : 1;
     const int longestColumn =
         twoColumns ? std::max(perColumn, static_cast<int>(rows_.size()) - perColumn) : perColumn;

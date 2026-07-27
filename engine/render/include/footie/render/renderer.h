@@ -94,6 +94,10 @@ public:
     // rather than owned: what is paused is the application's business.
     void setPauseMenu(const PauseMenu* menu) { menu_ = menu; }
 
+    // The controls panel prints what the keys currently are, so it needs to see
+    // them. Non-owning; the device layer outlives the renderer's frame.
+    void setBindings(const Bindings* bindings) { bindings_ = bindings; }
+
     // Subscribes the juice systems to the presentation lane. Called once after
     // the world exists; nothing here can write simulation state (DESIGN.md 5.2).
     void subscribeJuice(World& world);
@@ -171,6 +175,7 @@ private:
     SkinnedModel characterModel_;
     Typography type_;
     const PauseMenu* menu_ = nullptr;
+    const Bindings* bindings_ = nullptr;
 
     // Gait phase per character, advanced by how far they actually moved. Keyed by
     // entity id and living entirely on this side — the simulation neither knows
@@ -194,7 +199,7 @@ private:
     bool initialised_ = false;
     bool showNearFence_ = false;  // hidden by default; it occludes the pitch
     bool showDebug_ = true;       // on during Phase 2: this is the tuning instrument
-    bool showControls_ = true;    // bindings are not rebindable yet, so show them
+    bool showControls_ = false;   // long enough to cover a third of the pitch (F2)
 };
 
 }  // namespace fb

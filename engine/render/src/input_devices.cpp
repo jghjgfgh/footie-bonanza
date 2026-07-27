@@ -63,6 +63,22 @@ Bindings::Bindings() {
     for (const GamepadBinding& binding : kGamepadBindings) {
         pads[buttonIndex(binding.action)] = binding.button;
     }
+
+    moveKeys[static_cast<std::size_t>(Move::Up)] = KEY_W;
+    moveKeys[static_cast<std::size_t>(Move::Down)] = KEY_S;
+    moveKeys[static_cast<std::size_t>(Move::Left)] = KEY_A;
+    moveKeys[static_cast<std::size_t>(Move::Right)] = KEY_D;
+}
+
+const char* moveName(Bindings::Move direction) {
+    switch (direction) {
+        case Bindings::Move::Up:    return "move_up";
+        case Bindings::Move::Down:  return "move_down";
+        case Bindings::Move::Left:  return "move_left";
+        case Bindings::Move::Right: return "move_right";
+        case Bindings::Move::Count: break;
+    }
+    return "?";
 }
 
 bool Bindings::save(const std::string& path, float masterVolume, bool audioEnabled) const {
@@ -77,6 +93,10 @@ bool Bindings::save(const std::string& path, float masterVolume, bool audioEnabl
         const auto action = static_cast<Button>(1u << i);
         file << "key " << actionName(action) << " " << keys[static_cast<std::size_t>(i)] << "\n";
         file << "pad " << actionName(action) << " " << pads[static_cast<std::size_t>(i)] << "\n";
+    }
+    for (int i = 0; i < static_cast<int>(Move::Count); ++i) {
+        file << "key " << moveName(static_cast<Move>(i)) << " "
+             << moveKeys[static_cast<std::size_t>(i)] << "\n";
     }
     return true;
 }
@@ -112,6 +132,10 @@ bool Bindings::load(const std::string& path, float& masterVolume, bool& audioEna
             if (kind == "key") keys[static_cast<std::size_t>(i)] = code;
             if (kind == "pad") pads[static_cast<std::size_t>(i)] = code;
         }
+        for (int i = 0; i < static_cast<int>(Move::Count) && kind == "key"; ++i) {
+            if (name != moveName(static_cast<Move>(i))) continue;
+            moveKeys[static_cast<std::size_t>(i)] = static_cast<int>(value);
+        }
     }
     return true;
 }
@@ -133,7 +157,7 @@ const char* actionName(Button button) {
     return "?";
 }
 
-const char* keyName(int key) {
+std::string keyName(int key) {
     // Only the keys a player is likely to bind. Anything else shows its code,
     // which is ugly but honest and still tells them something changed.
     switch (key) {
@@ -157,20 +181,13 @@ const char* keyName(int key) {
         case 0: return "unbound";
         default: break;
     }
-    if (key >= KEY_A && key <= KEY_Z) {
-        static char letter[2] = {0, 0};
-        letter[0] = static_cast<char>(key);
-        return letter;
+    if ((key >= KEY_A && key <= KEY_Z) || (key >= KEY_ZERO && key <= KEY_NINE)) {
+        return std::string(1, static_cast<char>(key));
     }
-    if (key >= KEY_ZERO && key <= KEY_NINE) {
-        static char digit[2] = {0, 0};
-        digit[0] = static_cast<char>(key);
-        return digit;
-    }
-    return TextFormat("key %d", key);
+    return "key " + std::to_string(key);
 }
 
-const char* padButtonName(int button) {
+std::string padButtonName(int button) {
     switch (button) {
         case GAMEPAD_BUTTON_RIGHT_FACE_DOWN:  return "A / Cross";
         case GAMEPAD_BUTTON_RIGHT_FACE_RIGHT: return "B / Circle";
@@ -273,10 +290,17 @@ InputFrame InputDevices::readDevice(int deviceId) const {
 
     if (deviceId == kKeyboardDeviceId) {
         Vec2 raw{};
-        if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT))  raw.x -= 1.0f;
-        if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) raw.x += 1.0f;
-        if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP))    raw.y += 1.0f;
-        if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN))  raw.y -= 1.0f;
+        // The bound keys, plus the arrows always: the arrows are the fallback that
+        // gets a player moving again after binding movement somewhere they cannot
+        // reach, which on a page full of rebindable rows is a thing that happens.
+        const auto held = [&](Bindings::Move direction) {
+            const int key = bindings_.moveKeys[static_cast<std::size_t>(direction)];
+            return key != 0 && IsKeyDown(key);
+        };
+        if (held(Bindings::Move::Left) || IsKeyDown(KEY_LEFT))   raw.x -= 1.0f;
+        if (held(Bindings::Move::Right) || IsKeyDown(KEY_RIGHT)) raw.x += 1.0f;
+        if (held(Bindings::Move::Up) || IsKeyDown(KEY_UP))       raw.y += 1.0f;
+        if (held(Bindings::Move::Down) || IsKeyDown(KEY_DOWN))   raw.y -= 1.0f;
         // Digital input is already clean; normalising keeps diagonals from
         // being 1.41x faster than cardinals.
         frame.move = normalized(raw);

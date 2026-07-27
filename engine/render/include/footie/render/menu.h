@@ -68,6 +68,7 @@ private:
     // capturing; the whole rebinding flow is these two fields.
     int capturing_ = -1;
     bool capturingPad_ = false;
+    bool capturingMove_ = false;
 
     std::vector<Row> rows_;
 

@@ -51,6 +51,13 @@ struct Bindings {
     std::array<int, kButtonCount> keys{};      // raylib KeyboardKey
     std::array<int, kButtonCount> pads{};      // raylib GamepadButton
 
+    // Movement is not a Button — it is a stick, and on a keyboard four keys
+    // pretending to be one. It still has to be rebindable: a Controls page that
+    // covers every action except walking is a Controls page that has missed the
+    // point for anyone who does not use WASD.
+    enum class Move { Up, Down, Left, Right, Count };
+    std::array<int, static_cast<std::size_t>(Move::Count)> moveKeys{};
+
     Bindings();  // the defaults
 
     void resetToDefaults() { *this = Bindings{}; }
@@ -67,9 +74,14 @@ struct Bindings {
 };
 
 // Human-readable names for what a binding is currently set to, for the menu.
-const char* keyName(int key);
-const char* padButtonName(int button);
+//
+// By value, not by pointer. These used to hand back a pointer into a shared static
+// buffer for letters and digits, so `keyName(w) + keyName(a) + keyName(s)` produced
+// "www" — the movement row in the controls panel read "WWWW".
+std::string keyName(int key);
+std::string padButtonName(int button);
 const char* actionName(Button button);
+const char* moveName(Bindings::Move direction);
 
 class InputDevices {
 public:

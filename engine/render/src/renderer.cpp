@@ -726,16 +726,6 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
     const float kLineHeight = kFontSize * 1.3f;
     const float kPadding = 10.0f * scale;
 
-    // Panels are sized from the text they hold rather than hardcoded, so they
-    // cannot end up too small to read or larger than they need to be.
-    const auto panelWidth = [&](const char* const* lines, std::size_t count) {
-        float widest = 0.0f;
-        for (std::size_t i = 0; i < count; ++i) {
-            widest = std::max(widest, type_.measure(TypeFace::Ui, lines[i], kFontSize).x);
-        }
-        return widest + kPadding * 2.0f;
-    };
-
     // Collected first, drawn second, so the panel behind them can be sized from
     // what is actually there. It was a hardcoded ten lines, and the overlay has
     // grown past that twice — most recently to fourteen, with the last four
@@ -870,38 +860,87 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
 
     if (!showControls_) return;
 
-    // The bindings are not discoverable otherwise, and they are not yet
-    // rebindable, so the game had better say what they are.
-    static const char* kControls[] = {
-        "CONTROLS (rebind in the pause menu)",
-        "                    keyboard      pad",
-        "move                WASD          L stick",
-        "sprint              shift         RB",
-        "pass                J             X / square",
-        "lob pass            K             Y / triangle",
-        "shoot along ground  space         A / cross",
-        "shoot lofted (chip) I             RT",
-        "  (captain at full charge = SUPER STRIKE)",
-        "  (hold either shot button to charge)",
-        "dodge               ctrl          LB",
-        "heavy tackle        L             B / circle",
-        "  (knocks them down, ball spills loose)",
-        "slide tackle        O             dpad up",
-        "  (takes the ball, but a miss floors you)",
-        "use item            E             dpad down",
-        "switch player       Q             LT",
-        "keeper   (phase 4)  R             start",
-        "auto-switch mode    F4",
-        "AI difficulty       F7",
-        "slow the game down  F8",
-        "reset ball          F5",
-        "restart match       F6",
-        "pause menu          ESC           start",
+    // Built from the live bindings, not from a table of strings. It was a table,
+    // and the moment controls became rebindable that table started lying: rebind
+    // Pass to G and this panel still said J.
+    const Bindings& binds = bindings_ ? *bindings_ : Bindings{};
+
+    // Three measured columns rather than space padding: the font is proportional,
+    // so padding by character count lined nothing up — "shoot along ground" ran
+    // straight into "Space".
+    struct ControlRow {
+        std::string label;
+        std::string key;
+        std::string pad;
+        bool heading = false;
+        bool note = false;
+    };
+    std::vector<ControlRow> controls;
+
+    const auto row = [&](std::string label, std::string key, std::string padButton) {
+        controls.push_back({std::move(label), std::move(key), std::move(padButton), false, false});
+    };
+    const auto note = [&](const char* text) {
+        controls.push_back({text, "", "", false, true});
     };
 
-    const float controlsWidth = panelWidth(kControls, std::size(kControls));
-    const float panelHeight =
-        kLineHeight * static_cast<float>(std::size(kControls)) + kPadding * 2.0f;
+    controls.push_back({"CONTROLS", "rebind in the pause menu", "", true, false});
+    controls.push_back({"", "keyboard", "pad", true, false});
+
+    row("move",
+        keyName(binds.moveKeys[0]) + keyName(binds.moveKeys[2]) + keyName(binds.moveKeys[1]) +
+            keyName(binds.moveKeys[3]),
+        "L stick");
+
+    struct Listed {
+        Button action;
+        const char* label;
+        const char* note;
+    };
+    static const Listed kListed[] = {
+        {Button::Sprint, "sprint", nullptr},
+        {Button::Pass, "pass", nullptr},
+        {Button::Lob, "lob pass", nullptr},
+        {Button::Shoot, "shoot along ground", nullptr},
+        {Button::LobShot, "shoot lofted (chip)", "captain at full charge = SUPER STRIKE"},
+        {Button::Dodge, "dodge", nullptr},
+        {Button::Tackle, "heavy tackle", "knocks them down, ball spills loose"},
+        {Button::Slide, "slide tackle", "takes the ball, a miss floors you"},
+        {Button::UseItem, "use item", nullptr},
+        {Button::Switch, "switch player", nullptr},
+        {Button::CallKeeper, "call keeper", nullptr},
+    };
+    for (const Listed& listed : kListed) {
+        const int index = buttonIndex(listed.action);
+        row(listed.label, keyName(binds.keys[static_cast<std::size_t>(index)]),
+            padButtonName(binds.pads[static_cast<std::size_t>(index)]));
+        if (listed.note) note(listed.note);
+    }
+
+    // The debug keys are not bindings and never will be: they are development
+    // affordances, and a player who rebinds them has broken their own tools.
+    controls.push_back({"", "", "", false, false});
+    row("pause menu", "esc", "start");
+    row("auto-switch mode", "F4", "");
+    row("AI difficulty", "F7", "");
+    row("slow the game down", "F8", "");
+    row("reset ball / restart", "F5 / F6", "");
+
+    float labelColumn = 0.0f;
+    float keyColumn = 0.0f;
+    float padColumn = 0.0f;
+    for (const ControlRow& entry : controls) {
+        labelColumn = std::max(labelColumn, type_.measure(TypeFace::Ui, entry.label.c_str(),
+                                                          kFontSize).x);
+        keyColumn = std::max(keyColumn, type_.measure(TypeFace::Ui, entry.key.c_str(),
+                                                      kFontSize).x);
+        padColumn = std::max(padColumn, type_.measure(TypeFace::Ui, entry.pad.c_str(),
+                                                      kFontSize).x);
+    }
+
+    const float gap = kFontSize * 0.9f;
+    const float controlsWidth = labelColumn + gap + keyColumn + gap + padColumn + kPadding * 2.0f;
+    const float panelHeight = kLineHeight * static_cast<float>(controls.size()) + kPadding * 2.0f;
     const float panelY = static_cast<float>(GetScreenHeight()) - panelHeight - kPadding;
 
     DrawRectangle(0, static_cast<int>(panelY), static_cast<int>(controlsWidth),
@@ -910,9 +949,25 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
                        static_cast<int>(panelHeight), Color{90, 110, 140, 180});
 
     float controlsY = panelY + kPadding;
-    for (std::size_t i = 0; i < std::size(kControls); ++i) {
-        type_.drawShadowed(TypeFace::Ui, kControls[i], Vector2{kPadding, controlsY}, kFontSize,
-                           i == 0 ? Color{150, 200, 255, 255} : RAYWHITE);
+    for (const ControlRow& entry : controls) {
+        const Color colour = entry.heading ? Color{150, 200, 255, 255}
+                             : entry.note  ? Color{170, 180, 200, 255}
+                                           : RAYWHITE;
+        // Notes are indented under the row they belong to and span the whole width;
+        // everything else lands on its column.
+        if (entry.note) {
+            type_.drawShadowed(TypeFace::Ui, ("  " + entry.label).c_str(),
+                               Vector2{kPadding, controlsY}, kFontSize * 0.92f, colour);
+        } else {
+            type_.drawShadowed(TypeFace::Ui, entry.label.c_str(), Vector2{kPadding, controlsY},
+                               kFontSize, colour);
+            type_.drawShadowed(TypeFace::Ui, entry.key.c_str(),
+                               Vector2{kPadding + labelColumn + gap, controlsY}, kFontSize,
+                               entry.heading ? colour : Color{150, 190, 235, 255});
+            type_.drawShadowed(TypeFace::Ui, entry.pad.c_str(),
+                               Vector2{kPadding + labelColumn + gap + keyColumn + gap, controlsY},
+                               kFontSize, entry.heading ? colour : Color{150, 190, 235, 255});
+        }
         controlsY += kLineHeight;
     }
 }

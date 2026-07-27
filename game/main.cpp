@@ -153,6 +153,7 @@ int main(int argc, char** argv) {
 
     fb::PauseMenu menu;
     renderer.setPauseMenu(&menu);
+    renderer.setBindings(&devices.bindings());
     float masterVolume = 0.8f;
     bool audioEnabled = true;
 
