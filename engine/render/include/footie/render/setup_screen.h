@@ -107,6 +107,8 @@ private:
     int network_ = 0;              // NetworkRole
     std::string address_ = "127.0.0.1";
     bool editingAddress_ = false;
+    bool addressUntouched_ = false;   // first keystroke replaces rather than appends
+    std::string addressBefore_;       // restored if the edit is cancelled
     float repeatCooldown_ = 0.0f;
 };
 

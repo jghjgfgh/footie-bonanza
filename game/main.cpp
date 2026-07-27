@@ -46,6 +46,11 @@ struct Options {
     const char* screenshotPath = nullptr;
     int screenshotFrame = 60;        // capture once the scene has settled
 
+    // Capture after N seconds instead of after N frames. The menus draw almost
+    // nothing and free-run at thousands of frames a second, so a frame number there
+    // is a picture of the first instant rather than of whatever was being set up.
+    double screenshotAtSeconds = 0.0;
+
     // Online, from the command line. The setup screen can do all of this, but two
     // clients that connect to each other without anybody typing is what makes an
     // online match something CI and a developer can run in one command.
@@ -81,6 +86,8 @@ Options parseArgs(int argc, char** argv) {
             opts.port = std::atoi(argv[++i]);
         } else if (arg == "--seconds" && i + 1 < argc) {
             opts.exitAfterSeconds = std::atof(argv[++i]);
+        } else if (arg == "--screenshot-at" && i + 1 < argc) {
+            opts.screenshotAtSeconds = std::atof(argv[++i]);
         } else if (arg == "--help" || arg == "-h") {
             std::puts(
                 "footie — the game client\n"
@@ -90,7 +97,8 @@ Options parseArgs(int argc, char** argv) {
                 "  --host                host an online match and wait for a player\n"
                 "  --join ADDRESS        join an online match\n"
                 "  --port N              which port to use (default 7777)\n"
-                "  --seconds N           run N seconds then exit\n");
+                "  --seconds N           run N seconds then exit\n"
+                "  --screenshot-at N     capture N seconds in, rather than at a frame\n");
             std::exit(0);
         }
     }
@@ -274,6 +282,7 @@ int main(int argc, char** argv) {
     int frame = 0;
 
     const double startedAt = GetTime();
+    bool timedShotTaken = false;
     while (!renderer.shouldClose()) {
         const double now = GetTime();
         if (opts.exitAfterSeconds > 0.0 && now - startedAt >= opts.exitAfterSeconds) {
@@ -315,6 +324,11 @@ int main(int argc, char** argv) {
             ++frame;
             if (opts.screenshotPath && frame == opts.screenshotFrame) {
                 TakeScreenshot(opts.screenshotPath);
+            }
+            if (opts.screenshotPath && opts.screenshotAtSeconds > 0.0 && !timedShotTaken &&
+                now - startedAt >= opts.screenshotAtSeconds) {
+                TakeScreenshot(opts.screenshotPath);
+                timedShotTaken = true;
             }
             // The frame limit applies here too. Without it, --frames on a build that
             // opens on the setup screen never exits, which is a smoke test that
@@ -571,6 +585,12 @@ int main(int argc, char** argv) {
         ++frame;
         if (opts.screenshotPath && frame == opts.screenshotFrame) {
             TakeScreenshot(opts.screenshotPath);
+            fb::logInfo("screenshot written to {}", opts.screenshotPath);
+        }
+        if (opts.screenshotPath && opts.screenshotAtSeconds > 0.0 && !timedShotTaken &&
+            now - startedAt >= opts.screenshotAtSeconds) {
+            TakeScreenshot(opts.screenshotPath);
+            timedShotTaken = true;
             fb::logInfo("screenshot written to {}", opts.screenshotPath);
         }
         if (opts.exitAfterFrames > 0 && frame >= opts.exitAfterFrames) {

@@ -65,9 +65,14 @@ Everything it needs is in this folder. No installation, no libraries to copy.
 Playing online
 --------------
 
-One person hosts, the other joins. On the setup screen, arrow to "Match" and
-pick "host online" or "join online"; when joining, press Enter on "Address" and
-type the host's IP. F1 starts the match.
+One person hosts, the other joins.
+
+  1. Press Enter (or A on a pad) to join a player slot.
+  2. Arrow down to "Match" and press Right to pick "host online" or "join online".
+  3. Joining: arrow down to "Address", press Enter, type the host's IP, Enter.
+  4. F1 to kick off. The host should do this once the joiner has connected.
+
+Arrow keys drive the settings; A and D swap your team.
 
 Or from the command line, which skips the menus:
 

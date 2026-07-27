@@ -24,20 +24,26 @@ SetupInput readInput() {
     SetupInput in;
     in.confirm = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE);
     in.back = IsKeyPressed(KEY_ESCAPE);
-    in.left = IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A);
-    in.right = IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D);
-    in.up = IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W);
-    in.down = IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S);
     in.start = IsKeyPressed(KEY_F1);
+
+    // The match settings are driven by the arrow keys, and by nothing else.
+    //
+    // They used to answer to A/D and W/S as well, and to every gamepad's d-pad,
+    // which collided with the one other thing those do on this screen: change the
+    // team of the player holding them. A pad player picking a side also stepped the
+    // difficulty, and — worse — the settings were disabled outright whenever the
+    // keyboard was a player, to stop the same thing happening there. That made the
+    // address field unreachable for anyone playing on the keyboard, which is to say
+    // it made joining an online match by typing an address impossible.
+    in.left = IsKeyPressed(KEY_LEFT);
+    in.right = IsKeyPressed(KEY_RIGHT);
+    in.up = IsKeyPressed(KEY_UP);
+    in.down = IsKeyPressed(KEY_DOWN);
 
     for (int pad = 0; pad < 8; ++pad) {
         if (!IsGamepadAvailable(pad)) continue;
         in.confirm |= IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
         in.back |= IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT);
-        in.left |= IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_LEFT_FACE_LEFT);
-        in.right |= IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_LEFT_FACE_RIGHT);
-        in.up |= IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_LEFT_FACE_UP);
-        in.down |= IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_LEFT_FACE_DOWN);
         in.start |= IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_MIDDLE_RIGHT);
     }
     return in;
@@ -48,8 +54,10 @@ SetupInput readInput() {
 // holding the keyboard — four players changing each other's teams is chaos.
 bool deviceWantsTeamChange(int deviceId, int& direction) {
     if (deviceId == kKeyboardDeviceId) {
-        if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A)) { direction = -1; return true; }
-        if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D)) { direction = 1; return true; }
+        // A and D, not the arrows: the arrows belong to the settings list, and a
+        // keyboard player has to be able to reach it.
+        if (IsKeyPressed(KEY_A)) { direction = -1; return true; }
+        if (IsKeyPressed(KEY_D)) { direction = 1; return true; }
         return false;
     }
     if (IsGamepadButtonPressed(deviceId, GAMEPAD_BUTTON_LEFT_FACE_LEFT)) {
@@ -168,12 +176,8 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, const World& worl
     }
 
     // --- match settings ------------------------------------------------------
-    // Only the keyboard drives these, and only when it is not also a player's
-    // controller — otherwise picking a team would change the difficulty too.
-    const bool keyboardIsPlaying =
-        std::any_of(slots_.begin(), slots_.end(),
-                    [](const SlotView& s) { return s.joined && s.deviceId == kKeyboardDeviceId; });
-
+    // The arrow keys, whether or not the keyboard is also playing. Team changes use
+    // A/D and the pads' own d-pads, so there is nothing left to collide with.
     const std::vector<Row> settingRows = rows(world);
     const int settingCount = static_cast<int>(settingRows.size());
     focus_ = std::clamp(focus_, 0, settingCount - 1);
@@ -185,16 +189,39 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, const World& worl
         for (int c = GetCharPressed(); c > 0; c = GetCharPressed()) {
             const bool allowed = (c >= '0' && c <= '9') || c == '.' || c == ':' ||
                                  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-';
-            if (allowed && address_.size() < 40) address_.push_back(static_cast<char>(c));
+            if (!allowed) continue;
+            // The first character typed replaces what was there. A field that opens
+            // holding "127.0.0.1" and appends produces "127.0.0.1192.168.1.23",
+            // which is exactly what typing an address into it used to do.
+            if (addressUntouched_) {
+                address_.clear();
+                addressUntouched_ = false;
+            }
+            if (address_.size() < 40) address_.push_back(static_cast<char>(c));
         }
-        if (IsKeyPressed(KEY_BACKSPACE) && !address_.empty()) address_.pop_back();
-        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_ESCAPE)) editingAddress_ = false;
-    } else if (!keyboardIsPlaying) {
+        if (IsKeyPressed(KEY_BACKSPACE)) {
+            addressUntouched_ = false;   // correcting the old value, not replacing it
+            if (!address_.empty()) address_.pop_back();
+        }
+        if (IsKeyPressed(KEY_ENTER)) editingAddress_ = false;
+        if (IsKeyPressed(KEY_ESCAPE)) {
+            // Cancels the edit and nothing else. Escape is also "leave the setup
+            // screen", and without stopping here it did both at once.
+            address_ = addressBefore_;
+            editingAddress_ = false;
+        }
+        return Result::Waiting;
+    }
+    {
         if (in.up) focus_ = (focus_ + settingCount - 1) % settingCount;
         if (in.down) focus_ = (focus_ + 1) % settingCount;
 
         const Row focused = settingRows[static_cast<std::size_t>(focus_)];
-        if (focused == Row::Address && in.confirm) editingAddress_ = true;
+        if (focused == Row::Address && in.confirm) {
+            editingAddress_ = true;
+            addressUntouched_ = true;
+            addressBefore_ = address_;
+        }
 
         const int step = in.right ? 1 : (in.left ? -1 : 0);
         if (step != 0) {
@@ -313,7 +340,7 @@ void SetupScreen::draw(const Typography& type, const World& world) const {
                   Vector2{x + (cardWidth - deviceSize.x) * 0.5f, top + cardHeight * 0.62f},
                   labelSize * 0.8f, Color{150, 165, 190, 255});
 
-        const char* hint = "left / right to swap team";
+        const char* hint = "A / D to swap team";
         const Vector2 hintSize = type.measure(TypeFace::Ui, hint, labelSize * 0.7f);
         type.draw(TypeFace::Ui, hint,
                   Vector2{x + (cardWidth - hintSize.x) * 0.5f, top + cardHeight * 0.78f},
