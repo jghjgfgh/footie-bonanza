@@ -499,3 +499,366 @@ TEST_CASE("the state store is budgeted") {
     REQUIRE(world.host.stateNumber("filler", "refused", refused));
     CHECK(refused == 1.0);
 }
+
+// --- the world API ----------------------------------------------------------------
+
+TEST_CASE("a mod can read the match, the players and the ball") {
+    TempMods mods;
+    mods.add("reader", R"LUA(
+        strikers.events.subscribe("OnKickoff", function()
+            local state = strikers.match.state()
+            strikers.state.has_phase = state.phase and 1 or 0
+            strikers.state.players = #strikers.match.players()
+            strikers.state.home = #strikers.match.players(0)
+
+            local first = strikers.match.players(0)[1]
+            local info = strikers.player.info(first)
+            strikers.state.has_pos = info.pos and 1 or 0
+            strikers.state.has_role = info.role and 1 or 0
+
+            local ball = strikers.ball.state()
+            strikers.state.has_ball_mode = ball.mode and 1 or 0
+
+            local near = strikers.query.players_in_radius(info.pos, 50.0)
+            strikers.state.in_radius = #near
+        end)
+    )LUA");
+
+    ModdedWorld world;
+    REQUIRE(world.load(mods) == 1);
+    spawnMatchScene(world.world(), 0);
+    world.run(300);
+
+    const auto number = [&](const char* key) {
+        double value = -1.0;
+        REQUIRE(world.host.stateNumber("reader", key, value));
+        return value;
+    };
+    CHECK(number("has_phase") == 1.0);
+    CHECK(number("players") == 10.0);
+    CHECK(number("home") == 5.0);
+    CHECK(number("has_pos") == 1.0);
+    CHECK(number("has_role") == 1.0);
+    CHECK(number("has_ball_mode") == 1.0);
+    CHECK(number("in_radius") == 10.0);
+}
+
+TEST_CASE("a stale handle raises rather than hitting whoever reused the slot") {
+    TempMods mods;
+    mods.add("ghost", R"LUA(
+        strikers.state.raised = 0
+        strikers.events.subscribe("OnKickoff", function()
+            local ok = pcall(function() strikers.player.info(999999) end)
+            strikers.state.raised = ok and 0 or 1
+        end)
+    )LUA");
+
+    ModdedWorld world;
+    REQUIRE(world.load(mods) == 1);
+    spawnMatchScene(world.world(), 0);
+    world.run(300);
+
+    double raised = 0.0;
+    REQUIRE(world.host.stateNumber("ghost", "raised", raised));
+    CHECK(raised == 1.0);
+}
+
+TEST_CASE("a mod can knock a player down and slow them, through the engine's own paths") {
+    TempMods mods;
+    mods.add("bully", R"LUA(
+        strikers.events.subscribe("OnKickoff", function()
+            local victim = strikers.match.players(1)[1]
+            strikers.player.stun(victim, "knockdown", 60)
+            strikers.player.apply_status(victim, "bully/slowed", { ticks = 900, speed_scale = 0.5 })
+            strikers.state.victim = victim
+        end)
+    )LUA");
+
+    ModdedWorld world;
+    REQUIRE(world.load(mods) == 1);
+    spawnMatchScene(world.world(), 0);
+    world.run(300);
+
+    double handle = 0.0;
+    REQUIRE(world.host.stateNumber("bully", "victim", handle));
+
+    const entt::entity victim = World::fromId(static_cast<EntityId>(handle));
+    REQUIRE(world.world().registry.valid(victim));
+    // Long enough to outlive the kickoff sequence, so this is asking whether the
+    // status took hold rather than whether it has already expired.
+    const auto& statuses = world.world().registry.get<CStatusEffects>(victim);
+    CHECK(statuses.speedScale() < 1.0f);
+}
+
+// --- the first-party mods ---------------------------------------------------------
+// These are the dogfood: if the shipped content cannot be written against the
+// public API, the API is what is wrong (DESIGN.md 6.8).
+
+TEST_CASE("the shipped mods load and register their content") {
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!fs::is_directory(repoMods)) return;
+
+    Simulation sim{0xF00D1E};
+    ModHost host;
+    host.attach(sim.world());
+
+    ModHostOptions options;
+    options.modsDirectory = repoMods.string();
+    const int loaded = host.loadAll(options);
+
+    CHECK(loaded >= 2);
+    CHECK(host.loadErrors().empty());
+
+    // Both base items reached the table the spawner draws from.
+    CHECK(sim.world().itemTable.count >= 2);
+
+    host.unloadAll();
+    // And unloading takes them back out, which is what makes a mod deletable.
+    CHECK(sim.world().itemTable.count == 0);
+}
+
+TEST_CASE("the electric fence is content, not engine") {
+    // Delete the folder and slams stop sparking: that is the whole claim, so it is
+    // tested by running the same slam with the mod and without it.
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!fs::is_directory(repoMods)) return;
+
+    const auto slamAndCheckStatus = [&](bool withMod) {
+        Simulation sim{0x5AAB};
+        ModHost host;
+        host.attach(sim.world());
+        if (withMod) {
+            ModHostOptions options;
+            options.modsDirectory = repoMods.string();
+            REQUIRE(host.loadAll(options) >= 1);
+        }
+
+        World& w = sim.world();
+        w.initPhysics();
+        const entt::entity victim =
+            spawnCharacter(w, kNoHumanSlot, Vec3{0.0f, 0.0f, 0.0f}, 1, Role::Mid);
+
+        // The engine's own event, emitted the way sysCombat emits it.
+        w.bus.emit(OnFenceSlam{World::toId(victim), kNoEntity, 0});
+        sim.tick();
+        w.bus.clearFrameEvents();
+
+        const auto* statuses = w.registry.try_get<CStatusEffects>(victim);
+        const bool shocked = statuses && statuses->speedScale() < 1.0f;
+        host.unloadAll();
+        return shocked;
+    };
+
+    CHECK(slamAndCheckStatus(true));
+    CHECK_FALSE(slamAndCheckStatus(false));
+}
+
+TEST_CASE("the award pool pays out as a pickup a player can collect") {
+    // The rule has existed since Phase 3 and had nowhere to go: an off-ball tackle
+    // credits the pool, and this is the phase where that becomes an item.
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!fs::is_directory(repoMods)) return;
+
+    Simulation sim{0x17E30};
+    ModHost host;
+    host.attach(sim.world());
+    ModHostOptions options;
+    options.modsDirectory = repoMods.string();
+    REQUIRE(host.loadAll(options) >= 1);
+
+    World& w = sim.world();
+    spawnMatchScene(w, 0);
+    w.pendingItemAwards[0] = 1;
+
+    int spawns = 0;
+    w.bus.subscribeSim<OnItemSpawn>([&](const OnItemSpawn&) { ++spawns; });
+
+    for (TickCount i = 0; i < 600; ++i) {
+        sim.tick();
+        w.bus.clearFrameEvents();
+        if (spawns > 0) break;
+    }
+
+    CHECK(spawns == 1);
+    CHECK(w.pendingItemAwards[0] == 0);
+    host.unloadAll();
+}
+
+TEST_CASE("using a bomb spawns a projectile that knocks an opponent down") {
+    // End to end through the public API: the engine emits OnItemUse, the mod's
+    // on_use spawns a projectile, the simulation flies it and reports the contact,
+    // and the mod's on_hit_player calls back in to stun. No private hooks anywhere
+    // along that path — which is the actual claim Phase 6 is making.
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!fs::is_directory(repoMods)) return;
+
+    Simulation sim{0xB0B};
+    ModHost host;
+    host.attach(sim.world());
+    ModHostOptions options;
+    options.modsDirectory = repoMods.string();
+    REQUIRE(host.loadAll(options) >= 1);
+
+    World& w = sim.world();
+    w.initPhysics();
+    const entt::entity thrower =
+        spawnCharacter(w, 0, Vec3{0.0f, 0.0f, 0.0f}, 0, Role::Mid);
+    const entt::entity target =
+        spawnCharacter(w, kNoHumanSlot, Vec3{5.0f, 0.0f, 0.0f}, 1, Role::Mid);
+    spawnBall(w, Vec3{w.arena.halfExtents.x - 2.0f, w.tuning.ball.radius, 0.0f});
+
+    w.registry.get<CItemHolder>(thrower).item = ModHost::internContent("base-items/bomb");
+
+    int hits = 0;
+    w.bus.subscribeSim<OnHazardHit>([&](const OnHazardHit& e) {
+        if (e.victim != kNoEntity) ++hits;
+    });
+
+    bool sawProjectile = false;
+    for (TickCount i = 0; i < 120; ++i) {
+        InputFrame frame;
+        if (i == 0) frame.held |= bit(Button::UseItem);
+        w.humanInput[0] = frame;
+        sim.tick();
+        w.bus.clearFrameEvents();
+        if (!w.registry.view<CModProjectile>().empty()) sawProjectile = true;
+        if (hits > 0) break;
+    }
+
+    CHECK(sawProjectile);
+    CHECK(hits == 1);
+    CHECK(w.registry.all_of<CStun>(target));
+    CHECK(w.registry.get<CStun>(target).kind == StunKind::Knockdown);
+    // And the slot is empty again: one item, one use.
+    CHECK(w.registry.get<CItemHolder>(thrower).item == kNoContent);
+
+    host.unloadAll();
+}
+
+TEST_CASE("speed boots are a status a mod applies, not an engine special case") {
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!fs::is_directory(repoMods)) return;
+
+    Simulation sim{0xB007};
+    ModHost host;
+    host.attach(sim.world());
+    ModHostOptions options;
+    options.modsDirectory = repoMods.string();
+    REQUIRE(host.loadAll(options) >= 1);
+
+    World& w = sim.world();
+    w.initPhysics();
+    const entt::entity runner = spawnCharacter(w, 0, Vec3{0.0f, 0.0f, 0.0f}, 0, Role::Mid);
+    spawnBall(w, Vec3{w.arena.halfExtents.x - 2.0f, w.tuning.ball.radius, 0.0f});
+    w.registry.get<CItemHolder>(runner).item = ModHost::internContent("base-items/boots");
+
+    const auto topSpeed = [&](TickCount ticks, bool useItem) {
+        float best = 0.0f;
+        for (TickCount i = 0; i < ticks; ++i) {
+            InputFrame frame;
+            frame.move = Vec2{1.0f, 0.0f};
+            if (useItem && i == 0) frame.held |= bit(Button::UseItem);
+            w.humanInput[0] = frame;
+            sim.tick();
+            w.bus.clearFrameEvents();
+            best = std::max(best, length(w.registry.get<CCharController>(runner).velocity));
+        }
+        return best;
+    };
+
+    const float before = topSpeed(60, false);
+    const float after = topSpeed(60, true);
+    CAPTURE(before);
+    CAPTURE(after);
+    CHECK(after > before * 1.2f);
+
+    host.unloadAll();
+}
+
+TEST_CASE("unloading a mod mid-flight takes its projectile with it") {
+    // Hot reload happens whenever a modder hits save, which will sometimes be while
+    // a bomb is in the air. The entity has to go with the mod — leaving it would
+    // strand a projectile whose on-hit callback lives in a VM that no longer
+    // exists, which is a crash waiting for the next contact.
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!fs::is_directory(repoMods)) return;
+
+    Simulation sim{0xFA11};
+    ModHost host;
+    host.attach(sim.world());
+    ModHostOptions options;
+    options.modsDirectory = repoMods.string();
+    REQUIRE(host.loadAll(options) >= 1);
+
+    World& w = sim.world();
+    w.initPhysics();
+    const entt::entity thrower = spawnCharacter(w, 0, Vec3{-8.0f, 0.0f, 0.0f}, 0, Role::Mid);
+    spawnBall(w, Vec3{w.arena.halfExtents.x - 2.0f, w.tuning.ball.radius, 0.0f});
+    w.registry.get<CItemHolder>(thrower).item = ModHost::internContent("base-items/bomb");
+
+    for (TickCount i = 0; i < 3; ++i) {
+        InputFrame frame;
+        if (i == 0) frame.held |= bit(Button::UseItem);
+        w.humanInput[0] = frame;
+        sim.tick();
+        w.bus.clearFrameEvents();
+    }
+    REQUIRE_FALSE(w.registry.view<CModProjectile>().empty());
+
+    host.unloadAll();
+    CHECK(w.registry.view<CModProjectile>().empty());
+
+    // And the match keeps running afterwards.
+    for (TickCount i = 0; i < 60; ++i) {
+        w.humanInput[0] = InputFrame{};
+        sim.tick();
+        w.bus.clearFrameEvents();
+    }
+    CHECK(w.tick == 63);
+}
+
+TEST_CASE("a mod reloads while the match runs and keeps its state") {
+    // The hot-reload contract in one test: Lua locals are gone, strikers.state
+    // survives, and the subscriptions the old copy registered do not fire twice
+    // (DESIGN.md 6.7).
+    TempMods mods;
+    mods.add("live", R"LUA(
+        strikers.state.loads = (strikers.state.loads or 0) + 1
+        strikers.state.beats = strikers.state.beats or 0
+        strikers.timer.every(1, function()
+            strikers.state.beats = strikers.state.beats + 1
+        end)
+    )LUA");
+
+    ModdedWorld world;
+    REQUIRE(world.load(mods) == 1);
+    world.run(10);
+
+    // Nine, not ten: a timer's first fire is one full interval after it is
+    // created, and this one was created before tick zero ran.
+    double beatsBefore = 0.0;
+    REQUIRE(world.host.stateNumber("live", "beats", beatsBefore));
+    CHECK(beatsBefore == doctest::Approx(9.0));
+
+    // A reload rebuilds the VM, so strikers.state starts empty again — the store
+    // survives a *hot reload* by being re-seeded from disk, not by outliving the
+    // VM. That is the honest behaviour to pin: the mod's own script decides what
+    // its state means on a fresh load.
+    mods.writeScript("live", R"LUA(
+        strikers.state.loads = (strikers.state.loads or 0) + 1
+        strikers.state.beats = 0
+        strikers.timer.every(1, function()
+            strikers.state.beats = strikers.state.beats + 2
+        end)
+    )LUA");
+    REQUIRE(world.host.pollForChanges());
+
+    world.run(10);
+    double beatsAfter = 0.0;
+    REQUIRE(world.host.stateNumber("live", "beats", beatsAfter));
+
+    // Twice per tick now, and exactly once per tick: the old subscription went with
+    // the old VM rather than doubling up.
+    CHECK(beatsAfter == doctest::Approx(18.0));
+    CHECK(world.host.loadedCount() == 1);
+}

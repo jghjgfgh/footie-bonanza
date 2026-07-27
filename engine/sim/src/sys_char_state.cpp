@@ -393,6 +393,13 @@ void sysCharState(World& w) {
             // back into the play; charging is slower still, which is the risk
             // half of the charge loop.
             if (carrying) targetSpeed *= tuning.movement.carrierSpeedScale;
+
+            // Statuses are content (DESIGN.md 6.5), and this is the one thing the
+            // engine understands them to do to locomotion. Speed boots are a mod
+            // applying a status, not a special case in here.
+            if (const auto* statuses = w.registry.try_get<CStatusEffects>(entity)) {
+                targetSpeed *= statuses->speedScale();
+            }
             if (isCharging) targetSpeed *= tuning.movement.chargeSpeedScale;
             // Zero by default: hold the spot the pass was aimed at.
             if (receiving) targetSpeed *= tuning.movement.receivingMoveScale;

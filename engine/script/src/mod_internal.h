@@ -55,6 +55,16 @@ struct ModLedger {
     }
 };
 
+// An item as content sees it: the engine knows an id and a weight, the mod knows
+// what using it does.
+struct ModItem {
+    ContentId id = kNoContent;
+    std::string name;
+    std::uint32_t spawnWeight = 10;
+    sol::protected_function onUse;
+    sol::protected_function aiUtility;
+};
+
 struct Mod {
     ModManifest manifest;
     LuaVm vm;
@@ -70,6 +80,16 @@ struct Mod {
     int strikes = 0;
     Tick firstStrikeTick = 0;
     std::string lastError;
+
+    // Content this mod defined, and the Lua side of entities it spawned. Both are
+    // held host-side because the simulation must never hold a Lua function.
+    std::map<ContentId, ModItem> items;
+
+    struct ProjectileCallbacks {
+        sol::protected_function onHitPlayer;
+        sol::protected_function onHitGround;
+    };
+    std::map<EntityId, ProjectileCallbacks> projectileCallbacks;
 
     // Script mtimes, for hot reload.
     std::map<std::string, std::int64_t> scriptTimes;

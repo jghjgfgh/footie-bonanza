@@ -139,6 +139,47 @@ public:
     // reaches someone able to use it rather than a player lying on the floor.
     std::array<std::uint8_t, 2> pendingItemAwards{};
 
+    // Ticks before each team's next pickup may appear, so a run of off-ball fouls
+    // pays out as a stream rather than a pile.
+    std::array<TickCount, 2> itemSpawnCooldown{};
+
+    // The registered item table, mirrored out of the mod layer into plain data the
+    // tick can read. Fixed capacity because it is snapshotted with everything else,
+    // and because a match with more than 32 item kinds is not the problem to solve.
+    struct ItemTable {
+        static constexpr int kMaxItems = 32;
+        int count = 0;
+        std::array<ContentId, kMaxItems> ids{};
+        std::array<std::uint32_t, kMaxItems> weights{};
+
+        void clear() { *this = ItemTable{}; }
+        bool add(ContentId id, std::uint32_t weight) {
+            for (int i = 0; i < count; ++i) {
+                if (ids[i] == id) {   // re-registering replaces, per the override rules
+                    weights[i] = weight;
+                    return true;
+                }
+            }
+            if (count >= kMaxItems) return false;
+            ids[count] = id;
+            weights[count] = weight;
+            ++count;
+            return true;
+        }
+        void remove(ContentId id) {
+            for (int i = 0; i < count; ++i) {
+                if (ids[i] != id) continue;
+                for (int j = i; j + 1 < count; ++j) {
+                    ids[j] = ids[j + 1];
+                    weights[j] = weights[j + 1];
+                }
+                --count;
+                return;
+            }
+        }
+    };
+    ItemTable itemTable;
+
     // Which difficulty level from tuning/difficulty.lua the AI plays at. Match
     // setup rather than tuning, so changing it mid-session survives a tuning
     // reload. Starts deliberately past the end: reads clamp, so the default is

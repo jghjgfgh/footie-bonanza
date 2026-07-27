@@ -198,6 +198,11 @@ struct CombatTuning {
 // gates them — during a celebration, character states are forced and input is
 // ignored.
 struct RulesTuning {
+    // How long after one pickup appears before that team may be granted another.
+    // Cadence is a match property, not an item property: it has to stay owned by
+    // the engine so that installing an item mod cannot change item pacing.
+    TickCount itemSpawnCooldownTicks = 300;
+
     // Two halves and golden-goal overtime (DESIGN.md assumption 3).
     TickCount halfLengthTicks = 60 * 180;   // 3:00
     TickCount kickoffCountdownTicks = 100;  // 3-2-1 gate

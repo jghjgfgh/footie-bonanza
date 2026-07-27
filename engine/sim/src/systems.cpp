@@ -36,7 +36,6 @@ void sysJoltStep(World& w) {
     // their kinematic controllers.
     if (w.physics) w.physics->step();
 }
-void sysItemsHazards(World&) {}     // Phase 6
 void sysScriptTick(World& w) {
     // Mod timers and per-tick callbacks, at a fixed point in the order so they
     // land identically every run. Everything else a mod does arrives through the

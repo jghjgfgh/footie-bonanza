@@ -147,6 +147,22 @@ values reload live and the overlay's reload counter ticks up. This is the intend
 to work on ball feel — a syntax error keeps the previous values rather than breaking the
 session.
 
+## Mods
+
+The base game's items and its electric fence are mods, in `mods/`, written against
+the same API anyone else gets — no private hooks. Delete `mods/base-hazards` and
+fence slams stop sparking while everything else plays identically.
+
+```
+mods/
+  base-items/      bomb, speed boots
+  base-hazards/    the electrified fence
+```
+
+Editing a mod script while the game runs reloads it in place, the same loop as
+tuning. [docs/modding-api.md](docs/modding-api.md) is the API reference; DESIGN.md
+§6 has the design behind it.
+
 ## Tests
 
 ```sh

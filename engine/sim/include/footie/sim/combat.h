@@ -31,4 +31,9 @@ void applyStun(World& w, entt::entity victim, StunKind kind, TickCount ticks);
 // other motion, which is what makes fence slams detectable.
 void applyKnockback(World& w, entt::entity victim, Vec3 direction, float speed, bool hard);
 
+// Knocks the ball out of whoever is carrying it, with no tackler involved — an
+// item, a hazard, or a mod calling ball.force_loose. Shares the pop-loose path
+// with tackling so "the ball came loose" means one thing however it happened.
+bool forceBallLoose(World& w);
+
 }  // namespace fb

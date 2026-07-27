@@ -384,6 +384,60 @@ struct CModOwned {
     ContentId modId = kNoContent;
 };
 
+// --- items (DESIGN.md 6.5) -----------------------------------------------------------
+
+// What a player is carrying. One slot, as in the original: holding a second item
+// would turn item use into inventory management.
+struct CItemHolder {
+    ContentId item = kNoContent;
+};
+
+// A pickup lying on the pitch, waiting to be run into.
+struct CItemPickup {
+    ContentId item = kNoContent;
+    TickCount armDelay = 0;  // cannot be collected for a moment after spawning
+};
+
+// A projectile a mod spawned. The simulation owns the motion and the collision —
+// they change the match, so they cannot live in Lua — and the mod owns what
+// happens on contact, reached through OnHazardHit (DESIGN.md 6.4).
+struct CModProjectile {
+    EntityId owner = kNoEntity;
+    ContentId source = kNoContent;   // item or hazard that spawned it
+    TeamId ownerTeam = kTeamNone;    // never hits its own thrower's team
+    Vec3 velocity{};
+    float radius = 0.4f;
+    bool gravity = true;
+    bool hitGround = false;
+};
+
+// A status effect. Fixed-size and inline on the player rather than a container per
+// entity: statuses are snapshotted every tick under rollback, and an allocation
+// per player per tick is not a cost worth carrying for four slots.
+struct CStatusEffects {
+    static constexpr int kMaxStatuses = 4;
+
+    struct Slot {
+        ContentId id = kNoContent;
+        TickCount remaining = 0;
+        // What the engine understands a status to do. Anything richer is the mod's
+        // own business, driven from OnStatusApplied.
+        float speedScale = 1.0f;
+        float saveChanceScale = 1.0f;
+        bool preventsAction = false;
+    };
+
+    std::array<Slot, kMaxStatuses> slots{};
+
+    float speedScale() const {
+        float scale = 1.0f;
+        for (const Slot& slot : slots) {
+            if (slot.id != kNoContent) scale *= slot.speedScale;
+        }
+        return scale;
+    }
+};
+
 // --- compile-time guarantees ---------------------------------------------------------
 // These are the Phase 8 rollback prerequisite, enforced from Phase 1 because
 // retrofitting copyability onto a grown component set is brutal.
@@ -404,6 +458,10 @@ FOOTIE_ASSERT_COMPONENT(CPlayerInput);
 FOOTIE_ASSERT_COMPONENT(CHumanControlled);
 FOOTIE_ASSERT_COMPONENT(CLifetime);
 FOOTIE_ASSERT_COMPONENT(CModOwned);
+FOOTIE_ASSERT_COMPONENT(CItemHolder);
+FOOTIE_ASSERT_COMPONENT(CItemPickup);
+FOOTIE_ASSERT_COMPONENT(CModProjectile);
+FOOTIE_ASSERT_COMPONENT(CStatusEffects);
 FOOTIE_ASSERT_COMPONENT(CCharController);
 FOOTIE_ASSERT_COMPONENT(CBall);
 FOOTIE_ASSERT_COMPONENT(CPossession);

@@ -13,6 +13,7 @@ add_library(footie_script STATIC
     src/mod_manifest.cpp
     src/api_common.cpp
     src/mod_host.cpp
+    src/api_world.cpp
 )
 
 target_include_directories(footie_script PUBLIC include)
@@ -22,5 +23,15 @@ target_link_libraries(footie_script
     PRIVATE sol2::sol2
     PRIVATE footie_common_flags
 )
+
+# GCC 12+ reports -Warray-bounds inside sol.hpp's string-literal handling. It is a
+# known false positive on sol2's compile-time name tables — the arrays it complains
+# about are indexed by a constant that is in range — and it fires from our
+# translation units because the code is templated, so the usual system-header
+# suppression does not reach it. Scoped to this target so it cannot hide a real one
+# anywhere else.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(footie_script PRIVATE -Wno-array-bounds)
+endif()
 
 add_library(footie::script ALIAS footie_script)

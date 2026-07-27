@@ -149,6 +149,7 @@ void readCombat(lua_State* L, CombatTuning& t) {
 }
 
 void readRules(lua_State* L, RulesTuning& t) {
+    readTicks(L, "item_spawn_cooldown_ticks", t.itemSpawnCooldownTicks);
     readTicks(L, "half_length_ticks", t.halfLengthTicks);
     readTicks(L, "kickoff_countdown_ticks", t.kickoffCountdownTicks);
     readTicks(L, "goal_celebration_ticks", t.goalCelebrationTicks);

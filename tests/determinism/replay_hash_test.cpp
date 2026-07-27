@@ -11,9 +11,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <vector>
 
 #include "footie/core/rng.h"
+#include "footie/script/mod_host.h"
 #include "footie/sim/scenario.h"
 #include "footie/sim/simulation.h"
 
@@ -180,4 +182,56 @@ TEST_CASE("no NaN or infinity reaches an entity transform") {
         REQUIRE(std::isfinite(transform.pos.z));
         REQUIRE(std::isfinite(transform.rot.w));
     }
+}
+
+// --- with mods installed (DESIGN.md 6.10, 7.4) ----------------------------------
+//
+// The determinism charter has to survive content, or the modding layer is a
+// desync generator with a nice API. This is the gate the plan asks for: the same
+// inputs and the same seed, with the base mods loaded, must produce the same hash
+// twice — including the mods' own RNG draws and the entities they spawn.
+
+TEST_CASE("a match with mods installed is still deterministic") {
+    const std::filesystem::path repoMods = std::filesystem::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!std::filesystem::is_directory(repoMods)) return;
+
+    const auto runWithMods = [&](std::uint64_t seed) {
+        Simulation sim(seed);
+        ModHost host;
+        host.attach(sim.world());
+
+        ModHostOptions options;
+        options.modsDirectory = repoMods.string();
+        options.seed = seed;
+        REQUIRE(host.loadAll(options) >= 1);
+
+        World& w = sim.world();
+        spawnMatchScene(w, 2);
+        // Award both teams items so the spawner, the pickups and the mods' own
+        // callbacks are all part of what is being hashed.
+        w.pendingItemAwards[0] = 3;
+        w.pendingItemAwards[1] = 3;
+
+        std::vector<std::uint64_t> checkpoints;
+        for (Tick tick = 0; tick < 1800; ++tick) {
+            for (int slot = 0; slot < 2; ++slot) {
+                w.humanInput[static_cast<std::size_t>(slot)] = scriptedInput(slot, tick);
+            }
+            sim.tick();
+            w.bus.clearFrameEvents();
+            if ((tick + 1) % 60 == 0) checkpoints.push_back(w.stateHash());
+        }
+        host.unloadAll();
+        return checkpoints;
+    };
+
+    const std::vector<std::uint64_t> first = runWithMods(0xC0FFEE);
+    const std::vector<std::uint64_t> second = runWithMods(0xC0FFEE);
+    REQUIRE(first.size() == second.size());
+    CHECK(first == second);
+
+    // And a different seed really does diverge, so the comparison above is not
+    // passing because nothing is happening.
+    const std::vector<std::uint64_t> other = runWithMods(0xBEEF);
+    CHECK(first != other);
 }

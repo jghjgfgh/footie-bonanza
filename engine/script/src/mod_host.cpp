@@ -10,6 +10,7 @@
 #include <sol/sol.hpp>
 
 #include "api_common.h"
+#include "api_world.h"
 #include "footie/core/log.h"
 #include "footie/sim/world.h"
 #include "mod_internal.h"
@@ -143,6 +144,8 @@ ContentId ModHost::internContent(const std::string& name) {
 }
 
 struct ModHost::Impl {
+    // Held by address rather than by value in the bindings: the host outlives any
+    // one match, and a lambda that captured a World& would dangle at the next one.
     World* world = nullptr;
     ModHostOptions options;
     std::vector<std::unique_ptr<Mod>> mods;   // load order
@@ -205,9 +208,49 @@ struct ModHost::Impl {
         recordFailure(mod, failure);
     }
 
+    // Items and projectiles hand control back to the mod that defined them. Routed
+    // through the event stream like everything else rather than through a private
+    // hook, so the same thing happens whether the engine or another mod caused it.
+    void routeToOwner(const EventEnvelope& envelope) {
+        if (const auto* used = std::get_if<OnItemUse>(&envelope.payload)) {
+            for (auto& mod : mods) {
+                if (!mod->runnable(currentTick())) continue;
+                const auto item = mod->items.find(used->itemDefId);
+                if (item == mod->items.end() || !item->second.onUse.valid()) continue;
+                sol::state_view lua(mod->vm.state());
+                callHandler(*mod, item->second.onUse,
+                            sol::make_object(lua, static_cast<std::uint32_t>(used->player)));
+            }
+            return;
+        }
+
+        if (const auto* hit = std::get_if<OnHazardHit>(&envelope.payload)) {
+            for (auto& mod : mods) {
+                if (!mod->runnable(currentTick())) continue;
+                const auto found = mod->projectileCallbacks.find(hit->hazardEntity);
+                if (found == mod->projectileCallbacks.end()) continue;
+
+                sol::state_view lua(mod->vm.state());
+                if (hit->victim != kNoEntity && found->second.onHitPlayer.valid()) {
+                    callHandler(*mod, found->second.onHitPlayer,
+                                sol::make_object(lua, static_cast<std::uint32_t>(hit->victim)));
+                } else if (hit->victim == kNoEntity && found->second.onHitGround.valid()) {
+                    callHandler(*mod, found->second.onHitGround, sol::object{});
+                }
+
+                // The projectile is gone by the time this lands, so its ledger entry
+                // and callbacks go with it.
+                mod->projectileCallbacks.erase(found);
+                std::erase(mod->ledger.entities, hit->hazardEntity);
+            }
+        }
+    }
+
     void dispatch(const EventEnvelope& envelope) {
         if (!world) return;
         const std::size_t index = envelope.payload.index();
+
+        routeToOwner(envelope);
 
         dispatching = true;
         // Load order, then registration order within a mod. Both are lists, never
@@ -470,6 +513,7 @@ bool ModHost::Impl::loadMod(const ModManifest& manifest, std::string& error) {
     }
 
     installApi(*mod);
+    installWorldApi(*mod, WorldApiContext{&world});
 
     const fs::path entry = fs::path(manifest.directory) / manifest.entry;
     bool ok = false;
@@ -498,7 +542,12 @@ void ModHost::Impl::unloadMod(Mod& mod) {
             if (world->registry.valid(entity)) world->registry.destroy(entity);
         }
     }
+    if (world) {
+        for (const ContentId id : mod.ledger.content) world->itemTable.remove(id);
+    }
     // Handlers hold references into the VM, so they have to go before it closes.
+    mod.items.clear();
+    mod.projectileCallbacks.clear();
     mod.ledger.clear();
     mod.vm.close();
 }

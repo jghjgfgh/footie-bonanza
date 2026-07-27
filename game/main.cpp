@@ -19,6 +19,7 @@
 #include "footie/core/tuning.h"
 #include "footie/render/input_devices.h"
 #include "footie/render/renderer.h"
+#include "footie/script/mod_host.h"
 #include "footie/sim/rules.h"
 #include "footie/sim/scenario.h"
 #include "footie/sim/simulation.h"
@@ -107,6 +108,17 @@ int main(int argc, char** argv) {
     fb::Simulation sim(0x5052494b45525321ULL);
     sim.world().tuning = tuning.tables();
 
+    // Mods, before the scene is built: content registration has to be in place
+    // before anything can be granted or spawned. Resolved the same way tuning is,
+    // so a build configured from a directory that has moved still finds them.
+    fb::ModHost mods;
+    mods.attach(sim.world());
+    fb::ModHostOptions modOptions;
+    modOptions.modsDirectory =
+        fb::resolveTuningDirectory(FOOTIE_MODS_DIR, GetApplicationDirectory());
+    modOptions.seed = 0x5052494b45525321ULL;
+    mods.loadAll(modOptions);
+
     const int humanSlots = static_cast<int>(devices.assignments().size());
     fb::spawnMatchScene(sim.world(), humanSlots);
 
@@ -141,6 +153,9 @@ int main(int argc, char** argv) {
             if (tuning.pollForChanges()) {
                 sim.world().tuning = tuning.tables();
             }
+            // Live mod editing, the same loop as tuning: save a script and the next
+            // throw uses the new code, with the match still running (DESIGN.md 6.7).
+            mods.pollForChanges();
             nextTuningPoll = now + 0.25;
         }
 

@@ -105,6 +105,19 @@ struct Hit {
 
 }  // namespace
 
+bool forceBallLoose(World& w) {
+    if (!w.registry.valid(w.ball)) return false;
+    const auto* ball = w.registry.try_get<CBall>(w.ball);
+    if (!ball || ball->mode != BallMode::Carried) return false;
+
+    // Steered off the carrier themselves: with no tackler there is no "away from
+    // the challenge" direction, and the carrier is the one thing we know about.
+    const entt::entity carrier = World::fromId(ball->carrier);
+    if (!w.registry.valid(carrier)) return false;
+    dispossess(w, carrier, /*steal=*/false);
+    return true;
+}
+
 void applyHitstop(World& w, entt::entity e, TickCount ticks) {
     if (ticks == 0 || !w.registry.valid(e)) return;
     auto& hitstop = w.registry.get_or_emplace<CHitstop>(e);

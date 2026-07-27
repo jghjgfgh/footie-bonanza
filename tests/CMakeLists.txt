@@ -44,7 +44,12 @@ add_executable(footie_determinism_tests
 )
 
 target_link_libraries(footie_determinism_tests
-    PRIVATE footie_sim doctest::doctest footie_common_flags
+    PRIVATE footie_sim footie_script doctest::doctest footie_common_flags
+)
+
+# The mod determinism gate reads the repository's own mods/.
+target_compile_definitions(footie_determinism_tests
+    PRIVATE FOOTIE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 
 add_test(NAME unit         COMMAND footie_tests)
