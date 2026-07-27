@@ -144,6 +144,11 @@ struct Decision {
     float score = 0.0f;
 };
 
+// The same difficulty noise scoreActions applies, reachable from the main loop.
+float jitterFor(World& w, const AIDifficulty& diff) {
+    return 1.0f + w.rng.stream(RngStream::Ai).rangeFloat(-diff.utilityNoise, diff.utilityNoise);
+}
+
 // Utility scoring. Each consideration is a plain multiplier so the reason a
 // choice was made stays readable, which matters a lot when the AI does something
 // baffling and needs diagnosing.
@@ -286,6 +291,28 @@ void scoreActions(World& w, entt::entity self, const CTeam& team, Vec3 pos, cons
                                  ball.lastTouchTeam == team.team;
         if (teamHasBall && team.role != Role::Defender) {
             options.push_back({AIAction::MakeRun, kNoEntity, 0.7f * jitter()});
+        }
+
+        // Go and get an item, if there is one and both hands are empty. Scored
+        // below pressing and chasing on purpose: leaving the ball to fetch a
+        // powerup is what a losing team does, and the nearest chaser has already
+        // committed anyway (its chase score is far higher than this).
+        const auto* holder = w.registry.try_get<CItemHolder>(self);
+        if (holder && holder->item == kNoContent) {
+            EntityId nearestPickup = kNoEntity;
+            float nearestDistance = 0.0f;
+            for (auto [pickupEntity, pickup, pickupTransform] :
+                 w.registry.view<CItemPickup, CTransform>().each()) {
+                const float d = distance(pos, pickupTransform.pos);
+                if (nearestPickup != kNoEntity && d >= nearestDistance) continue;
+                nearestPickup = World::toId(pickupEntity);
+                nearestDistance = d;
+            }
+            if (nearestPickup != kNoEntity) {
+                // Worth crossing half a pitch for, not the whole one.
+                const float appeal = clampf(1.0f - nearestDistance / (halfX * 1.2f), 0.0f, 1.0f);
+                options.push_back({AIAction::CollectItem, nearestPickup, 0.55f * appeal * jitter()});
+            }
         }
 
         options.push_back({AIAction::ReturnToZone, kNoEntity, 0.4f * jitter()});
@@ -485,6 +512,14 @@ void sysAI(World& w) {
                 break;
             }
 
+            case AIAction::CollectItem: {
+                const entt::entity pickup = World::fromId(brain.actionTarget);
+                if (w.registry.valid(pickup) && w.registry.all_of<CItemPickup>(pickup)) {
+                    moveTarget = w.registry.get<CTransform>(pickup).pos;
+                }
+                break;
+            }
+
             case AIAction::MakeRun:
             case AIAction::ReturnToZone:
                 break;
@@ -503,6 +538,28 @@ void sysAI(World& w) {
                 if (length(flat) > 6.0f) frame.held |= bit(Button::Sprint);
             }
         }
+
+        // Using an item is decided outside the action system: it is a thing you do
+        // *while* doing something else, not instead of it. How much the AI wants to
+        // is the item's own opinion (its ai_utility hook), with an engine fallback
+        // for items that do not care to have one.
+        if (const auto* held = w.registry.try_get<CItemHolder>(entity);
+            held && held->item != kNoContent && brain.itemCooldown == 0) {
+            float utility = w.mods ? w.mods->itemUtility(w, selfId, held->item) : -1.0f;
+            if (utility < 0.0f) {
+                // No opinion: use it when there is something to use it on, which is
+                // the least surprising default.
+                const float toEnemyGoal = std::abs(attackingGoalX(w, team.team) - transform.pos.x);
+                utility = toEnemyGoal < w.arena.halfExtents.x ? 0.6f : 0.2f;
+            }
+            // The noise is the same difficulty knob as everywhere else, so a weaker
+            // AI wastes items at bad moments rather than being denied them.
+            if (utility * jitterFor(w, w.difficulty()) > 0.5f) {
+                frame.held |= bit(Button::UseItem);
+                brain.itemCooldown = 30;
+            }
+        }
+        if (brain.itemCooldown > 0) --brain.itemCooldown;
 
         frame.deriveEdges(previousHeld);
         input.frame = frame;

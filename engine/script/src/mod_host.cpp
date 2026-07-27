@@ -131,6 +131,13 @@ std::string ModHost::contentName(ContentId id) {
     return contentNames()[index - 1];
 }
 
+const char* ModHost::contentNameCStr(ContentId id) {
+    std::lock_guard<std::mutex> lock(contentMutex());
+    const auto index = static_cast<std::size_t>(id);
+    if (id == kNoContent || index > contentNames().size()) return "?";
+    return contentNames()[index - 1].c_str();
+}
+
 ContentId ModHost::internContent(const std::string& name) {
     if (name.empty()) return kNoContent;
     std::lock_guard<std::mutex> lock(contentMutex());
@@ -484,6 +491,7 @@ void ModHost::attach(World& world) {
     detach();
     impl_->world = &world;
     world.mods = this;
+    world.contentNameFn = &ModHost::contentNameCStr;
 
     // One subscription for the whole catalog, routed internally. Subscribing per
     // event type would make the bus's own subscriber order depend on which mods
@@ -498,7 +506,10 @@ void ModHost::detach() {
         impl_->world->bus.unsubscribe(impl_->busSubscription);
         impl_->busSubscription = kInvalidSubscription;
     }
-    if (impl_->world->mods == this) impl_->world->mods = nullptr;
+    if (impl_->world->mods == this) {
+        impl_->world->mods = nullptr;
+        impl_->world->contentNameFn = nullptr;
+    }
     impl_->world = nullptr;
 }
 
@@ -650,6 +661,50 @@ void ModHost::tick(World& world) {
         impl_->runTimers(*mod);
         mod->vm.stepGc();
     }
+}
+
+float ModHost::itemUtility(World& world, EntityId user, ContentId item) {
+    // Asked of the mod that defined the item, which is the only one entitled to an
+    // opinion about it. A hook that errors costs its mod a strike like any other
+    // callback and leaves the engine to guess, rather than freezing the AI.
+    for (auto& mod : impl_->mods) {
+        if (!mod->runnable(world.tick)) continue;
+        const auto found = mod->items.find(item);
+        if (found == mod->items.end() || !found->second.aiUtility.valid()) continue;
+
+        sol::state_view lua(mod->vm.state());
+        sol::table context = lua.create_table();
+        context["enemy_carrier_dist"] = 1000.0f;
+
+        // The one thing every item's utility hook is likely to want: how far away
+        // the nearest opposing carrier is.
+        if (world.registry.valid(world.ball)) {
+            const auto& ball = world.registry.get<CBall>(world.ball);
+            const entt::entity carrier = World::fromId(ball.carrier);
+            const entt::entity self = World::fromId(user);
+            if (ball.mode == BallMode::Carried && world.registry.valid(carrier) &&
+                world.registry.valid(self)) {
+                const auto* carrierTeam = world.registry.try_get<CTeam>(carrier);
+                const auto* selfTeam = world.registry.try_get<CTeam>(self);
+                if (carrierTeam && selfTeam && carrierTeam->team != selfTeam->team) {
+                    context["enemy_carrier_dist"] =
+                        distance(world.registry.get<CTransform>(carrier).pos,
+                                 world.registry.get<CTransform>(self).pos);
+                }
+            }
+        }
+
+        const sol::protected_function_result result =
+            found->second.aiUtility(static_cast<std::uint32_t>(user), context);
+        if (!result.valid()) {
+            const sol::error err = result;
+            impl_->recordFailure(*mod, VmResult{VmError::Runtime, err.what()});
+            return -1.0f;
+        }
+        const sol::optional<float> value = result;
+        return value ? *value : -1.0f;
+    }
+    return -1.0f;
 }
 
 int ModHost::loadedCount() const {

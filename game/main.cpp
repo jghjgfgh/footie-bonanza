@@ -115,7 +115,7 @@ int main(int argc, char** argv) {
     mods.attach(sim.world());
     fb::ModHostOptions modOptions;
     modOptions.modsDirectory =
-        fb::resolveTuningDirectory(FOOTIE_MODS_DIR, GetApplicationDirectory());
+        fb::resolveModsDirectory(FOOTIE_MODS_DIR, GetApplicationDirectory());
     modOptions.seed = 0x5052494b45525321ULL;
     mods.loadAll(modOptions);
 

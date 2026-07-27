@@ -39,6 +39,17 @@ struct ModManifest {
 // is refused rather than run and hoped for.
 inline constexpr int kModApiVersion = 1;
 
+// Finds the mods directory at runtime, the same way tuning is found and for the
+// same reason: the compiled-in path is a configure-time guess.
+//
+// Separate from resolveTuningDirectory rather than reusing it, because the two are
+// looking for different shapes. A tuning directory *contains* .lua files; a mods
+// directory contains folders that each contain a mod.lua. Reusing the tuning
+// predicate matched `tuning/` itself — so the game loaded its mods from the tuning
+// folder, found none, and quietly ran with no items in the table.
+std::string resolveModsDirectory(const std::string& compiledPath,
+                                 const std::string& executableDir);
+
 // Parses one mod.lua. `error` is filled with something a modder can act on.
 bool parseModManifest(const std::string& path, ModManifest& out, std::string& error);
 

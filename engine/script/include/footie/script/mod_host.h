@@ -81,6 +81,7 @@ public:
 
     // IModHost.
     void tick(World& world) override;
+    float itemUtility(World& world, EntityId user, ContentId item) override;
 
     std::vector<ModStatus> status() const;
 
@@ -95,6 +96,10 @@ public:
     // Resolves an interned content id back to "mod-id/name", for logs and for
     // event payloads handed to mods.
     static std::string contentName(ContentId id);
+
+    // The same lookup without a copy, for the display hook on World. Points into
+    // the intern table, which only grows, so it stays valid for the process.
+    static const char* contentNameCStr(ContentId id);
     static ContentId internContent(const std::string& name);
 
 private:

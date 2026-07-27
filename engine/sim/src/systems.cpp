@@ -146,6 +146,9 @@ void sysSnapshot(World& w) {
             e.charState = static_cast<std::uint8_t>(state->state);
         }
         if (w.registry.all_of<CCaptain>(entity)) e.set(SnapshotFlag::Captain);
+        if (const auto* holder = w.registry.try_get<CItemHolder>(entity)) {
+            if (holder->item != kNoContent) e.set(SnapshotFlag::HoldingItem);
+        }
         out.entities.push_back(e);
     }
 

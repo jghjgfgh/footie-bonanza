@@ -163,6 +163,12 @@ strikers.content.register_status{ id = "shocked", name = "Shocked" }
 strikers.content.disable("base-items/bomb")
 ```
 
+`ai_utility` is consulted every time an AI is holding your item and deciding whether
+to use it: return 0..1, where anything above 0.5 means "now". `ctx` currently carries
+`enemy_carrier_dist` — the distance to the nearest opposing ball carrier, or 1000 when
+nobody on the other team has it. An item without the hook still gets used, just on the
+engine's cruder guess.
+
 Item *cadence* — when and where pickups appear — stays with the engine, drawing
 from the per-team award pool that off-ball tackles fill. Mods decide what is in the
 table and what an item does, not how often the match hands them out.

@@ -34,6 +34,7 @@ enum class RenderKind : std::uint8_t {
 // headers.
 enum class SnapshotFlag : std::uint8_t {
     Captain = 1u << 0,
+    HoldingItem = 1u << 1,
 };
 
 struct EntitySnapshot {

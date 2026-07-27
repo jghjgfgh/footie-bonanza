@@ -42,6 +42,7 @@ const char* aiActionName(AIAction action) {
         case AIAction::Shoot:        return "Shoot";
         case AIAction::Pass:         return "Pass";
         case AIAction::Dribble:      return "Dribble";
+        case AIAction::CollectItem: return "CollectItem";
         case AIAction::MakeRun:      return "MakeRun";
     }
     return "?";

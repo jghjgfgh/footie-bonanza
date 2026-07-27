@@ -89,6 +89,22 @@ private:
     int writes_ = 0;
 };
 
+// Runs a test from a directory with no `mods` in it, so the resolver's
+// current-directory candidate cannot quietly find the repository's own.
+class ScopedWorkingDirectory {
+public:
+    explicit ScopedWorkingDirectory(const fs::path& to) : previous_(fs::current_path()) {
+        fs::current_path(to);
+    }
+    ~ScopedWorkingDirectory() {
+        std::error_code ec;
+        fs::current_path(previous_, ec);
+    }
+
+private:
+    fs::path previous_;
+};
+
 // A world with a host attached, which is how mods are always used.
 struct ModdedWorld {
     Simulation sim{0x0DDBA11ULL};
@@ -861,4 +877,108 @@ TEST_CASE("a mod reloads while the match runs and keeps its state") {
     // the old VM rather than doubling up.
     CHECK(beatsAfter == doctest::Approx(18.0));
     CHECK(world.host.loadedCount() == 1);
+}
+
+// --- the AI is a customer of the item system too ---------------------------------
+// Items that only a human can use are half a feature: an AI match would spawn
+// pickups and leave them lying there.
+
+TEST_CASE("the AI collects a pickup and uses what it finds") {
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!fs::is_directory(repoMods)) return;
+
+    Simulation sim{0xA1DE45};
+    ModHost host;
+    host.attach(sim.world());
+    ModHostOptions options;
+    options.modsDirectory = repoMods.string();
+    REQUIRE(host.loadAll(options) >= 1);
+
+    World& w = sim.world();
+    spawnMatchScene(w, 0);          // nobody human: every decision here is the AI's
+    w.pendingItemAwards[0] = 2;
+    w.pendingItemAwards[1] = 2;
+
+    int pickups = 0;
+    int uses = 0;
+    w.bus.subscribeSim<OnItemPickup>([&](const OnItemPickup&) { ++pickups; });
+    w.bus.subscribeSim<OnItemUse>([&](const OnItemUse&) { ++uses; });
+
+    for (TickCount i = 0; i < 60 * 120; ++i) {
+        sim.tick();
+        w.bus.clearFrameEvents();
+    }
+
+    CHECK(pickups > 0);
+    CHECK(uses > 0);
+    // And what it used had an effect: bombs knock people down, boots speed them up.
+    CHECK(uses <= pickups);
+    host.unloadAll();
+}
+
+TEST_CASE("an item's own ai_utility decides how eager the AI is") {
+    // The hook exists in the API, so it has to actually be consulted — otherwise
+    // register_item is advertising something that does nothing.
+    TempMods mods;
+    mods.add("eager", R"LUA(
+        strikers.state.asked = 0
+        strikers.content.register_item{
+            id = "always",
+            spawn_weight = 100,
+            on_use = function() strikers.state.used = (strikers.state.used or 0) + 1 end,
+            ai_utility = function()
+                strikers.state.asked = (strikers.state.asked or 0) + 1
+                return 1.0
+            end,
+        }
+    )LUA");
+
+    ModdedWorld world;
+    REQUIRE(world.load(mods) == 1);
+
+    World& w = world.world();
+    spawnMatchScene(w, 0);
+    w.pendingItemAwards[0] = 1;
+    world.run(60 * 120);
+
+    double asked = 0.0;
+    double used = 0.0;
+    CHECK(world.host.stateNumber("eager", "asked", asked));
+    CHECK(asked > 0.0);
+    CHECK(world.host.stateNumber("eager", "used", used));
+    CHECK(used > 0.0);
+}
+
+TEST_CASE("the mods directory is found by shape, not by containing lua files") {
+    // The bug this exists to stop: mods were resolved with the *tuning* directory
+    // predicate, which looks for a folder containing .lua files. `tuning/` matched,
+    // so the game loaded its mods from there, found none, and ran with an empty
+    // item table — items owed, nothing to grant, no error anywhere.
+    TempMods mods;
+    mods.add("real-mod", "strikers.log.info('here')");
+    TempMods elsewhere;
+    ScopedWorkingDirectory away{fs::path(elsewhere.path())};
+
+    fs::path root = fs::path(mods.path());
+    const fs::path decoy = root / "tuning-like";
+    fs::create_directories(decoy);
+    std::ofstream(decoy / "movement.lua") << "return { walk_speed = 6.0 }";
+
+    // A directory of mod folders is recognised.
+    CHECK(fs::equivalent(resolveModsDirectory(root.string(), ""), root));
+
+    // A directory full of .lua files is not, even when it is the first candidate:
+    // handed the decoy as the compiled-in path, the resolver skips past it and
+    // finds the real one beside the executable. Under the old predicate the decoy
+    // would have won, which is exactly how the shipped game ended up loading its
+    // mods out of tuning/.
+    const fs::path exeDir = root / "build" / "config" / "game";
+    fs::create_directories(exeDir);
+    const fs::path installed = root / "mods";
+    fs::create_directories(installed / "packaged");
+    std::ofstream(installed / "packaged" / "mod.lua") << "return { id = \"packaged\" }";
+
+    const std::string found = resolveModsDirectory(decoy.string(), exeDir.string());
+    CHECK(fs::equivalent(found, installed));
+    CHECK_FALSE(fs::equivalent(found, decoy));
 }

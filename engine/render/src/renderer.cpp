@@ -266,6 +266,14 @@ void Renderer::drawEntities(const World& world, float alpha) {
                 DrawLine3D(toRay(e.pos + Vec3{0.0f, 0.05f, 0.0f}),
                            toRay(e.pos + forward * 1.2f + Vec3{0.0f, 0.05f, 0.0f}), YELLOW);
 
+                // Anyone holding an item carries a small mark, so "who has the
+                // bomb" is answerable without reading the HUD.
+                if (e.has(SnapshotFlag::HoldingItem)) {
+                    const float bob = std::sin(static_cast<float>(GetTime()) * 4.0f) * 0.06f;
+                    DrawCube(toRay(e.pos + Vec3{0.0f, height + 0.75f + bob, 0.0f}), 0.22f,
+                             0.22f, 0.22f, Color{255, 255, 255, 235});
+                }
+
                 // Captains: who they are decides who can Super Strike and who
                 // gets the Perfect Pass bonus, so it has to be readable at a
                 // glance. Deliberately unlike the control marker (a ground ring
@@ -299,6 +307,31 @@ void Renderer::drawEntities(const World& world, float alpha) {
                     DrawCapsuleWires(toRay(base), toRay(top), radius * 1.02f, 6, 4,
                                      Color{255, 205, 70, 130});
                 }
+                break;
+            }
+
+            case RenderKind::ItemPickup: {
+                // Bobbing and spinning, because a static grey box on a green pitch
+                // is scenery. Everything here is presentation-side time: the pickup
+                // itself does not move, so this cannot desync anything.
+                const float time = static_cast<float>(GetTime());
+                const float bob = 0.25f + std::sin(time * 2.5f) * 0.12f;
+                const Vector3 at = toRay(e.pos + Vec3{0.0f, bob, 0.0f});
+                const Color shell = teamColor(e.team);
+
+                rlPushMatrix();
+                rlTranslatef(at.x, at.y, at.z);
+                rlRotatef(time * 90.0f, 0.0f, 1.0f, 0.0f);
+                DrawCube(Vector3{0, 0, 0}, 0.45f, 0.45f, 0.45f,
+                         Color{shell.r, shell.g, shell.b, 220});
+                DrawCubeWires(Vector3{0, 0, 0}, 0.47f, 0.47f, 0.47f, RAYWHITE);
+                rlPopMatrix();
+
+                // A ring on the ground: the cube floats, and without this it is
+                // hard to tell where it actually is.
+                DrawCircle3D(toRay(Vec3{e.pos.x, 0.04f, e.pos.z}), 0.55f,
+                             Vector3{1.0f, 0.0f, 0.0f}, 90.0f,
+                             Color{255, 255, 255, 120});
                 break;
             }
 
@@ -664,6 +697,20 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
                                  : ""),
                  Color{255, 170, 120, 255});
         }
+        if (const auto* holder = world.registry.try_get<CItemHolder>(entity)) {
+            if (holder->item != kNoContent) {
+                line(TextFormat("item %s   (E uses it)", world.contentName(holder->item)),
+                     Color{255, 230, 150, 255});
+            }
+        }
+
+        if (const auto* holder = world.registry.try_get<CItemHolder>(entity)) {
+            if (holder->item != kNoContent) {
+                line(TextFormat("item %s   (E uses it)", world.contentName(holder->item)),
+                     Color{255, 230, 150, 255});
+            }
+        }
+
         static constexpr const char* kModeNames[] = {"off", "on-pass", "full"};
         line(TextFormat("auto-switch %s   (F4 cycles)",
                         kModeNames[static_cast<int>(world.humanSlots[

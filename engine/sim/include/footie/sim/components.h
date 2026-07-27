@@ -120,6 +120,7 @@ enum class AIAction : std::uint8_t {
     Pass,
     Dribble,
     MakeRun,
+    CollectItem,   // appended: the enum is serialised, so order is fixed
 };
 
 const char* aiActionName(AIAction action);
@@ -137,6 +138,7 @@ struct CAIBrain {
     TickCount decideIntervalTicks = 10;
     TickCount actionCooldown = 0;
     TickCount shotHeldTicks = 0;
+    TickCount itemCooldown = 0;   // stops an item being spammed the tick it is picked up
 
     bool makingRun = false;
     std::int8_t wideSide = 1;  // which flank this player holds

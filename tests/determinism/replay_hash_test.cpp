@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <vector>
 
+#include "footie/core/fixed_timestep.h"
 #include "footie/core/rng.h"
 #include "footie/script/mod_host.h"
 #include "footie/sim/scenario.h"
@@ -234,4 +235,80 @@ TEST_CASE("a match with mods installed is still deterministic") {
     // passing because nothing is happening.
     const std::vector<std::uint64_t> other = runWithMods(0xBEEF);
     CHECK(first != other);
+}
+
+// --- time scaling cannot touch the simulation (DESIGN.md 3.1, 7.4) ---------------
+//
+// Slow-motion and pause scale how fast real time feeds the accumulator; the tick
+// sequence itself is untouched. That is the argument for why F8's held slow-motion
+// and the juice dips are presentation-safe, and it is worth a test rather than a
+// paragraph — the day it stops being true, every recorded replay is invalid.
+
+TEST_CASE("slow motion and pause leave the tick sequence identical") {
+    // The same match driven two ways. One at a steady 60 Hz with no scaling; the
+    // other through wildly varying frame times and time scales, including full
+    // stops. Both are asked for the same number of ticks, and both must produce
+    // the same hash at every one of them.
+    const auto hashesForTicks = [](int totalTicks, bool scramble) {
+        Simulation sim(0x715ECA1E);
+        World& w = sim.world();
+        spawnMatchScene(w, 2);
+
+        FixedTimestep timestep;
+        Pcg32 jitter(0xDECAF);
+        std::vector<std::uint64_t> hashes;
+        Tick simulated = 0;
+
+        // A frame loop, not a tick loop: this is the layer the test is about.
+        while (simulated < static_cast<Tick>(totalTicks)) {
+            double frameDt = 1.0 / 60.0;
+            if (scramble) {
+                // Everything the outer loop can throw at it: a stutter, a fast
+                // monitor, a hard pause, and a deep slow-motion dip.
+                const int mode = static_cast<int>(jitter.nextBelow(4));
+                if (mode == 0) frameDt = 1.0 / 144.0;
+                if (mode == 1) frameDt = 1.0 / 30.0;
+                if (mode == 2) frameDt = 0.007;
+                timestep.setTimeScale(mode == 3 ? 0.0 : (mode == 2 ? 0.1 : 1.0));
+            }
+
+            const FixedTimestep::Step step = timestep.advance(frameDt);
+            for (int i = 0; i < step.ticks && simulated < static_cast<Tick>(totalTicks); ++i) {
+                for (int slot = 0; slot < 2; ++slot) {
+                    w.humanInput[static_cast<std::size_t>(slot)] =
+                        scriptedInput(slot, simulated);
+                }
+                sim.tick();
+                w.bus.clearFrameEvents();
+                ++simulated;
+                hashes.push_back(w.stateHash());
+            }
+        }
+        return hashes;
+    };
+
+    const std::vector<std::uint64_t> steady = hashesForTicks(900, /*scramble=*/false);
+    const std::vector<std::uint64_t> scrambled = hashesForTicks(900, /*scramble=*/true);
+
+    REQUIRE(steady.size() == 900);
+    REQUIRE(scrambled.size() == steady.size());
+    CHECK(steady == scrambled);
+}
+
+TEST_CASE("a paused world runs no ticks at all") {
+    // The other half of the claim: pause is timeScale 0, and it has to mean zero
+    // ticks rather than very slow ones. A single tick slipping through a pause is
+    // a desync in a netplay lobby where one player has the menu open.
+    FixedTimestep timestep;
+    timestep.setTimeScale(0.0);
+
+    int ticks = 0;
+    for (int frame = 0; frame < 600; ++frame) ticks += timestep.advance(1.0 / 60.0).ticks;
+    CHECK(ticks == 0);
+
+    // And resuming picks up cleanly rather than paying back the whole pause.
+    timestep.setTimeScale(1.0);
+    int afterResume = 0;
+    for (int frame = 0; frame < 60; ++frame) afterResume += timestep.advance(1.0 / 60.0).ticks;
+    CHECK(afterResume == 60);
 }

@@ -69,7 +69,7 @@ player slot; the press-to-join flow lands in Phase 4):
 | Dodge | ctrl | LB |
 | Heavy tackle | L | B / circle |
 | Slide tackle | O | d-pad up |
-| Use item *(Phase 6)* | E | d-pad down |
+| Use item | E | d-pad down |
 | Switch player | Q | LT |
 | Call keeper *(Phase 4)* | R | start |
 | Near fence | F1 | — |
@@ -83,6 +83,12 @@ player slot; the press-to-join flow lands in Phase 4):
 
 The controls panel is shown in-game by default (F2 to hide). Actions marked with a
 phase are bound but not implemented yet.
+
+**Items.** Tackling someone who is not carrying awards the *other* team an item, which
+appears as a floating cube in their half a few seconds later. Run into it to pick it up
+(one slot, no inventory), and press `E` to use it. What items exist and what they do is
+`mods/base-items`, not the engine — the engine only owns when and where pickups appear.
+The AI collects and uses them too, weighted by each item's own `ai_utility` hook.
 
 **Two challenges.** They are different moves, not degrees of the same one, and which
 one you get is the button you press — not your stats and not whether you were sprinting.

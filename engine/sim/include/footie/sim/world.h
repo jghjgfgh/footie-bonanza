@@ -113,6 +113,15 @@ public:
     // mods pays nothing for them (DESIGN.md 6.4).
     IModHost* mods = nullptr;
 
+    // Resolves an interned content id to its "mod-id/name" string. Installed by the
+    // mod host when one attaches; without mods there is no content to name.
+    const char* (*contentNameFn)(ContentId) = nullptr;
+
+    const char* contentName(ContentId id) const {
+        if (!contentNameFn || id == kNoContent) return "?";
+        return contentNameFn(id);
+    }
+
     // Tuning is an input to the simulation, not part of its state: the host
     // copies the loaded tables in, and Phase 8's parity handshake makes sure
     // both peers are running the same ones.
