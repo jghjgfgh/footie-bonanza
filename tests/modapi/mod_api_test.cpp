@@ -982,3 +982,99 @@ TEST_CASE("the mods directory is found by shape, not by containing lua files") {
     CHECK(fs::equivalent(found, installed));
     CHECK_FALSE(fs::equivalent(found, decoy));
 }
+
+// --- roster (DESIGN.md 6.5) -------------------------------------------------------
+
+TEST_CASE("the shipped roster puts different players on the pitch") {
+    // Before this, ten identical players. The test is not that a roster loads but
+    // that the match is made of it.
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!fs::is_directory(repoMods)) return;
+
+    Simulation sim{0x2057E4};
+    ModHost host;
+    host.attach(sim.world());
+    ModHostOptions options;
+    options.modsDirectory = repoMods.string();
+    REQUIRE(host.loadAll(options) >= 3);
+
+    World& w = sim.world();
+    REQUIRE(w.roster.characterCount >= 8);
+    REQUIRE(w.roster.presetCount >= 3);
+
+    w.roster.chosen[0] = ModHost::internContent("base-roster/reds");
+    w.roster.chosen[1] = ModHost::internContent("base-roster/blues");
+    spawnMatchScene(w, 0);
+
+    // Ten players, and not all the same any more.
+    std::vector<float> speeds;
+    for (auto [entity, stats, id] : w.registry.view<CStats, CCharacterId>().each()) {
+        speeds.push_back(stats.speed);
+    }
+    REQUIRE(speeds.size() == 10);
+    CHECK(*std::max_element(speeds.begin(), speeds.end()) >
+          *std::min_element(speeds.begin(), speeds.end()) + 2.0f);
+
+    host.unloadAll();
+}
+
+TEST_CASE("captaincy comes from the character, so an all-captain squad just works") {
+    // The robot team is the test: five characters that all have is_captain, with no
+    // engine support for the idea of an all-captain team (DESIGN.md decision 18).
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!fs::is_directory(repoMods)) return;
+
+    Simulation sim{0x0B075};
+    ModHost host;
+    host.attach(sim.world());
+    ModHostOptions options;
+    options.modsDirectory = repoMods.string();
+    REQUIRE(host.loadAll(options) >= 3);
+
+    World& w = sim.world();
+    w.roster.chosen[0] = ModHost::internContent("base-roster/robots");
+    w.roster.chosen[1] = ModHost::internContent("base-roster/reds");
+    spawnMatchScene(w, 0);
+
+    int robotCaptains = 0;
+    int redCaptains = 0;
+    for (auto [entity, team] : w.registry.view<CTeam>().each()) {
+        if (!w.registry.all_of<CCaptain>(entity)) continue;
+        if (team.team == 0) ++robotCaptains; else ++redCaptains;
+    }
+
+    // Four outfield robots, all captains; the keeper is not one because keepers
+    // cannot be controlled and a Super Strike needs a controller.
+    CHECK(robotCaptains == 4);
+    CHECK(redCaptains == 1);
+
+    host.unloadAll();
+}
+
+TEST_CASE("unloading the roster mod takes its characters with it") {
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!fs::is_directory(repoMods)) return;
+
+    Simulation sim{0xDEAD11};
+    ModHost host;
+    host.attach(sim.world());
+    ModHostOptions options;
+    options.modsDirectory = repoMods.string();
+    REQUIRE(host.loadAll(options) >= 3);
+
+    World& w = sim.world();
+    REQUIRE(w.roster.characterCount > 0);
+
+    host.unloadAll();
+    CHECK(w.roster.characterCount == 0);
+    CHECK(w.roster.presetCount == 0);
+
+    // And a match without a roster is the unmodded one: ten players, one captain a
+    // side, nobody special.
+    spawnMatchScene(w, 0);
+    int captains = 0;
+    for (auto [entity, team] : w.registry.view<CTeam>().each()) {
+        if (w.registry.all_of<CCaptain>(entity)) ++captains;
+    }
+    CHECK(captains == 2);
+}

@@ -189,6 +189,83 @@ public:
     };
     ItemTable itemTable;
 
+    // --- roster (DESIGN.md 6.5, Phase 7) ------------------------------------
+    // Characters and team presets, mirrored out of the mod layer into plain data
+    // the tick can read. Fixed capacity for the same reason the item table is:
+    // this is simulation state, so it is snapshotted with everything else, and a
+    // roster that could allocate would have to be serialised rather than copied.
+    struct CharacterDef {
+        ContentId id = kNoContent;
+        CStats stats;
+        bool isCaptain = false;
+        bool canKeep = false;   // eligible to be a goalkeeper
+    };
+
+    struct TeamPreset {
+        static constexpr int kMaxMembers = 8;
+        ContentId id = kNoContent;
+        int count = 0;
+        std::array<ContentId, kMaxMembers> members{};  // in squad order: keeper first
+    };
+
+    struct Roster {
+        static constexpr int kMaxCharacters = 64;
+        static constexpr int kMaxPresets = 16;
+
+        int characterCount = 0;
+        std::array<CharacterDef, kMaxCharacters> characters{};
+
+        int presetCount = 0;
+        std::array<TeamPreset, kMaxPresets> presets{};
+
+        // Which preset each team is using. kNoContent means "whatever is
+        // registered", which is what an unconfigured match gets.
+        std::array<ContentId, 2> chosen{};
+
+        void clear() { *this = Roster{}; }
+
+        const CharacterDef* character(ContentId id) const {
+            for (int i = 0; i < characterCount; ++i) {
+                if (characters[static_cast<std::size_t>(i)].id == id) {
+                    return &characters[static_cast<std::size_t>(i)];
+                }
+            }
+            return nullptr;
+        }
+
+        const TeamPreset* preset(ContentId id) const {
+            for (int i = 0; i < presetCount; ++i) {
+                if (presets[static_cast<std::size_t>(i)].id == id) {
+                    return &presets[static_cast<std::size_t>(i)];
+                }
+            }
+            return nullptr;
+        }
+
+        bool addCharacter(const CharacterDef& definition) {
+            for (int i = 0; i < characterCount; ++i) {
+                if (characters[static_cast<std::size_t>(i)].id != definition.id) continue;
+                characters[static_cast<std::size_t>(i)] = definition;  // re-registering replaces
+                return true;
+            }
+            if (characterCount >= kMaxCharacters) return false;
+            characters[static_cast<std::size_t>(characterCount++)] = definition;
+            return true;
+        }
+
+        bool addPreset(const TeamPreset& preset) {
+            for (int i = 0; i < presetCount; ++i) {
+                if (presets[static_cast<std::size_t>(i)].id != preset.id) continue;
+                presets[static_cast<std::size_t>(i)] = preset;
+                return true;
+            }
+            if (presetCount >= kMaxPresets) return false;
+            presets[static_cast<std::size_t>(presetCount++)] = preset;
+            return true;
+        }
+    };
+    Roster roster;
+
     // Which difficulty level from tuning/difficulty.lua the AI plays at. Match
     // setup rather than tuning, so changing it mid-session survives a tuning
     // reload. Starts deliberately past the end: reads clamp, so the default is

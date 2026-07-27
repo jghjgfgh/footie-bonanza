@@ -20,6 +20,7 @@
 #include "footie/render/input_devices.h"
 #include "footie/render/typography.h"
 #include "footie/sim/input.h"
+#include "footie/sim/world.h"
 
 namespace fb {
 
@@ -28,6 +29,10 @@ struct MatchSetup {
     int humanSlots = 0;
     int aiDifficulty = 0;
     TickCount halfLengthTicks = 0;  // 0 leaves the tuned value alone
+
+    // Which squad each side plays as. kNoContent means "whatever is registered",
+    // which is also what an unmodded build gets.
+    std::array<ContentId, 2> squads{};
 };
 
 class SetupScreen {
@@ -36,14 +41,21 @@ public:
 
     // `difficulty` is the level the world is currently on, so the screen opens
     // showing what you would get by pressing start.
-    void open(InputDevices& devices, const DifficultyTuning& levels, int difficulty);
+    // `roster` supplies the squads to choose between; an empty one just hides the
+    // rows, since a build with no characters has nothing to pick.
+    void open(InputDevices& devices, const DifficultyTuning& levels, int difficulty,
+              const World::Roster& roster);
     bool isOpen() const { return open_; }
     void close() { open_ = false; }
 
     // Polls devices, handles joining, leaving and team changes. Returns Start when
     // the players have said they are ready.
-    Result update(InputDevices& devices, const DifficultyTuning& levels, MatchSetup& setup);
-    void draw(const Typography& type, const DifficultyTuning& levels) const;
+    Result update(InputDevices& devices, const DifficultyTuning& levels,
+                  const World::Roster& roster, MatchSetup& setup);
+    // Takes the world rather than the pieces: it needs the roster, the difficulty
+    // names *and* the content-name lookup, and that lookup lives on World precisely
+    // so presentation does not have to link the modding layer to read a string.
+    void draw(const Typography& type, const World& world) const;
 
 private:
     struct SlotView {
@@ -65,6 +77,7 @@ private:
     int focus_ = 0;
     int difficulty_ = 0;
     int halfMinutes_ = 3;
+    std::array<int, 2> squad_{};   // index into the roster's presets, per team
     float repeatCooldown_ = 0.0f;
 };
 

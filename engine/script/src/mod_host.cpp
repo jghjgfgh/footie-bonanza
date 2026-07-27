@@ -558,6 +558,27 @@ void ModHost::Impl::unloadMod(Mod& mod) {
     }
     if (world) {
         for (const ContentId id : mod.ledger.content) world->itemTable.remove(id);
+
+        // Characters and presets go too. A mod that is gone should not still be
+        // deciding who is on the pitch next kickoff.
+        World::Roster& roster = world->roster;
+        for (const ContentId id : mod.ledger.content) {
+            for (int i = 0; i < roster.characterCount; ++i) {
+                if (roster.characters[static_cast<std::size_t>(i)].id != id) continue;
+                roster.characters[static_cast<std::size_t>(i)] =
+                    roster.characters[static_cast<std::size_t>(--roster.characterCount)];
+                break;
+            }
+            for (int i = 0; i < roster.presetCount; ++i) {
+                if (roster.presets[static_cast<std::size_t>(i)].id != id) continue;
+                roster.presets[static_cast<std::size_t>(i)] =
+                    roster.presets[static_cast<std::size_t>(--roster.presetCount)];
+                break;
+            }
+            for (ContentId& chosen : roster.chosen) {
+                if (chosen == id) chosen = kNoContent;
+            }
+        }
     }
     // Handlers hold references into the VM, so they have to go before it closes.
     mod.items.clear();

@@ -70,12 +70,18 @@ bool deviceWantsLeave(int deviceId) {
 
 }  // namespace
 
-void SetupScreen::open(InputDevices& devices, const DifficultyTuning& levels, int difficulty) {
+void SetupScreen::open(InputDevices& devices, const DifficultyTuning& levels, int difficulty,
+                       const World::Roster& roster) {
     open_ = true;
     focus_ = 0;
     // Opens on the level the match would actually use, clamped the same way every
     // other read of this index is.
     difficulty_ = std::clamp(difficulty, 0, std::max(0, levels.levelCount - 1));
+    // Two different squads by default when there are two to have: a match between
+    // identical teams is the thing the roster exists to stop.
+    squad_[0] = 0;
+    squad_[1] = roster.presetCount > 1 ? 1 : 0;
+
     devices.refresh();
     refreshSlots(devices);
 }
@@ -98,7 +104,7 @@ void SetupScreen::refreshSlots(const InputDevices& devices) {
 }
 
 SetupScreen::Result SetupScreen::update(InputDevices& devices, const DifficultyTuning& levels,
-                                        MatchSetup& setup) {
+                                        const World::Roster& roster, MatchSetup& setup) {
     if (!open_) return Result::Waiting;
 
     // Devices are re-scanned every frame here rather than once a second: this is
@@ -149,16 +155,23 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, const DifficultyT
         std::any_of(slots_.begin(), slots_.end(),
                     [](const SlotView& s) { return s.joined && s.deviceId == kKeyboardDeviceId; });
 
+    const int settingCount = roster.presetCount > 0 ? 4 : 2;
     if (!keyboardIsPlaying) {
-        if (in.up) focus_ = (focus_ + 1) % 2;
-        if (in.down) focus_ = (focus_ + 1) % 2;
+        if (in.up) focus_ = (focus_ + settingCount - 1) % settingCount;
+        if (in.down) focus_ = (focus_ + 1) % settingCount;
+
         const int step = in.right ? 1 : (in.left ? -1 : 0);
         if (step != 0) {
-            if (focus_ == 0) {
-                difficulty_ = std::clamp(difficulty_ + step, 0,
-                                         std::max(0, levels.levelCount - 1));
+            const int presets = std::max(1, roster.presetCount);
+            switch (focus_) {
+                case 0:
+                    difficulty_ = std::clamp(difficulty_ + step, 0,
+                                             std::max(0, levels.levelCount - 1));
+                    break;
+                case 1: halfMinutes_ = std::clamp(halfMinutes_ + step, 1, 10); break;
+                case 2: squad_[0] = (squad_[0] + step + presets) % presets; break;
+                default: squad_[1] = (squad_[1] + step + presets) % presets; break;
             }
-            if (focus_ == 1) halfMinutes_ = std::clamp(halfMinutes_ + step, 1, 10);
         }
     }
 
@@ -177,13 +190,22 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, const DifficultyT
         setup.humanSlots = joined;
         setup.aiDifficulty = difficulty_;
         setup.halfLengthTicks = static_cast<TickCount>(halfMinutes_) * 60u * 60u;
+        for (int team = 0; team < 2; ++team) {
+            const int index = squad_[static_cast<std::size_t>(team)];
+            setup.squads[static_cast<std::size_t>(team)] =
+                index < roster.presetCount
+                    ? roster.presets[static_cast<std::size_t>(index)].id
+                    : kNoContent;
+        }
         open_ = false;
         return Result::Start;
     }
     return Result::Waiting;
 }
 
-void SetupScreen::draw(const Typography& type, const DifficultyTuning& levels) const {
+void SetupScreen::draw(const Typography& type, const World& world) const {
+    const DifficultyTuning& levels = world.tuning.difficulty;
+    const World::Roster& roster = world.roster;
     if (!open_) return;
 
     const float width = static_cast<float>(GetScreenWidth());
@@ -261,18 +283,49 @@ void SetupScreen::draw(const Typography& type, const DifficultyTuning& levels) c
     // fails to load: a display choice that looked identical to a real bug.
     const char* difficultyText = levels.levelCount > 0 ? levels.name(difficulty_)
                                                        : "no levels loaded";
-    const std::string difficultyRow = std::string("AI difficulty      ") + difficultyText;
-    const std::string lengthRow = "Half length        " + std::to_string(halfMinutes_) + " min";
 
-    const Vector2 rowSize = type.measure(TypeFace::Ui, difficultyRow.c_str(), settingSize);
-    const float rowX = (width - rowSize.x) * 0.5f;
+    // Squad names come from the content ids the roster mod registered, minus the
+    // mod prefix: "base-roster/reds" is how the engine refers to it and not how a
+    // player should have to.
+    const auto squadName = [&roster, &world](int index) -> std::string {
+        if (index >= roster.presetCount) return "default";
+        const std::string full =
+            world.contentName(roster.presets[static_cast<std::size_t>(index)].id);
+        const std::size_t slash = full.find('/');
+        return slash == std::string::npos ? full : full.substr(slash + 1);
+    };
 
-    type.draw(focus_ == 0 ? TypeFace::UiBold : TypeFace::Ui, difficultyRow.c_str(),
-              Vector2{rowX, settingsY}, settingSize,
-              focus_ == 0 ? Color{255, 235, 175, 255} : Color{190, 200, 220, 255});
-    type.draw(focus_ == 1 ? TypeFace::UiBold : TypeFace::Ui, lengthRow.c_str(),
-              Vector2{rowX, settingsY + settingSize * 1.6f}, settingSize,
-              focus_ == 1 ? Color{255, 235, 175, 255} : Color{190, 200, 220, 255});
+    struct SettingRow {
+        std::string label;
+        std::string value;
+    };
+    std::vector<SettingRow> rows{
+        {"AI difficulty", difficultyText},
+        {"Half length", std::to_string(halfMinutes_) + " min"},
+    };
+    if (roster.presetCount > 0) {
+        rows.push_back({"Home squad", squadName(squad_[0])});
+        rows.push_back({"Away squad", squadName(squad_[1])});
+    }
+
+    float labelWidth = 0.0f;
+    for (const SettingRow& row : rows) {
+        labelWidth = std::max(labelWidth, type.measure(TypeFace::Ui, row.label.c_str(),
+                                                       settingSize).x);
+    }
+    const float rowX = (width - (labelWidth + settingSize * 8.0f)) * 0.5f;
+
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const bool focused = static_cast<int>(i) == focus_;
+        const float y = settingsY + static_cast<float>(i) * settingSize * 1.6f;
+        const Color colour = focused ? Color{255, 235, 175, 255} : Color{190, 200, 220, 255};
+
+        type.draw(focused ? TypeFace::UiBold : TypeFace::Ui, rows[i].label.c_str(),
+                  Vector2{rowX, y}, settingSize, colour);
+        type.draw(focused ? TypeFace::UiBold : TypeFace::Ui, rows[i].value.c_str(),
+                  Vector2{rowX + labelWidth + settingSize * 1.2f, y}, settingSize,
+                  focused ? colour : Color{150, 190, 235, 255});
+    }
 
     const int joined = static_cast<int>(std::count_if(
         slots_.begin(), slots_.end(), [](const SlotView& s) { return s.joined; }));

@@ -160,6 +160,20 @@ strikers.content.register_item{
     ai_utility = function(user, ctx) return 0.8 end,
 }
 strikers.content.register_status{ id = "shocked", name = "Shocked" }
+
+strikers.content.register_character{
+    id = "dash", name = "Dash",
+    stats = { speed = 9, power = 3, defense = 3, charge_rate = 5, mass = 3 },
+    is_captain = false,   -- captaincy is the character's, not the squad slot's
+    can_keep = false,
+}
+
+strikers.content.register_team_preset{
+    id = "reds", name = "The Reds",
+    -- keeper first, then the field: two defenders, a midfielder, a striker.
+    -- Bare names resolve inside your own mod.
+    characters = { "mitts", "tank", "moss", "pip", "ravi" },
+}
 strikers.content.disable("base-items/bomb")
 ```
 
@@ -255,6 +269,4 @@ put what needs to survive in `strikers.state`.
 
 ## Not implemented yet
 
-`strikers.hud`, `strikers.ipc`, `spawn.zone`, `register_hazard`,
-`register_character`, `register_arena`, `register_team_preset`, asset loading and
-virtual paths. See DESIGN.md §6 for the intended shape of each.
+`strikers.hud`, `strikers.ipc`, `spawn.zone`, `register_hazard`, `register_arena`, asset loading and virtual paths. See DESIGN.md §6 for the intended shape of each.

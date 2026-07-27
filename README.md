@@ -198,7 +198,12 @@ fence slams stop sparking while everything else plays identically.
 mods/
   base-items/      bomb, speed boots
   base-hazards/    the electrified fence
+  base-roster/     ten characters and three squads, including the robot team
 ```
+
+Characters carry stats on a 0–10 designer scale and their own captaincy, which is
+what makes the all-captain robot squad work with no engine support: it is five
+characters that all have `is_captain`. Pick squads on the setup screen.
 
 Editing a mod script while the game runs reloads it in place, the same loop as
 tuning. [docs/modding-api.md](docs/modding-api.md) is the API reference; DESIGN.md

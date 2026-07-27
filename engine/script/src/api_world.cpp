@@ -433,6 +433,77 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         self->ledger.content.push_back(contentId);
         return fullId;
     });
+    content.set_function("register_character", [worldOf, self](sol::table definition) {
+        World* w = worldOf();
+        sol::optional<std::string> id = definition["id"];
+        if (!id || id->empty()) throw sol::error("register_character needs an id");
+
+        const std::string fullId = self->manifest.id + "/" + *id;
+        const ContentId contentId = ModHost::internContent(fullId);
+
+        World::CharacterDef character;
+        character.id = contentId;
+        character.isCaptain = definition.get_or("is_captain", false);
+        character.canKeep = definition.get_or("can_keep", false);
+
+        // Stats are on the designer's 0..10 scale and clamped to it. A mod that
+        // asks for speed 40 is not getting a fast character, it is getting a bug
+        // report about a player who cannot be caught.
+        sol::optional<sol::table> stats = definition["stats"];
+        if (stats) {
+            const auto stat = [&](const char* key, float fallback) {
+                return std::clamp(stats->get_or(key, fallback), 0.0f, 10.0f);
+            };
+            character.stats.speed = stat("speed", 5.0f);
+            character.stats.power = stat("power", 5.0f);
+            character.stats.defense = stat("defense", 5.0f);
+            character.stats.chargeRate = stat("charge_rate", 5.0f);
+            character.stats.mass = stat("mass", 5.0f);
+        }
+
+        if (w && !w->roster.addCharacter(character)) {
+            throw sol::error("register_character: the roster is full");
+        }
+        self->ledger.content.push_back(contentId);
+        return fullId;
+    });
+
+    content.set_function("register_team_preset", [worldOf, self](sol::table definition) {
+        World* w = worldOf();
+        sol::optional<std::string> id = definition["id"];
+        if (!id || id->empty()) throw sol::error("register_team_preset needs an id");
+
+        sol::optional<sol::table> members = definition["characters"];
+        if (!members) throw sol::error("register_team_preset needs a characters array");
+
+        const std::string fullId = self->manifest.id + "/" + *id;
+        World::TeamPreset preset;
+        preset.id = ModHost::internContent(fullId);
+
+        // Squad order is keeper first, then the field. An array rather than a map,
+        // because which player stands where is exactly the kind of ordering a hash
+        // map would quietly scramble.
+        for (std::size_t i = 1; i <= members->size(); ++i) {
+            sol::optional<std::string> member = (*members)[i];
+            if (!member) continue;
+            if (preset.count >= World::TeamPreset::kMaxMembers) break;
+
+            // Bare names resolve inside the registering mod, so a preset does not
+            // have to repeat its own id on every line.
+            const std::string memberId =
+                member->find('/') == std::string::npos ? self->manifest.id + "/" + *member
+                                                       : *member;
+            preset.members[static_cast<std::size_t>(preset.count++)] =
+                ModHost::internContent(memberId);
+        }
+
+        if (w && !w->roster.addPreset(preset)) {
+            throw sol::error("register_team_preset: too many presets");
+        }
+        self->ledger.content.push_back(preset.id);
+        return fullId;
+    });
+
     content.set_function("disable", [worldOf, self, L](const std::string& contentId) {
         sol::state_view lua(L);
         World* w = worldOf();

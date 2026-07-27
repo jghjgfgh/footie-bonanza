@@ -263,6 +263,12 @@ struct CChargeMeter {
     float superQuality = 0.0f;
 };
 
+// Which character definition this player was spawned from (DESIGN.md 6.5). Absent
+// on an unmodded build, where every player is the same anonymous default.
+struct CCharacterId {
+    ContentId id = kNoContent;
+};
+
 // Marks a character able to perform a Super Strike (DESIGN.md 4.4).
 //
 // A component rather than a flag on the team, because "captain" is a property of
@@ -460,6 +466,7 @@ FOOTIE_ASSERT_COMPONENT(CPlayerInput);
 FOOTIE_ASSERT_COMPONENT(CHumanControlled);
 FOOTIE_ASSERT_COMPONENT(CLifetime);
 FOOTIE_ASSERT_COMPONENT(CModOwned);
+FOOTIE_ASSERT_COMPONENT(CCharacterId);
 FOOTIE_ASSERT_COMPONENT(CItemHolder);
 FOOTIE_ASSERT_COMPONENT(CItemPickup);
 FOOTIE_ASSERT_COMPONENT(CModProjectile);

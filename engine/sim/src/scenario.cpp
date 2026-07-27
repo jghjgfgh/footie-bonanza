@@ -151,6 +151,26 @@ BallScene spawnMatchScene(World& w, int humanSlots) {
         {Role::Striker,  0.74f, -0.28f},
     };
 
+    // Who each team is made of. A preset names its squad in order — keeper first —
+    // and a team with no preset falls back to whatever characters are registered,
+    // which is what an unmodded build gets: five identical players a side, exactly
+    // as before the roster existed.
+    const auto memberFor = [&w](TeamId team, std::size_t index) -> const World::CharacterDef* {
+        const World::TeamPreset* preset = w.roster.preset(w.roster.chosen[team]);
+        if (preset && index < static_cast<std::size_t>(preset->count)) {
+            return w.roster.character(preset->members[index]);
+        }
+        // No preset but characters registered: deal them round-robin, offset by
+        // team, so a mod that ships characters and no presets still changes what is
+        // on the pitch.
+        if (w.roster.characterCount > 0) {
+            const auto wrapped = static_cast<int>((index + (team == 0 ? 0u : 1u)) %
+                                                  static_cast<std::size_t>(w.roster.characterCount));
+            return &w.roster.characters[static_cast<std::size_t>(wrapped)];
+        }
+        return nullptr;
+    };
+
     int humansPlaced = 0;
     for (const TeamId team : {TeamId{0}, TeamId{1}}) {
         for (std::size_t i = 0; i < std::size(kSquad); ++i) {
@@ -170,10 +190,19 @@ BallScene spawnMatchScene(World& w, int humanSlots) {
             const entt::entity e = spawnCharacter(w, humanSlot, pos, team, slot.role);
             if (giveToHuman && scene.player == entt::null) scene.player = e;
 
-            // One captain a side for now — the striker. Phase 7 sources this
-            // from character definitions, at which point an all-captain squad is
-            // just five characters that all have it.
-            if (slot.role == Role::Striker) {
+            const World::CharacterDef* definition = memberFor(team, i);
+            if (definition) {
+                w.registry.get<CStats>(e) = definition->stats;
+                w.registry.emplace<CCharacterId>(e, CCharacterId{definition->id});
+            }
+
+            // Captaincy comes from the character rather than the squad slot, which
+            // is the whole reason an all-captain team needs no special case: it is
+            // five characters that all have it (DESIGN.md decision 18). With no
+            // roster registered the striker carries it, so an unmodded match still
+            // has one.
+            const bool captain = definition ? definition->isCaptain : slot.role == Role::Striker;
+            if (captain && slot.role != Role::Keeper) {
                 w.registry.emplace<CCaptain>(e);
             }
 
