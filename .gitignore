@@ -11,3 +11,4 @@ compile_commands.json
 CMakeUserPresets.json
 build/spike/
 footie-settings.cfg
+dist/

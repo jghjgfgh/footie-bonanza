@@ -20,13 +20,20 @@ else()
     set(FOOTIE_DEPS_MODE "direct fetch (no vcpkg toolchain found)" CACHE INTERNAL "")
 endif()
 
-include(FetchContent)
-
 # Cache fetched sources outside the build tree so switching presets or wiping a
 # build directory does not re-download raylib.
+#
+# Set *before* including FetchContent, which is the whole trick: FetchContent
+# defines FETCHCONTENT_BASE_DIR itself, pointing into the build tree, so a guard
+# placed after the include never fires and every fresh build directory downloads
+# raylib, Jolt, Lua and ozz again. That is minutes per configure, and it is how a
+# packaging build first went wrong — a half-finished download in a brand new build
+# directory, configured while the archive was still being unpacked.
 if(NOT DEFINED FETCHCONTENT_BASE_DIR)
     set(FETCHCONTENT_BASE_DIR "${CMAKE_SOURCE_DIR}/.deps-cache" CACHE PATH "" FORCE)
 endif()
+
+include(FetchContent)
 
 # Downloads a single header into the build tree and exposes it as an INTERFACE
 # target, so header-only dependencies cost one HTTP request instead of a clone.

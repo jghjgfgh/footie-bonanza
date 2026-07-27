@@ -33,6 +33,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CMakeDependentOption)
 option(FOOTIE_BUILD_CLIENT "Build the graphical client (needs raylib + a GL stack)" ON)
 option(FOOTIE_BUILD_TESTS  "Build unit and determinism tests" ON)
+option(FOOTIE_PORTABLE "Ship content beside the binary rather than baking in source-tree paths" OFF)
 option(FOOTIE_WERROR       "Treat warnings as errors" OFF)
 option(FOOTIE_STRICT_WARNINGS "Enable -Wconversion/-Wold-style-cast (noisy; opt-in)" OFF)
 

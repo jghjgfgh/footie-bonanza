@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+#
+# Builds a self-contained Linux tarball for handing to somebody else.
+#
+# There are no shared libraries to bundle. raylib, GLFW, Jolt, Lua, ozz, ENet and
+# xxhash are all compiled into the binary, and the only things it links against are
+# libc, libm, libstdc++ and libgcc. X11, OpenGL and ALSA/PulseAudio are opened by
+# name at runtime rather than linked, so they must exist on the target machine —
+# which on any desktop Linux they do, and shipping our own copies of them would be
+# actively worse than using the system's.
+#
+# What does have to travel with the binary is content: assets/, tuning/ and mods/.
+# The game looks for them beside the executable (walking upward), so a flat folder
+# works. And they are not optional for online play — the parity handshake hashes
+# every tuning table and every mod's script source, so two players with different
+# content are refused before kickoff rather than desyncing later.
+#
+# Usage:
+#   tools/package-linux.sh [output-directory]
+
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+outdir="${1:-$root/dist}"
+build="$root/build/package"
+
+name="footie-bonanza-linux-x86_64"
+stage="$outdir/$name"
+
+echo "==> configuring"
+cmake -S "$root" -B "$build" \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DFOOTIE_BUILD_TESTS=OFF \
+      -DFOOTIE_PORTABLE=ON \
+      -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
+      > /dev/null
+
+echo "==> building"
+cmake --build "$build" --target footie_game -j"$(nproc)" > /dev/null
+
+binary="$build/game/footie"
+[ -x "$binary" ] || { echo "no binary at $binary" >&2; exit 1; }
+
+echo "==> staging"
+rm -rf "$stage"
+mkdir -p "$stage"
+cp "$binary" "$stage/footie"
+# Symbols are most of the size and are only useful with the matching source, so
+# the shipped binary is stripped and the debug half stays here.
+objcopy --only-keep-debug "$stage/footie" "$outdir/$name.debug" 2>/dev/null || true
+strip --strip-debug "$stage/footie" 2>/dev/null || true
+
+cp -r "$root/assets" "$root/tuning" "$root/mods" "$stage/"
+
+cat > "$stage/README.txt" <<'TXT'
+Footie Bonanza — Linux test build
+=================================
+
+Run it:
+
+    ./footie
+
+Everything it needs is in this folder. No installation, no libraries to copy.
+
+Playing online
+--------------
+
+One person hosts, the other joins. On the setup screen, arrow to "Match" and
+pick "host online" or "join online"; when joining, press Enter on "Address" and
+type the host's IP. F1 starts the match.
+
+Or from the command line, which skips the menus:
+
+    ./footie --host                        # machine A
+    ./footie --join 192.168.1.23           # machine B, the host's address
+
+The port is 7777 UDP unless --port says otherwise. On the same LAN that usually
+just works; across the internet the host needs UDP 7777 forwarded, because there
+is no relay or NAT punchthrough yet.
+
+Both machines must be running the *same build* with the *same* tuning/ and mods/
+folders. The handshake checks that and refuses the session with a readable
+reason if they differ — do not edit one side's tuning and not the other's.
+
+While playing, the top right shows the round trip. If it turns amber the game is
+waiting on the network rather than guessing further ahead; that is deliberate.
+
+Requirements
+------------
+
+A 64-bit desktop Linux with X11, OpenGL 3.3 and glibc 2.38 or newer (Ubuntu
+24.04, Fedora 39, Debian 13 and anything later). On an older distribution it
+will refuse to start with a message about GLIBC — that needs a build made on
+that distribution rather than a file you can copy across.
+
+Useful keys
+-----------
+
+    Escape   pause menu, keybinds, audio
+    F1       start the match / toggle the fence debug view
+    F5       put the ball back on the centre spot
+    F6       restart the match
+    F8       cycle slow motion, for practising Super Strike timing
+TXT
+
+echo "==> archiving"
+tar -C "$outdir" -czf "$outdir/$name.tar.gz" "$name"
+
+printf '\n%s\n' "packaged: $outdir/$name.tar.gz ($(du -h "$outdir/$name.tar.gz" | cut -f1))"
+printf '%s\n' "debug symbols kept separately: $outdir/$name.debug"
+printf '\nlinks against:\n'
+ldd "$stage/footie" | sed 's/^/    /'
+printf '\nneeds at runtime (opened by name, not linked): libX11, libGL, libasound or libpulse\n'
+printf 'glibc floor: %s\n' "$(objdump -T "$stage/footie" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
