@@ -5,6 +5,7 @@
 #include <fstream>
 #include <string>
 
+#include "footie/core/paths.h"
 #include "footie/core/tuning.h"
 
 using namespace fb;
@@ -373,4 +374,55 @@ TEST_CASE("the current directory is searched, which is how running from the repo
 
     const std::string found = resolveTuningDirectory("/definitely/not/here", "");
     CHECK(fs::equivalent(found, root.path() / "tuning"));
+}
+
+// --- the shared directory search ---------------------------------------------
+// Three directories are found this way — tuning, mods, assets — and each one of
+// them shipped broken at least once because the path was baked in at configure
+// time. The search is shared now; what differs per caller is only the question
+// "does this look like the directory I want?", which is the part that has to stay
+// separate, since asking the wrong one is how mods came to be loaded from tuning/.
+
+TEST_CASE("a data directory is found by its contents, wherever it is") {
+    TempTuningDir root;
+    TempTuningDir scratch;
+    ScopedWorkingDirectory away{scratch.path()};
+
+    const fs::path assets = root.path() / "assets";
+    fs::create_directories(assets / "characters");
+    std::ofstream(assets / "characters" / "skeleton.ozz") << "not really a skeleton";
+
+    const auto looksRight = [](const fs::path& candidate) {
+        return directoryHolds(candidate, "characters/skeleton.ozz");
+    };
+
+    // Compiled-in path, when it is right.
+    CHECK(fs::equivalent(resolveDataDirectory(assets.string(), "", "assets", looksRight), assets));
+
+    // Compiled-in path wrong, found beside the executable instead — the case that
+    // matters, because a configure-time path is a guess about a machine.
+    const fs::path exeDir = root.path() / "build" / "config" / "game";
+    fs::create_directories(exeDir);
+    CHECK(fs::equivalent(
+        resolveDataDirectory((root.path() / "gone").string(), exeDir.string(), "assets",
+                             looksRight),
+        assets));
+
+    // Nothing anywhere: the guess comes back, so a warning can name a real place.
+    const std::string missing = (root.path() / "nowhere").string();
+    CHECK(resolveDataDirectory(missing, "", "assets", looksRight) == missing);
+}
+
+TEST_CASE("the directory predicates ask different questions") {
+    TempTuningDir root;
+
+    // A tuning-shaped directory: loose .lua files.
+    std::ofstream(root.path() / "movement.lua") << "return {}";
+    CHECK(directoryHoldsFile(root.path(), ".lua"));
+    CHECK_FALSE(directoryHolds(root.path(), "characters/skeleton.ozz"));
+
+    // An asset-shaped one: a specific file at a specific place.
+    fs::create_directories(root.path() / "characters");
+    std::ofstream(root.path() / "characters" / "skeleton.ozz") << "x";
+    CHECK(directoryHolds(root.path(), "characters/skeleton.ozz"));
 }

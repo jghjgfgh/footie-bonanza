@@ -14,6 +14,7 @@ extern "C" {
 }
 
 #include "footie/core/log.h"
+#include "footie/core/paths.h"
 
 namespace fb {
 namespace {
@@ -124,44 +125,21 @@ bool versionSatisfies(const std::string& version, const std::string& requirement
     return have < need;
 }
 
-namespace {
-
-bool holdsMods(const fs::path& directory) {
-    std::error_code ec;
-    if (!fs::is_directory(directory, ec)) return false;
-    for (const auto& entry : fs::directory_iterator(directory, ec)) {
-        if (entry.is_directory() && fs::is_regular_file(entry.path() / "mod.lua", ec)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-}  // namespace
-
 std::string resolveModsDirectory(const std::string& compiledPath,
                                  const std::string& executableDir) {
-    std::vector<fs::path> candidates;
-    if (!compiledPath.empty()) candidates.emplace_back(compiledPath);
-    candidates.emplace_back("mods");
-
-    if (!executableDir.empty()) {
-        fs::path base = fs::path(executableDir);
-        for (int up = 0; up < 4 && !base.empty(); ++up) {
-            candidates.push_back(base / "mods");
-            const fs::path parent = base.parent_path();
-            if (parent == base) break;
-            base = parent;
-        }
-    }
-
-    for (const fs::path& candidate : candidates) {
-        if (!holdsMods(candidate)) continue;
-        std::error_code ec;
-        const fs::path absolute = fs::absolute(candidate, ec);
-        return ec ? candidate.string() : absolute.lexically_normal().string();
-    }
-    return compiledPath;
+    // A mods directory contains mod *folders*, not .lua files. Asking the tuning
+    // question here is exactly how the game came to load its mods out of tuning/.
+    return resolveDataDirectory(
+        compiledPath, executableDir, "mods", [](const fs::path& candidate) {
+            std::error_code ec;
+            if (!fs::is_directory(candidate, ec)) return false;
+            for (const auto& entry : fs::directory_iterator(candidate, ec)) {
+                if (entry.is_directory() && fs::is_regular_file(entry.path() / "mod.lua", ec)) {
+                    return true;
+                }
+            }
+            return false;
+        });
 }
 
 bool parseModManifest(const std::string& path, ModManifest& out, std::string& error) {

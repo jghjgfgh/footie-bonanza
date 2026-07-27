@@ -12,6 +12,7 @@ extern "C" {
 
 #include "footie/core/hash.h"
 #include "footie/core/log.h"
+#include "footie/core/paths.h"
 
 namespace fb {
 namespace {
@@ -336,45 +337,14 @@ bool TuningStore::loadFile(const std::string& path) {
     return true;
 }
 
-namespace {
-
-// A directory only counts as the tuning directory if it actually holds tables, so
-// a stray empty `tuning/` cannot shadow the real one.
-bool holdsLuaFiles(const fs::path& directory) {
-    std::error_code ec;
-    if (!fs::is_directory(directory, ec)) return false;
-    for (const auto& entry : fs::directory_iterator(directory, ec)) {
-        if (entry.is_regular_file() && entry.path().extension() == ".lua") return true;
-    }
-    return false;
-}
-
-}  // namespace
-
 std::string resolveTuningDirectory(const std::string& compiledPath,
                                    const std::string& executableDir) {
-    std::vector<fs::path> candidates;
-    if (!compiledPath.empty()) candidates.emplace_back(compiledPath);
-    candidates.emplace_back("tuning");
-
-    if (!executableDir.empty()) {
-        fs::path base = fs::path(executableDir);
-        for (int up = 0; up < 4 && !base.empty(); ++up) {
-            candidates.push_back(base / "tuning");
-            const fs::path parent = base.parent_path();
-            if (parent == base) break;
-            base = parent;
-        }
-    }
-
-    for (const fs::path& candidate : candidates) {
-        if (holdsLuaFiles(candidate)) {
-            std::error_code ec;
-            const fs::path absolute = fs::absolute(candidate, ec);
-            return ec ? candidate.string() : absolute.lexically_normal().string();
-        }
-    }
-    return compiledPath;
+    // A tuning directory is one with tables in it. A stray empty `tuning/` must not
+    // shadow the real one, which is why this asks for content rather than a name.
+    return resolveDataDirectory(compiledPath, executableDir, "tuning",
+                                [](const fs::path& candidate) {
+                                    return directoryHoldsFile(candidate, ".lua");
+                                });
 }
 
 bool TuningStore::loadAll(const std::string& directory) {

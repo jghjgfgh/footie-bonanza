@@ -1,6 +1,7 @@
 #include "footie/render/renderer.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <cmath>
 #include <iterator>
 
@@ -238,8 +239,10 @@ void Renderer::drawArena(const ArenaDesc& arena) {
                    Vector3{halfX * 2.0f, fenceHeight, halfZ * 2.0f}, Color{120, 180, 240, 200});
 }
 
-bool Renderer::loadCharacterModel(const std::string& gltfPath, const std::string& skeletonPath) {
-    return characterModel_.load(gltfPath, skeletonPath);
+bool Renderer::loadCharacterModel(const std::string& assetsDirectory) {
+    const std::filesystem::path assets(assetsDirectory);
+    return characterModel_.load((assets / "characters" / "test_human.glb").string(),
+                                (assets / "characters" / "skeleton.ozz").string());
 }
 
 void Renderer::drawEntities(const World& world, float alpha) {

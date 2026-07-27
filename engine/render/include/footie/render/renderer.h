@@ -69,9 +69,9 @@ class Renderer {
 public:
     bool init(int width, int height, const char* title);
 
-    // Loads the character model. Optional: without it the game draws capsules,
-    // which is exactly what it did before there was a model at all.
-    bool loadCharacterModel(const std::string& gltfPath, const std::string& skeletonPath);
+    // Loads the character model from an assets directory. Optional: without it the
+    // game draws capsules, which is exactly what it did before there was a model.
+    bool loadCharacterModel(const std::string& assetsDirectory);
     void shutdown();
 
     bool shouldClose() const;

@@ -6,6 +6,7 @@
 // simulation time meet.
 
 #include <algorithm>
+#include <filesystem>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +17,7 @@
 
 #include "footie/core/fixed_timestep.h"
 #include "footie/core/log.h"
+#include "footie/core/paths.h"
 #include "footie/core/tuning.h"
 #include "footie/render/input_devices.h"
 #include "footie/audio/audio.h"
@@ -129,15 +131,14 @@ int main(int argc, char** argv) {
 
     // Audio is the same lane and the same rule. A box with no sound device runs
     // silent and plays identically, which is why this is not checked for success.
-    // Characters. Resolved beside the executable like everything else, and
-    // entirely optional — without it the game draws the capsules it always did.
-    {
-        const std::string assets =
-            fb::resolveModsDirectory(FOOTIE_ASSETS_DIR, GetApplicationDirectory());
-        renderer.loadCharacterModel(FOOTIE_ASSETS_DIR "/characters/test_human.glb",
-                                    FOOTIE_ASSETS_DIR "/characters/skeleton.ozz");
-        (void)assets;
-    }
+    // Characters. Found the same way tuning and mods are — the compiled-in path is
+    // a configure-time guess, and this one had been passed through verbatim. Wholly
+    // optional: without the asset the game draws the capsules it always did.
+    renderer.loadCharacterModel(fb::resolveDataDirectory(
+        FOOTIE_ASSETS_DIR, GetApplicationDirectory(), "assets",
+        [](const std::filesystem::path& candidate) {
+            return fb::directoryHolds(candidate, "characters/skeleton.ozz");
+        }));
 
     fb::AudioSystem audio;
     audio.init();
