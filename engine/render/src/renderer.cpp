@@ -736,21 +736,19 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         return widest + kPadding * 2.0f;
     };
 
-    float y = kPadding;
+    // Collected first, drawn second, so the panel behind them can be sized from
+    // what is actually there. It was a hardcoded ten lines, and the overlay has
+    // grown past that twice — most recently to fourteen, with the last four
+    // hanging off the bottom of their own background.
+    struct OverlayLine {
+        std::string text;
+        Color colour;
+    };
+    std::vector<OverlayLine> lines;
     const auto line = [&](const char* text, Color color = RAYWHITE) {
-        // A dark inset behind the glyphs keeps the text legible over the bright
-        // pitch as well as the dark surround.
-        type_.drawShadowed(TypeFace::Ui, text, Vector2{kPadding, y}, kFontSize, color);
-        y += kLineHeight;
+        lines.push_back({text, color});
     };
 
-    // Widest line the stats block can produce, measured rather than guessed.
-    static const char* kStatsWidest[] = {"sim ticks this frame 5  (CLAMPED)",
-                                         "state hash 0123456789abcdef"};
-    const int statsWidth = static_cast<int>(panelWidth(kStatsWidest, 2));
-    const int statsHeight = static_cast<int>(kLineHeight * 10.0f + kPadding * 2.0f);
-    DrawRectangle(0, 0, statsWidth, statsHeight, Color{10, 12, 16, 205});
-    DrawRectangleLines(0, 0, statsWidth, statsHeight, Color{90, 110, 140, 180});
     line(TextFormat("fps %d   frame %.2f ms", GetFPS(), GetFrameTime() * 1000.0f));
     line(TextFormat("tick %llu   alpha %.3f", static_cast<unsigned long long>(world.tick),
                     static_cast<double>(stats.alpha)));
@@ -849,12 +847,34 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
                    Color{255, 220, 200, 255});
     }
 
+    // Now the panel, sized to the lines it holds, and then the lines.
+    {
+        float widest = 0.0f;
+        for (const OverlayLine& entry : lines) {
+            widest = std::max(widest, type_.measure(TypeFace::Ui, entry.text.c_str(), kFontSize).x);
+        }
+        const float panelHeight =
+            kLineHeight * static_cast<float>(lines.size()) + kPadding * 2.0f;
+        DrawRectangle(0, 0, static_cast<int>(widest + kPadding * 2.0f),
+                      static_cast<int>(panelHeight), Color{10, 12, 16, 205});
+        DrawRectangleLines(0, 0, static_cast<int>(widest + kPadding * 2.0f),
+                           static_cast<int>(panelHeight), Color{90, 110, 140, 180});
+
+        float lineY = kPadding;
+        for (const OverlayLine& entry : lines) {
+            type_.drawShadowed(TypeFace::Ui, entry.text.c_str(), Vector2{kPadding, lineY},
+                               kFontSize, entry.colour);
+            lineY += kLineHeight;
+        }
+    }
+
     if (!showControls_) return;
 
     // The bindings are not discoverable otherwise, and they are not yet
     // rebindable, so the game had better say what they are.
     static const char* kControls[] = {
-        "CONTROLS            keyboard      pad",
+        "CONTROLS (rebind in the pause menu)",
+        "                    keyboard      pad",
         "move                WASD          L stick",
         "sprint              shift         RB",
         "pass                J             X / square",
@@ -868,7 +888,7 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         "  (knocks them down, ball spills loose)",
         "slide tackle        O             dpad up",
         "  (takes the ball, but a miss floors you)",
-        "use item (phase 6)  E             dpad down",
+        "use item            E             dpad down",
         "switch player       Q             LT",
         "keeper   (phase 4)  R             start",
         "auto-switch mode    F4",
@@ -876,7 +896,7 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
         "slow the game down  F8",
         "reset ball          F5",
         "restart match       F6",
-        "quit                ESC",
+        "pause menu          ESC           start",
     };
 
     const float controlsWidth = panelWidth(kControls, std::size(kControls));
@@ -889,9 +909,11 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
     DrawRectangleLines(0, static_cast<int>(panelY), static_cast<int>(controlsWidth),
                        static_cast<int>(panelHeight), Color{90, 110, 140, 180});
 
-    y = panelY + kPadding;
+    float controlsY = panelY + kPadding;
     for (std::size_t i = 0; i < std::size(kControls); ++i) {
-        line(kControls[i], i == 0 ? Color{150, 200, 255, 255} : RAYWHITE);
+        type_.drawShadowed(TypeFace::Ui, kControls[i], Vector2{kPadding, controlsY}, kFontSize,
+                           i == 0 ? Color{150, 200, 255, 255} : RAYWHITE);
+        controlsY += kLineHeight;
     }
 }
 

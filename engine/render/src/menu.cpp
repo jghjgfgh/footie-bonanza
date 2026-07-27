@@ -144,9 +144,11 @@ void PauseMenu::buildRows(const Bindings& bindings, float masterVolume, bool aud
                     {friendlyName(action), keyName(bindings.keys[static_cast<std::size_t>(index)]),
                      true});
             }
+            // No "Pad:" prefix: the column header says it, and repeating it on
+            // eleven rows costs the width the values need.
             for (const Button action : kBindableActions) {
                 const int index = buttonIndex(action);
-                rows_.push_back({std::string("Pad: ") + friendlyName(action),
+                rows_.push_back({friendlyName(action),
                                  padButtonName(bindings.pads[static_cast<std::size_t>(index)]),
                                  true});
             }
@@ -283,51 +285,99 @@ void PauseMenu::draw(const Typography& type) const {
     type.drawCentred(TypeFace::Display, title, height * 0.135f, titleSize,
                      Color{255, 225, 140, 255});
 
-    const float rowSize = 22.0f * scale;
-    const float rowHeight = rowSize * 1.75f;
+    const float rowSize = 21.0f * scale;
+    const float rowHeight = rowSize * 1.7f;
 
-    // Two columns on the controls page, because twenty-two rows do not fit a screen
-    // and scrolling a list you are trying to compare against itself is miserable.
+    // Columns are sized from their widest label and widest value rather than from
+    // a fraction of the screen. The first version split the width in half and
+    // right-aligned each value to its half, which put the keyboard values in the
+    // middle of the screen and the pad values against the right edge — two ragged
+    // edges and nothing lining up with anything.
+    float widestLabel = 0.0f;
+    float widestValue = 0.0f;
+    for (const Row& row : rows_) {
+        widestLabel = std::max(widestLabel, type.measure(TypeFace::UiBold, row.label.c_str(),
+                                                         rowSize).x);
+        widestValue = std::max(widestValue, type.measure(TypeFace::UiBold, row.value.c_str(),
+                                                         rowSize).x);
+    }
+    // Room for the longest thing a value can become while being rebound, so the
+    // column does not jump when it says so.
+    widestValue = std::max(widestValue, type.measure(TypeFace::UiBold, "press any key…", rowSize).x);
+
+    const float gutter = rowSize * 2.0f;
+    const float columnWidth = widestLabel + gutter + widestValue;
+    const float columnGap = rowSize * 3.0f;
+
+    // The split is the group boundary, not the halfway point: keyboard on the
+    // left, pad on the right. Splitting evenly put one pad binding at the bottom
+    // of the keyboard column, which is the sort of thing that makes a list feel
+    // wrong without being obviously broken.
     const bool twoColumns = page_ == Page::Controls;
-    const int perColumn = twoColumns ? (static_cast<int>(rows_.size()) + 1) / 2
-                                     : static_cast<int>(rows_.size());
+    const int bindableCount = static_cast<int>(std::size(kBindableActions));
+    const int perColumn = twoColumns ? bindableCount : static_cast<int>(rows_.size());
+    const int columns = twoColumns ? 2 : 1;
+    const int longestColumn =
+        twoColumns ? std::max(perColumn, static_cast<int>(rows_.size()) - perColumn) : perColumn;
 
-    const float top = height * 0.28f;
-    const float columnWidth = twoColumns ? width * 0.38f : width * 0.44f;
-    const float firstX = (width - (twoColumns ? columnWidth * 2.0f + width * 0.04f : columnWidth))
-                         * 0.5f;
+    const float blockWidth = columnWidth * static_cast<float>(columns) +
+                             columnGap * static_cast<float>(columns - 1);
+    const float blockHeight = rowHeight * static_cast<float>(longestColumn);
+    const float left = (width - blockWidth) * 0.5f;
+    const float top = height * 0.26f;
+
+    // A panel behind the rows, so the list is a thing on the screen rather than
+    // text floating over a football match.
+    const float pad = rowSize * 1.2f;
+    DrawRectangleRounded(Rectangle{left - pad, top - pad, blockWidth + pad * 2.0f,
+                                   blockHeight + pad * 2.0f},
+                         0.04f, 8, Color{12, 15, 22, 225});
+    DrawRectangleRoundedLines(Rectangle{left - pad, top - pad, blockWidth + pad * 2.0f,
+                                        blockHeight + pad * 2.0f},
+                              0.04f, 8, Color{70, 85, 110, 200});
+
+    if (twoColumns) {
+        const float headerSize = rowSize * 0.85f;
+        const float headerY = top - pad - headerSize * 1.15f;
+        type.draw(TypeFace::UiBold, "KEYBOARD", Vector2{left, headerY}, headerSize,
+                  Color{120, 145, 180, 255});
+        type.draw(TypeFace::UiBold, "GAMEPAD",
+                  Vector2{left + columnWidth + columnGap, headerY}, headerSize,
+                  Color{120, 145, 180, 255});
+    }
 
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         const int index = static_cast<int>(i);
         const int column = twoColumns && index >= perColumn ? 1 : 0;
         const int row = column == 1 ? index - perColumn : index;
 
-        const float x = firstX + static_cast<float>(column) * (columnWidth + width * 0.04f);
+        const float x = left + static_cast<float>(column) * (columnWidth + columnGap);
         const float y = top + static_cast<float>(row) * rowHeight;
         const bool focused = index == focus_;
 
         if (focused) {
-            DrawRectangleRounded(
-                Rectangle{x - rowSize * 0.5f, y - rowSize * 0.22f, columnWidth, rowHeight * 0.9f},
-                0.25f, 6, Color{255, 210, 90, 40});
-            DrawRectangleRoundedLines(
-                Rectangle{x - rowSize * 0.5f, y - rowSize * 0.22f, columnWidth, rowHeight * 0.9f},
-                0.25f, 6, Color{255, 210, 90, 200});
+            DrawRectangleRounded(Rectangle{x - rowSize * 0.5f, y - rowSize * 0.2f,
+                                           columnWidth + rowSize, rowHeight * 0.95f},
+                                 0.3f, 6, Color{255, 210, 90, 38});
+            DrawRectangleRoundedLines(Rectangle{x - rowSize * 0.5f, y - rowSize * 0.2f,
+                                                columnWidth + rowSize, rowHeight * 0.95f},
+                                      0.3f, 6, Color{255, 210, 90, 190});
         }
 
-        const Color labelColour = focused ? Color{255, 235, 175, 255} : Color{210, 218, 232, 255};
+        const Color labelColour = focused ? Color{255, 235, 175, 255} : Color{208, 216, 230, 255};
         type.draw(focused ? TypeFace::UiBold : TypeFace::Ui, rows_[i].label.c_str(),
                   Vector2{x, y}, rowSize, labelColour);
 
-        // The binding being captured says so in place, which is less to read than a
-        // modal and cannot be missed.
+        // Values share one right edge per column, which is the whole point of
+        // measuring them: a binding list is read down the value column.
         const bool waiting = capturing_ >= 0 && focused;
         const char* value = waiting ? "press any key…" : rows_[i].value.c_str();
         if (value[0] == '\0') continue;
 
-        const Vector2 measured = type.measure(TypeFace::Ui, value, rowSize);
+        const Vector2 measured = type.measure(waiting ? TypeFace::UiBold : TypeFace::Ui, value,
+                                              rowSize);
         type.draw(waiting ? TypeFace::UiBold : TypeFace::Ui, value,
-                  Vector2{x + columnWidth - measured.x - rowSize, y}, rowSize,
+                  Vector2{x + columnWidth - measured.x, y}, rowSize,
                   waiting ? Color{255, 210, 90, 255} : Color{150, 190, 235, 255});
     }
 

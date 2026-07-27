@@ -182,14 +182,23 @@ int main(int argc, char** argv) {
 
         // Opening the menu is checked before input is polled, so the press that
         // opens it is not also delivered to the pitch.
-        if (IsKeyPressed(KEY_ESCAPE) && !menu.isOpen()) menu.open();
+        bool openedThisFrame = false;
+        if (IsKeyPressed(KEY_ESCAPE) && !menu.isOpen()) {
+            menu.open();
+            openedThisFrame = true;
+        }
         for (int pad = 0; pad < 8 && !menu.isOpen(); ++pad) {
             if (IsGamepadAvailable(pad) && IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_MIDDLE_RIGHT)) {
                 menu.open();
+                openedThisFrame = true;
             }
         }
 
-        if (menu.isOpen()) {
+        // Not on the frame it opened. Escape is both "open the menu" and the menu's
+        // own "go back", so running the menu on the opening press closed it again
+        // immediately — the menu appeared for exactly zero frames and Escape looked
+        // like it did nothing at all.
+        if (menu.isOpen() && !openedThisFrame) {
             const fb::MenuAction action = menu.update(devices.bindings(), masterVolume,
                                                       audioEnabled);
             audio.setEnabled(audioEnabled);

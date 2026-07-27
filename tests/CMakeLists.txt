@@ -61,7 +61,7 @@ if(FOOTIE_BUILD_CLIENT)
         client/audio_test.cpp
     )
     target_link_libraries(footie_client_tests
-        PRIVATE footie_audio footie_sim doctest::doctest footie_common_flags
+        PRIVATE footie_audio footie_render footie_sim doctest::doctest footie_common_flags
     )
     add_test(NAME client COMMAND footie_client_tests)
 endif()

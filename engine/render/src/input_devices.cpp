@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <sstream>
 #include <cmath>
 
 #include <raylib.h>
@@ -84,11 +85,21 @@ bool Bindings::load(const std::string& path, float& masterVolume, bool& audioEna
     std::ifstream file(path);
     if (!file) return false;
 
-    std::string kind;
-    std::string name;
-    float value = 0.0f;
-    while (file >> kind >> name >> value) {
-        if (kind.empty() || kind[0] == '#') continue;
+    // Line at a time, not token at a time. Streaming tokens straight out of the
+    // file died on the first comment — "# Footie Bonanza settings." parses as
+    // kind="#", name="Footie", and then a failed float — which put the stream into
+    // a fail state and ended the loop before a single binding was read. The file
+    // this function writes starts with two comments, so nothing a player configured
+    // ever came back.
+    std::string line;
+    while (std::getline(file, line)) {
+        if (line.empty() || line[0] == '#') continue;
+
+        std::istringstream parts(line);
+        std::string kind;
+        std::string name;
+        float value = 0.0f;
+        if (!(parts >> kind >> name >> value)) continue;
 
         if (kind == "set") {
             if (name == "volume") masterVolume = std::clamp(value, 0.0f, 1.0f);

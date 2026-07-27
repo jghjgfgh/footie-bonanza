@@ -12,7 +12,12 @@
 
 #include <doctest/doctest.h>
 
+#include <filesystem>
+
+#include <raylib.h>
+
 #include "footie/audio/audio.h"
+#include "footie/render/input_devices.h"
 #include "footie/sim/scenario.h"
 #include "footie/sim/simulation.h"
 
@@ -111,4 +116,58 @@ TEST_CASE("a stinger ducks what follows it, then lets go") {
     for (int frame = 0; frame < 120; ++frame) audio.update(1.0f / 60.0f);
     audio.play(Sfx::Pass);
     CHECK(audio.lastPlayed() == Sfx::Pass);
+}
+
+// --- settings persistence --------------------------------------------------------
+// The menu itself reads raylib input directly, so it needs a window and a keyboard
+// to exercise. What can be tested without either is the part that outlives the
+// session: whether what a player configured survives being written and read back.
+
+TEST_CASE("bindings and settings survive a round trip") {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "footie_settings_test.cfg";
+    std::filesystem::remove(path);
+
+    Bindings saved;
+    saved.keys[buttonIndex(Button::Pass)] = KEY_G;
+    saved.keys[buttonIndex(Button::Slide)] = KEY_SEMICOLON;
+    saved.pads[buttonIndex(Button::Tackle)] = GAMEPAD_BUTTON_LEFT_THUMB;
+    REQUIRE(saved.save(path.string(), 0.35f, false));
+
+    Bindings loaded;
+    float volume = 1.0f;
+    bool sound = true;
+    REQUIRE(loaded.load(path.string(), volume, sound));
+
+    CHECK(loaded.keys[buttonIndex(Button::Pass)] == KEY_G);
+    CHECK(loaded.keys[buttonIndex(Button::Slide)] == KEY_SEMICOLON);
+    CHECK(loaded.pads[buttonIndex(Button::Tackle)] == GAMEPAD_BUTTON_LEFT_THUMB);
+    // Bindings that were never touched come back as the defaults, not as zero.
+    CHECK(loaded.keys[buttonIndex(Button::Shoot)] == Bindings{}.keys[buttonIndex(Button::Shoot)]);
+    CHECK(volume == doctest::Approx(0.35f));
+    CHECK_FALSE(sound);
+
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("a missing settings file leaves the defaults alone") {
+    // First launch, and also the case where someone deletes the file to reset.
+    Bindings bindings;
+    float volume = 0.8f;
+    bool sound = true;
+
+    CHECK_FALSE(bindings.load("/nonexistent/footie-settings.cfg", volume, sound));
+    CHECK(bindings.keys[buttonIndex(Button::Shoot)] == KEY_SPACE);
+    CHECK(volume == doctest::Approx(0.8f));
+    CHECK(sound);
+}
+
+TEST_CASE("resetting to defaults really does") {
+    Bindings bindings;
+    bindings.keys[buttonIndex(Button::Pass)] = KEY_Z;
+    bindings.pads[buttonIndex(Button::Pass)] = GAMEPAD_BUTTON_RIGHT_THUMB;
+
+    bindings.resetToDefaults();
+    CHECK(bindings.keys[buttonIndex(Button::Pass)] == KEY_J);
+    CHECK(bindings.pads[buttonIndex(Button::Pass)] == GAMEPAD_BUTTON_RIGHT_FACE_LEFT);
 }
