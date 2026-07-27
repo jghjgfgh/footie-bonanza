@@ -150,6 +150,17 @@ void saveSimState(const World& world, SimSnapshotState& out) {
     archive(hashBytes(physicsBytes.data(), physicsBytes.size()));
     if (physicsSize > 0) archive.write(physicsBytes.data(), physicsBytes.size());
 
+    // Mod state, framed and checksummed like the others. Mods hold simulation
+    // state — a hazard counting how many times it has shocked somebody — and a
+    // snapshot that skipped it would restore a world that has forgotten something
+    // its mods still remember (DESIGN.md 6.10).
+    std::vector<std::uint8_t> modBytes;
+    if (world.mods != nullptr) world.mods->saveModState(modBytes);
+    const std::uint64_t modSize = modBytes.size();
+    archive(modSize);
+    archive(hashBytes(modBytes.data(), modBytes.size()));
+    if (modSize > 0) archive.write(modBytes.data(), modBytes.size());
+
     // A checksum over everything above, appended last. The framed sections carry
     // their own, but the scalars in front of them carried none — so a flipped bit
     // in the tick, the RNG or the match clock restored silently into the world. It
@@ -239,13 +250,15 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
     archive(ballId);
     if (archive.failed) return false;
 
-    // Both variable-length sections are read and validated before anything is
+    // Every variable-length section is read and validated before anything is
     // applied, so a rejected snapshot leaves the world exactly as it was rather
     // than half-loaded.
     std::vector<std::uint8_t> componentBytes;
     std::vector<std::uint8_t> physicsBytes;
+    std::vector<std::uint8_t> modBytes;
     if (!readSection(archive, "component data", componentBytes)) return false;
     if (!readSection(archive, "physics data", physicsBytes)) return false;
+    if (!readSection(archive, "mod state", modBytes)) return false;
 
     world.tick = tick;
     world.rng = rng;
@@ -282,6 +295,12 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
     if (!physicsBytes.empty() && world.physics &&
         !world.physics->restoreState(physicsBytes)) {
         logError("sim restore: physics rejected the saved state");
+        return false;
+    }
+
+    if (!modBytes.empty() && world.mods != nullptr &&
+        !world.mods->restoreModState(modBytes)) {
+        logError("sim restore: mod state rejected the saved state");
         return false;
     }
 

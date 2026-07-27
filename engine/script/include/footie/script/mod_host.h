@@ -83,6 +83,14 @@ public:
     void tick(World& world) override;
     float itemUtility(World& world, EntityId user, ContentId item) override;
 
+    // Every loaded mod's `strikers.state`, as one bounded blob, in load order and
+    // with each table's keys in a canonical order — Lua's own iteration order is a
+    // hash order and would put a different sequence of bytes in the snapshot on
+    // each run for the same state.
+    void saveModState(std::vector<std::uint8_t>& out) const override;
+    bool restoreModState(std::span<const std::uint8_t> bytes) override;
+    std::uint64_t modStateHash() const override;
+
     // Fire-and-forget presentation commands a mod asked for during the tick. The
     // simulation never reads them back, so nothing here can change a match; the
     // app drains them once per frame. Phase 8 dedupes by tick when rollback

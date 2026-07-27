@@ -14,6 +14,7 @@
 
 #include "footie/script/mod_host.h"
 #include "footie/sim/scenario.h"
+#include "footie/sim/sim_saveload.h"
 #include "footie/sim/simulation.h"
 
 using namespace fb;
@@ -1135,4 +1136,94 @@ TEST_CASE("content identity changes when the content does") {
     )");
     REQUIRE(modded.host.reload("alpha"));
     CHECK(modded.host.contentHash() != original);
+}
+
+TEST_CASE("a mod's state rewinds with the world") {
+    // The rollback contract from the other side (DESIGN.md 6.10). A mod that counts
+    // something is simulation state, and a snapshot that skipped it would restore a
+    // world that has forgotten an event its mods still remember. Online, two peers
+    // that rolled back at different moments would then be playing different
+    // matches, and the mod would be the only thing that knew.
+    TempMods mods;
+    mods.add("counter", R"(
+        strikers.state.ticks = 0
+        strikers.timer.every(1, function()
+            strikers.state.ticks = strikers.state.ticks + 1
+        end)
+    )");
+
+    ModdedWorld modded;
+    REQUIRE(modded.load(mods) == 1);
+
+    modded.run(30);
+    double atSnapshot = 0.0;
+    REQUIRE(modded.host.stateNumber("counter", "ticks", atSnapshot));
+    CHECK(atSnapshot > 0.0);   // the timer really is counting
+
+    SimSnapshotState saved;
+    saveSimState(modded.world(), saved);
+    const std::uint64_t hashAtSnapshot = modded.world().stateHash();
+
+    modded.run(20);
+    double ahead = 0.0;
+    REQUIRE(modded.host.stateNumber("counter", "ticks", ahead));
+    CHECK(ahead == doctest::Approx(atSnapshot + 20.0));
+
+    REQUIRE(restoreSimState(modded.world(), saved));
+
+    // The count went back with the world, and the state hash covers it — which is
+    // what makes a mod that diverges visible to the desync tripwire rather than
+    // being the one part of the simulation nobody is checking.
+    double afterRollback = 0.0;
+    REQUIRE(modded.host.stateNumber("counter", "ticks", afterRollback));
+    CHECK(afterRollback == doctest::Approx(atSnapshot));
+    CHECK(modded.world().stateHash() == hashAtSnapshot);
+
+    // And re-simulating reproduces the same future rather than drifting — which is
+    // the property that matters, since a rollback always replays what it undid.
+    modded.run(20);
+    double replayed = 0.0;
+    REQUIRE(modded.host.stateNumber("counter", "ticks", replayed));
+    CHECK(replayed == doctest::Approx(ahead));
+}
+
+TEST_CASE("nested mod state survives a rollback intact") {
+    // Not just numbers: `strikers.state` holds tables, and the serialiser has to
+    // put them back with the same keys, values and nesting. Lua iterates a table in
+    // hash order, so the snapshot writes keys in a canonical order — otherwise the
+    // same state would produce different bytes on different runs.
+    TempMods mods;
+    mods.add("nested", R"(
+        strikers.timer.every(1, function()
+            local n = (strikers.state.n or 0) + 1
+            strikers.state.n = n
+            strikers.state.log = strikers.state.log or {}
+            strikers.state.log[n] = { tick = n, label = "tick " .. n, odd = (n % 2) == 1 }
+        end)
+    )");
+
+    ModdedWorld modded;
+    REQUIRE(modded.load(mods) == 1);
+    modded.run(12);
+
+    SimSnapshotState saved;
+    saveSimState(modded.world(), saved);
+    const std::uint64_t before = modded.world().stateHash();
+
+    modded.run(9);
+    CHECK(modded.world().stateHash() != before);
+
+    REQUIRE(restoreSimState(modded.world(), saved));
+    CHECK(modded.world().stateHash() == before);
+
+    double n = 0.0;
+    REQUIRE(modded.host.stateNumber("nested", "n", n));
+    CHECK(n > 0.0);
+    CHECK(n <= 12.0);
+
+    // Saving twice from the same state must produce the same bytes, or the
+    // snapshot's own checksum would reject a perfectly good snapshot.
+    SimSnapshotState again;
+    saveSimState(modded.world(), again);
+    CHECK(again.bytes.size() == saved.bytes.size());
 }

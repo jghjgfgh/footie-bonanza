@@ -98,6 +98,12 @@ std::uint64_t World::stateHash() const {
         }
     }
 
+    // Mods are part of the simulation, so their state is part of its identity. A
+    // mod that diverges is then caught by the same tripwire as everything else,
+    // instead of two peers agreeing about the pitch and disagreeing about the
+    // hazard standing on it.
+    if (mods != nullptr) h.value(mods->modStateHash());
+
     return h.digest();
 }
 

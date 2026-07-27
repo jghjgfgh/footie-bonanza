@@ -304,8 +304,24 @@ struct ModHost::Impl {
         for (const std::uint64_t id : expired) {
             std::erase_if(mod.ledger.timers,
                           [id](const ModLedger::Timer& t) { return t.id == id; });
+            // Retired, not forgotten: a rollback to a tick before it fired has to
+            // be able to put this timer back.
+            const auto retained = mod.ledger.timerHandlers.find(id);
+            if (retained != mod.ledger.timerHandlers.end()) retained->second.retiredAt = now;
         }
+        pruneTimerHandlers(mod, now);
         for (auto& [id, handler] : toRun) callHandler(mod, handler, sol::object{});
+    }
+
+    // Handlers for timers that have been gone longer than any rollback could reach
+    // back for. Twenty seconds against a window of eight ticks is not a close call;
+    // it is cheap insurance against a mod that arms a one-shot every tick.
+    static void pruneTimerHandlers(Mod& mod, Tick now) {
+        constexpr TickCount kKeepFor = 1200;
+        if (now < kKeepFor) return;
+        std::erase_if(mod.ledger.timerHandlers, [&](const auto& entry) {
+            return entry.second.retiredAt != 0 && entry.second.retiredAt + kKeepFor < now;
+        });
     }
 
     void installApi(Mod& mod);
@@ -374,6 +390,7 @@ void ModHost::Impl::installApi(Mod& mod) {
         if (!handler.valid()) throw sol::error("timer.after needs a function");
         const auto delay = static_cast<TickCount>(std::max(0.0, ticks));
         const std::uint64_t id = host->nextHandleId++;
+        self->ledger.timerHandlers[id] = {handler, 0};
         self->ledger.timers.push_back({id, host->currentTick() + delay, 0, std::move(handler)});
         return id;
     });
@@ -381,14 +398,24 @@ void ModHost::Impl::installApi(Mod& mod) {
         if (!handler.valid()) throw sol::error("timer.every needs a function");
         const auto interval = static_cast<TickCount>(std::max(1.0, ticks));
         const std::uint64_t id = host->nextHandleId++;
+        self->ledger.timerHandlers[id] = {handler, 0};
         self->ledger.timers.push_back(
             {id, host->currentTick() + interval, interval, std::move(handler)});
         return id;
     });
-    timer.set_function("cancel", [self](std::uint64_t id) {
+    timer.set_function("cancel", [self, host](std::uint64_t id) {
         const auto before = self->ledger.timers.size();
         std::erase_if(self->ledger.timers, [id](const ModLedger::Timer& t) { return t.id == id; });
-        return self->ledger.timers.size() != before;
+        const bool cancelled = self->ledger.timers.size() != before;
+        // The handler stays until it is well out of rollback range: cancelling
+        // inside a tick that is then rolled back has to be undoable.
+        if (cancelled) {
+            const auto retained = self->ledger.timerHandlers.find(id);
+            if (retained != self->ledger.timerHandlers.end()) {
+                retained->second.retiredAt = host->currentTick();
+            }
+        }
+        return cancelled;
     });
 
     // --- rng ----------------------------------------------------------------
@@ -793,6 +820,342 @@ std::vector<ModStatus> ModHost::status() const {
         out.push_back(std::move(status));
     }
     return out;
+}
+
+// --- mod state under rollback -------------------------------------------------
+//
+// Mod state under rollback (DESIGN.md 3.7, 6.10).
+//
+// Lua VMs are never snapshotted. What is snapshotted is `strikers.state`: a
+// host-owned table per mod that the API already restricts, at the point of write,
+// to plain data inside a 64 KB budget. That restriction exists so that this file
+// can be short — a bounded, recursive copy of numbers, strings, booleans and
+// tables, and nothing that could hold a reference to a live Lua object.
+//
+// Without this, a mod is a hole in the rollback: the world rewinds and the fence
+// mod goes on remembering that it has shocked somebody twelve times while the
+// world it is shocking has gone back to eleven. Two peers who rolled back at
+// different moments then disagree, which is the desync the whole netcode exists
+// to prevent.
+
+namespace {
+
+// Deliberately fewer types than Lua has. Anything not on this list cannot be in
+// `strikers.state` — the write barrier rejected it long before this ran.
+enum class Tag : std::uint8_t { Nil = 0, False, True, Number, String, Table };
+
+constexpr int kMaxDepth = 8;
+constexpr std::size_t kMaxStateBytes = 64 * 1024;
+constexpr std::uint32_t kModStateMagic = 0x4D4F4453u;   // "MODS"
+
+struct Writer {
+    std::vector<std::uint8_t>& out;
+
+    void byte(std::uint8_t v) { out.push_back(v); }
+    void u32(std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xFF));
+    }
+    void u64(std::uint64_t v) {
+        for (int i = 0; i < 8; ++i) out.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xFF));
+    }
+    void number(double v) {
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(bits));
+        u64(bits);
+    }
+    void text(const std::string& s) {
+        u32(static_cast<std::uint32_t>(s.size()));
+        out.insert(out.end(), s.begin(), s.end());
+    }
+};
+
+struct Reader {
+    std::span<const std::uint8_t> in;
+    std::size_t offset = 0;
+    bool failed = false;
+
+    bool take(std::size_t n) {
+        if (failed || offset + n > in.size()) {
+            failed = true;
+            return false;
+        }
+        return true;
+    }
+    std::uint8_t byte() { return take(1) ? in[offset++] : 0; }
+    std::uint32_t u32() {
+        if (!take(4)) return 0;
+        std::uint32_t v = 0;
+        for (int i = 0; i < 4; ++i) v |= static_cast<std::uint32_t>(in[offset + i]) << (8 * i);
+        offset += 4;
+        return v;
+    }
+    std::uint64_t u64() {
+        if (!take(8)) return 0;
+        std::uint64_t v = 0;
+        for (int i = 0; i < 8; ++i) v |= static_cast<std::uint64_t>(in[offset + i]) << (8 * i);
+        offset += 8;
+        return v;
+    }
+    double number() {
+        const std::uint64_t bits = u64();
+        double v = 0.0;
+        std::memcpy(&v, &bits, sizeof(v));
+        return v;
+    }
+    std::string text() {
+        const std::uint32_t n = u32();
+        // Checked against the buffer before anything is reserved. A snapshot can
+        // arrive over the wire, and a length is just a number a stranger sent.
+        if (n > kMaxStateBytes || !take(n)) {
+            failed = true;
+            return {};
+        }
+        std::string s(reinterpret_cast<const char*>(in.data() + offset), n);
+        offset += n;
+        return s;
+    }
+};
+
+void writeValue(Writer& w, const sol::object& value, int depth);
+
+// Keys in a canonical order: numbers first by value, then strings by bytes. Lua
+// iterates a table in hash order, which varies with insertion history and with the
+// address of the string keys, so serialising in `pairs` order would put different
+// bytes in the snapshot for identical state — and the snapshot is checksummed.
+void writeTable(Writer& w, const sol::table& table, int depth) {
+    std::map<double, sol::object> numbered;
+    std::map<std::string, sol::object> named;
+
+    for (const auto& [key, value] : table) {
+        if (key.get_type() == sol::type::number) {
+            numbered[key.as<double>()] = value;
+        } else if (key.get_type() == sol::type::string) {
+            named[key.as<std::string>()] = value;
+        }
+    }
+
+    w.u32(static_cast<std::uint32_t>(numbered.size()));
+    for (const auto& [key, value] : numbered) {
+        w.number(key);
+        writeValue(w, value, depth + 1);
+    }
+    w.u32(static_cast<std::uint32_t>(named.size()));
+    for (const auto& [key, value] : named) {
+        w.text(key);
+        writeValue(w, value, depth + 1);
+    }
+}
+
+void writeValue(Writer& w, const sol::object& value, int depth) {
+    if (depth >= kMaxDepth) {
+        // The write barrier enforces the same limit, so reaching this means the
+        // barrier was bypassed. Store nil rather than recursing forever.
+        w.byte(static_cast<std::uint8_t>(Tag::Nil));
+        return;
+    }
+    switch (value.get_type()) {
+        case sol::type::boolean:
+            w.byte(static_cast<std::uint8_t>(value.as<bool>() ? Tag::True : Tag::False));
+            break;
+        case sol::type::number:
+            w.byte(static_cast<std::uint8_t>(Tag::Number));
+            w.number(value.as<double>());
+            break;
+        case sol::type::string:
+            w.byte(static_cast<std::uint8_t>(Tag::String));
+            w.text(value.as<std::string>());
+            break;
+        case sol::type::table:
+            w.byte(static_cast<std::uint8_t>(Tag::Table));
+            writeTable(w, value.as<sol::table>(), depth);
+            break;
+        default:
+            w.byte(static_cast<std::uint8_t>(Tag::Nil));
+            break;
+    }
+}
+
+sol::object readValue(Reader& r, sol::state_view lua, int depth);
+
+bool readTable(Reader& r, sol::state_view lua, sol::table& out, int depth) {
+    const std::uint32_t numbered = r.u32();
+    if (r.failed || numbered > kMaxStateBytes) return false;
+    for (std::uint32_t i = 0; i < numbered; ++i) {
+        const double key = r.number();
+        const sol::object value = readValue(r, lua, depth + 1);
+        if (r.failed) return false;
+        out[key] = value;
+    }
+    const std::uint32_t named = r.u32();
+    if (r.failed || named > kMaxStateBytes) return false;
+    for (std::uint32_t i = 0; i < named; ++i) {
+        const std::string key = r.text();
+        const sol::object value = readValue(r, lua, depth + 1);
+        if (r.failed) return false;
+        out[key] = value;
+    }
+    return !r.failed;
+}
+
+sol::object readValue(Reader& r, sol::state_view lua, int depth) {
+    const auto tag = static_cast<Tag>(r.byte());
+    if (r.failed || depth >= kMaxDepth) return sol::lua_nil;
+    switch (tag) {
+        case Tag::Nil:    return sol::lua_nil;
+        case Tag::False:  return sol::make_object(lua, false);
+        case Tag::True:   return sol::make_object(lua, true);
+        case Tag::Number: return sol::make_object(lua, r.number());
+        case Tag::String: return sol::make_object(lua, r.text());
+        case Tag::Table: {
+            sol::table table = lua.create_table();
+            if (!readTable(r, lua, table, depth)) return sol::lua_nil;
+            return table;
+        }
+    }
+    r.failed = true;
+    return sol::lua_nil;
+}
+
+}  // namespace
+
+void ModHost::saveModState(std::vector<std::uint8_t>& out) const {
+    out.clear();
+    Writer w{out};
+    w.u32(kModStateMagic);
+    // The handle counter is simulation state too. Timer ids are visible to mods —
+    // they store them and cancel by them — so two peers whose counters had drifted
+    // would be cancelling different timers with the same number.
+    w.u64(impl_->nextHandleId);
+    w.u32(static_cast<std::uint32_t>(impl_->mods.size()));
+
+    for (const auto& mod : impl_->mods) {
+        w.text(mod->manifest.id);
+
+        // The schedule, not the functions: which timers are live and when each is
+        // next due. A rollback that did not carry this would leave a timer that had
+        // already fired still gone, or one armed inside a rolled-back tick still
+        // armed and firing a second time when the tick was replayed.
+        w.u32(static_cast<std::uint32_t>(mod->ledger.timers.size()));
+        for (const ModLedger::Timer& t : mod->ledger.timers) {
+            w.u64(t.id);
+            w.u32(static_cast<std::uint32_t>(t.dueTick));
+            w.u32(static_cast<std::uint32_t>(t.interval));
+        }
+
+        if (!mod->vm.isOpen()) {
+            w.u32(0);
+            w.u32(0);
+            continue;
+        }
+        sol::state_view lua(mod->vm.state());
+        sol::object backing = lua.registry()["footie.state"];
+        if (backing.get_type() != sol::type::table) {
+            w.u32(0);
+            w.u32(0);
+            continue;
+        }
+        writeTable(w, backing.as<sol::table>(), 0);
+    }
+}
+
+bool ModHost::restoreModState(std::span<const std::uint8_t> bytes) {
+    if (bytes.empty()) return true;   // a snapshot from a build with no mods
+
+    Reader r{bytes};
+    if (r.u32() != kModStateMagic) {
+        logError("mods: not a mod-state blob");
+        return false;
+    }
+    const std::uint64_t nextHandle = r.u64();
+    const std::uint32_t count = r.u32();
+    if (r.failed || count > 1024) {
+        logError("mods: implausible mod count in a snapshot");
+        return false;
+    }
+    impl_->nextHandleId = nextHandle;
+
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const std::string id = r.text();
+        if (r.failed) return false;
+
+        const std::uint32_t timerCount = r.u32();
+        if (r.failed || timerCount > 4096) {
+            logError("mods: implausible timer count in a snapshot");
+            return false;
+        }
+        struct SavedTimer {
+            std::uint64_t id;
+            Tick dueTick;
+            TickCount interval;
+        };
+        std::vector<SavedTimer> savedTimers;
+        savedTimers.reserve(timerCount);
+        for (std::uint32_t t = 0; t < timerCount; ++t) {
+            SavedTimer saved{};
+            saved.id = r.u64();
+            saved.dueTick = static_cast<Tick>(r.u32());
+            saved.interval = static_cast<TickCount>(r.u32());
+            savedTimers.push_back(saved);
+        }
+        if (r.failed) return false;
+
+        // Found by id rather than by position. A snapshot restored after a hot
+        // reload has to land in the right mod even if the set has shifted, and a
+        // mod that is no longer loaded takes its state with it rather than
+        // corrupting somebody else's.
+        Mod* target = nullptr;
+        for (const auto& mod : impl_->mods) {
+            if (mod->manifest.id == id) {
+                target = mod.get();
+                break;
+            }
+        }
+
+        if (target == nullptr || !target->vm.isOpen()) {
+            // Still has to be consumed: the blob is a stream, and skipping a mod's
+            // bytes by not reading them would misalign every mod after it.
+            sol::state_view scratch(impl_->mods.empty() ? nullptr : impl_->mods.front()->vm.state());
+            if (impl_->mods.empty()) return false;
+            sol::table discard = scratch.create_table();
+            if (!readTable(r, scratch, discard, 0)) return false;
+            continue;
+        }
+
+        // Rebuild the schedule from the ids, taking each handler from the registry
+        // that has been holding it for exactly this.
+        target->ledger.timers.clear();
+        for (const SavedTimer& saved : savedTimers) {
+            const auto retained = target->ledger.timerHandlers.find(saved.id);
+            if (retained == target->ledger.timerHandlers.end()) {
+                // Older than the registry keeps, which should be impossible inside
+                // a rollback window. Say so rather than silently playing on with a
+                // timer that will never fire again.
+                logWarn("mods: {} timer {} has no handler to restore", id, saved.id);
+                continue;
+            }
+            retained->second.retiredAt = 0;
+            target->ledger.timers.push_back(
+                {saved.id, saved.dueTick, saved.interval, retained->second.handler});
+        }
+
+        sol::state_view lua(target->vm.state());
+        sol::object backing = lua.registry()["footie.state"];
+        if (backing.get_type() != sol::type::table) return false;
+
+        sol::table table = backing.as<sol::table>();
+        table.clear();
+        if (!readTable(r, lua, table, 0)) {
+            logError("mods: {}'s state did not parse", id);
+            return false;
+        }
+    }
+    return !r.failed;
+}
+
+std::uint64_t ModHost::modStateHash() const {
+    std::vector<std::uint8_t> bytes;
+    saveModState(bytes);
+    return hashBytes(bytes.data(), bytes.size());
 }
 
 }  // namespace fb

@@ -40,6 +40,20 @@ struct ModLedger {
     };
     std::vector<Timer> timers;
 
+    // Handlers kept alive by timer id, so a rollback can put a timer back.
+    //
+    // A snapshot cannot hold a Lua function, and it does not need to: what has to
+    // rewind is the *schedule* — which timers are live and when they are next due —
+    // and the functions are still sitting in the VM either way. Entries outlive
+    // their timers by a wide margin because a rollback restores a moment when the
+    // timer existed, and are pruned well past any possible rollback window so a mod
+    // that arms a timer every tick cannot grow this without bound.
+    struct RetainedHandler {
+        sol::protected_function handler;
+        Tick retiredAt = 0;      // 0 while the timer is still live
+    };
+    std::map<std::uint64_t, RetainedHandler> timerHandlers;
+
     // Entities this mod spawned. Despawned on unload, which is what makes a mod
     // deletable mid-match without leaving props on the pitch.
     std::vector<EntityId> entities;
@@ -50,6 +64,10 @@ struct ModLedger {
     void clear() {
         subscriptions.clear();
         timers.clear();
+        // Along with the timers, and for a reason worth stating: these hold Lua
+        // references, and a reference released after its state is closed is a
+        // segfault at teardown rather than an error anywhere near the cause.
+        timerHandlers.clear();
         entities.clear();
         content.clear();
     }

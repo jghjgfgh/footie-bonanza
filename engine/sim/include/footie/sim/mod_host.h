@@ -12,6 +12,10 @@
 
 #include "footie/core/time.h"
 
+#include <cstdint>
+#include <span>
+#include <vector>
+
 namespace fb {
 
 class World;
@@ -29,6 +33,20 @@ public:
     // has an opinion, which is the signal to fall back to the engine's own guess —
     // an item without an ai_utility hook should still get used, just less cleverly.
     virtual float itemUtility(World& world, EntityId user, ContentId item) = 0;
+
+    // --- rollback (DESIGN.md 3.7, 6.10) --------------------------------------
+    // Mods hold simulation state, so a snapshot that skipped it would restore a
+    // world where the fence remembers being shocked twelve times and the mod that
+    // shocked it remembers eleven. The Lua VMs themselves are never snapshotted —
+    // that is neither tractable nor necessary — only the host-owned
+    // `strikers.state` table, which the API already restricts to plain data inside
+    // a fixed budget precisely so that this is a bounded copy.
+    virtual void saveModState(std::vector<std::uint8_t>& out) const = 0;
+    virtual bool restoreModState(std::span<const std::uint8_t> bytes) = 0;
+
+    // Mixed into the world's state hash, so a mod that diverges is caught by the
+    // same tripwire as everything else rather than silently playing two matches.
+    virtual std::uint64_t modStateHash() const = 0;
 };
 
 }  // namespace fb

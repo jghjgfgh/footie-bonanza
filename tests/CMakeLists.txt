@@ -41,6 +41,7 @@ add_executable(footie_determinism_tests
     unit/test_main.cpp
     determinism/replay_hash_test.cpp
     determinism/save_restore_test.cpp
+    determinism/mod_rollback_test.cpp
 )
 
 target_link_libraries(footie_determinism_tests
