@@ -86,6 +86,14 @@ public:
 
     Vec3 bodyPosition(BodyHandle body) const;
     Vec3 bodyVelocity(BodyHandle body) const;
+
+    // Puts the ball body's motion type back in step with what the simulation
+    // believes, without disturbing it when it already agrees. Used after a
+    // restore: Jolt's SaveState covers only "properties that can change at
+    // runtime", and motion type is not one of them, so a rollback across a pickup
+    // or a release leaves a body that the simulation thinks is loose but that Jolt
+    // will not integrate — or the reverse.
+    void syncBallMotion(BodyHandle body, bool simulated);
     void setGravity(float gravityY);
 
     // --- character controllers ---------------------------------------------

@@ -14,7 +14,7 @@
 // somewhere the hash does not look.
 //
 // What is captured:
-//   - every registered component pool, as raw bytes
+//   - every component pool named in SimComponents, as raw bytes
 //   - entity identity and validity, so handles survive a restore
 //   - tick counter, RNG streams, ball handle
 //   - the Jolt world, via its own SaveState/RestoreState
@@ -28,10 +28,31 @@
 #include <vector>
 
 #include "footie/core/time.h"
+#include "footie/sim/components.h"
 
 namespace fb {
 
 class World;
+
+template <typename... Ts>
+struct ComponentList {};
+
+// The components a snapshot carries, and therefore the components rollback can
+// restore. A component missing from this list is simulation state that survives a
+// rollback unchanged, which is a desync — and a quiet one, because the state hash
+// agrees right up until the missing data changes an outcome. Five were missing
+// when the netsim gate first ran, and the peers disagreed only once a pickup
+// spawned inside a rolled-back tick.
+//
+// It lives here, beside nothing, on purpose: `every component is listed` is
+// checked by a test against the live registry, so adding a component and
+// forgetting this list fails CI rather than the netcode.
+using SimComponents = ComponentList<
+    CTransform, CVelocity, CRenderable, CTeam, CStats, CCharState, CPlayerInput,
+    CHumanControlled, CLifetime, CModOwned, CCharController, CBall, CPossession,
+    CChargeMeter, CPerfectWindow, CStun, CIFrames, CHitstop, CKnockback, CTackle,
+    CChaseBrain, CKeeper, CAIBrain, CCaptain, CSuperMeter, CCharacterId, CItemHolder,
+    CItemPickup, CModProjectile, CStatusEffects>;
 
 // An opaque saved state. Copyable and cheap to hold: rollback keeps one per
 // confirmed tick.

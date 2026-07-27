@@ -274,6 +274,23 @@ BodyHandle JoltWorld::createBall(Vec3 position, float radius, float restitution,
     return id.GetIndexAndSequenceNumber();
 }
 
+void JoltWorld::syncBallMotion(BodyHandle body, bool simulated) {
+    if (body == kNoBody) return;
+    JPH::BodyInterface& bodies = impl_->physics.GetBodyInterface();
+    const JPH::EMotionType want =
+        simulated ? JPH::EMotionType::Dynamic : JPH::EMotionType::Kinematic;
+    const JPH::BodyID id(body);
+    if (bodies.GetMotionType(id) == want) return;
+
+    // The motion type only. Not setBallSimulated: that activates the body, and
+    // whether the ball is awake is state Jolt has *already* restored a few lines
+    // earlier. Waking it here made a ball asleep on the centre spot start being
+    // solved again after a rollback, and a resting contact resolved without its
+    // warm-start impulse moves the ball by about a ten-millionth of a metre —
+    // which is a desync just as surely as a goal is.
+    bodies.SetMotionType(id, want, JPH::EActivation::DontActivate);
+}
+
 void JoltWorld::setBallSimulated(BodyHandle body, bool simulated) {
     if (body == kNoBody) return;
     JPH::BodyInterface& bodies = impl_->physics.GetBodyInterface();
@@ -361,6 +378,27 @@ bool JoltWorld::moveCharacter(BodyHandle character, Vec3 velocity, bool& hitWall
     const JPH::RVec3 before = c.GetPosition();
 
     c.SetLinearVelocity(toJolt(velocity));
+
+    // Recompute the contact list from where the character actually is, every tick,
+    // before the update reads it.
+    //
+    // This is a rollback requirement, not a physics preference. CharacterVirtual
+    // carries its contacts from the previous step into this one, and its SaveState
+    // writes out only the contacts that actually collided — so a restore produces a
+    // character with a *different* contact list than the one that was saved. The
+    // state hash cannot see it, physics saveState cannot see it, and the effect is
+    // one tick of slightly different velocity cancellation on a slope or against a
+    // fence. Peers that rolled back at different moments therefore played different
+    // matches, roughly nine seconds in, every single time.
+    //
+    // Refreshing unconditionally makes the contact list a function of position
+    // rather than of history, which is what a snapshot is able to restore. Jolt
+    // documents this call for characters that have teleported; a rollback is a
+    // teleport backwards in time. It costs one extra character query per tick.
+    c.RefreshContacts(impl_->physics.GetDefaultBroadPhaseLayerFilter(Layers::kMoving),
+                      impl_->physics.GetDefaultLayerFilter(Layers::kMoving), {}, {},
+                      impl_->tempAllocator);
+
     JPH::CharacterVirtual::ExtendedUpdateSettings updateSettings;
     // Walking into another player should stop you rather than slide you around
     // them, so the character is not treated as pushable here; the tackle system

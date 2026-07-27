@@ -13,6 +13,8 @@
 
 #include <vector>
 
+#include "footie/core/rng.h"
+
 #include "footie/sim/scenario.h"
 #include "footie/sim/sim_saveload.h"
 #include "footie/sim/simulation.h"
@@ -248,4 +250,114 @@ TEST_CASE("restoring rubbish fails instead of corrupting the world") {
     CHECK(sim.world().stateHash() == healthy);
     CHECK(restoreSimState(sim.world(), good));
     CHECK(sim.world().stateHash() == healthy);
+}
+
+// Two-slot input, so the sweep below drives a match that actually looks like one:
+// tackles, pickups, goals and kickoffs, rather than one player running in circles.
+InputFrame matchInput(int slot, Tick tick) {
+    Pcg32 rng(static_cast<std::uint64_t>(slot) * 104729u + tick / 9u);
+    InputFrame frame;
+    frame.move = Vec2{rng.rangeFloat(-1.0f, 1.0f), rng.rangeFloat(-1.0f, 1.0f)};
+    if (lengthSq(frame.move) > 1.0f) frame.move = normalized(frame.move);
+    if (rng.chance(0.12f)) frame.held |= bit(Button::Sprint);
+    if (rng.chance(0.05f)) frame.held |= bit(Button::Pass);
+    if (rng.chance(0.03f)) frame.held |= bit(Button::Shoot);
+    if (rng.chance(0.02f)) frame.held |= bit(Button::Tackle);
+    if (rng.chance(0.02f)) frame.held |= bit(Button::Slide);
+    return frame;
+}
+
+TEST_CASE("every tick of a match survives being rolled back over") {
+    // The strongest determinism test in the suite, and the one that found the
+    // netcode's real bugs. At every tick of a full match: simulate it, simulate
+    // one more, restore the snapshot, and simulate it again. The two results have
+    // to be bit-identical, because that is precisely what rollback does thousands
+    // of times a match — and what it did in Phase 8 when the peers desynced.
+    //
+    // Sweeping every tick rather than sampling matters. Both failures it caught
+    // were a single tick in several thousand: the tick the ball was released from
+    // a carry (restoring left Jolt's motion type behind, so the ball stopped being
+    // integrated at all) and the tick it fell asleep on the centre spot (waking it
+    // on restore cost the resting contact its warm-start impulse). Neither is
+    // reachable by checking every hundredth tick, and both desynced a real match.
+    //
+    // Overshooting by two before restoring is deliberate: a one-tick overshoot
+    // leaves too much of the physics world coincidentally correct to expose
+    // anything, which is how the first version of this passed while the netsim
+    // gate failed.
+    Simulation sim(0xC0FFEEULL);
+    spawnMatchScene(sim.world(), 2);
+
+    const auto play = [&sim]() {
+        const Tick t = sim.currentTick();
+        sim.world().humanInput[0] = matchInput(0, t);
+        sim.world().humanInput[1] = matchInput(1, t);
+        sim.tick();
+        sim.world().bus.clearFrameEvents();
+    };
+
+    int failures = 0;
+    Tick firstFailure = 0;
+    for (Tick t = 0; t < 4500; ++t) {
+        SimSnapshotState before;
+        saveSimState(sim.world(), before);
+
+        play();
+        const std::uint64_t expected = sim.world().stateHash();
+        SimSnapshotState reference;
+        saveSimState(sim.world(), reference);
+
+        play();                                    // overshoot, as a mispredicting peer does
+        REQUIRE(restoreSimState(sim.world(), before));
+        play();                                    // and replay the same tick
+
+        if (sim.world().stateHash() != expected) {
+            if (failures == 0) firstFailure = t;
+            ++failures;
+            // Return to the reference timeline so one bad tick reports once
+            // rather than poisoning every tick after it.
+            REQUIRE(restoreSimState(sim.world(), reference));
+        }
+    }
+
+    CAPTURE(firstFailure);
+    CHECK(failures == 0);
+}
+
+TEST_CASE("a full match survives repeated rollbacks") {
+    // The scenes above are a ball and one player. A match is ten characters, an
+    // AI per side, item spawns, hazards and a match clock — and every one of
+    // those is a place for state to live outside the snapshot. The netsim gate
+    // desynced at tick 516 of a match while all the ball-scene tests passed,
+    // which is exactly the hole this closes.
+    const auto runTo = [](Tick ticks) {
+        Simulation sim(0x5CE7EULL);
+        spawnMatchScene(sim.world(), 2);
+        for (Tick i = 0; i < ticks; ++i) step(sim);
+        return sim.world().stateHash();
+    };
+    const std::uint64_t uninterrupted = runTo(900);
+
+    Simulation sim(0x5CE7EULL);
+    spawnMatchScene(sim.world(), 2);
+
+    SimSnapshotState saved;
+    Tick firstBad = 0;
+    for (int block = 0; block < 90; ++block) {
+        const Tick base = sim.currentTick();
+        saveSimState(sim.world(), saved);
+        const std::uint64_t before = sim.world().stateHash();
+
+        for (int i = 0; i < 8; ++i) step(sim);
+        REQUIRE(restoreSimState(sim.world(), saved));
+
+        // A restore that does not reproduce the hash it was taken at is a
+        // snapshot hole, and names the tick it opened on.
+        if (sim.world().stateHash() != before && firstBad == 0) firstBad = base;
+        for (int i = 0; i < 10; ++i) step(sim);
+    }
+
+    CAPTURE(firstBad);
+    CHECK(firstBad == 0);
+    CHECK(sim.world().stateHash() == uninterrupted);
 }

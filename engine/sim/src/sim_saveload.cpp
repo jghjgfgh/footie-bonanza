@@ -20,14 +20,6 @@ namespace {
 // misread.
 inline constexpr std::uint64_t kSnapshotMagic = 0x464F4F5449455F31ULL;  // "FOOTIE_1"
 
-template <typename... Ts>
-struct ComponentList {};
-
-using SimComponents = ComponentList<
-    CTransform, CVelocity, CRenderable, CTeam, CStats, CCharState, CPlayerInput,
-    CHumanControlled, CLifetime, CModOwned, CCharController, CBall, CPossession,
-    CChargeMeter, CPerfectWindow, CStun, CIFrames, CHitstop, CKnockback, CTackle,
-    CChaseBrain, CKeeper, CAIBrain, CCaptain, CSuperMeter>;
 
 // Binary archives. Everything written is trivially copyable by construction —
 // that constraint is exactly why components are required to be memcpy-able.
@@ -111,6 +103,19 @@ void saveSimState(const World& world, SimSnapshotState& out) {
     archive(world.rng);
     archive(world.humanSlots);
     archive(world.pendingItemAwards);
+
+    // Match state that lives outside the registry. Missing one is a desync that
+    // only shows up online: itemSpawnCooldown was absent, so a peer that rolled
+    // back decremented it once per re-simulated tick and started spawning pickups
+    // on different ticks from its opponent.
+    //
+    // The registration tables — roster, arenas, item definitions — are deliberately
+    // *not* here. They are content, fixed before kickoff, and six kilobytes of them
+    // per tick is six kilobytes of memcpy per tick for data that cannot change.
+    // Registering content mid-match is a hot-reload operation, which already
+    // invalidates a session rather than being something rollback has to survive.
+    archive(world.itemSpawnCooldown);
+    archive(world.arena);
     archive(world.aiDifficulty);
     archive(world.match);
     archive(world.ballPreviousPos);
@@ -144,6 +149,15 @@ void saveSimState(const World& world, SimSnapshotState& out) {
     archive(physicsSize);
     archive(hashBytes(physicsBytes.data(), physicsBytes.size()));
     if (physicsSize > 0) archive.write(physicsBytes.data(), physicsBytes.size());
+
+    // A checksum over everything above, appended last. The framed sections carry
+    // their own, but the scalars in front of them carried none — so a flipped bit
+    // in the tick, the RNG or the match clock restored silently into the world. It
+    // went unnoticed until adding a field moved the corruption test's target byte
+    // into the header and the test started passing corrupt snapshots. Covering the
+    // whole payload means the guarantee no longer depends on which fields exist.
+    const std::uint64_t payloadHash = hashBytes(out.bytes.data(), out.bytes.size());
+    archive(payloadHash);
 }
 
 // Reads a length-and-checksum framed section into `out`. Everything is
@@ -178,6 +192,20 @@ bool readSection(InputArchive& archive, const char* what, std::vector<std::uint8
 bool restoreSimState(World& world, const SimSnapshotState& state) {
     if (state.empty()) return false;
 
+    // Verify the trailing whole-payload checksum before parsing a single field.
+    // Everything below this point trusts the bytes; nothing above it does.
+    if (state.bytes.size() < sizeof(std::uint64_t)) {
+        logError("sim restore: snapshot is too small to hold a checksum");
+        return false;
+    }
+    const std::size_t payloadSize = state.bytes.size() - sizeof(std::uint64_t);
+    std::uint64_t storedHash = 0;
+    std::memcpy(&storedHash, state.bytes.data() + payloadSize, sizeof(storedHash));
+    if (hashBytes(state.bytes.data(), payloadSize) != storedHash) {
+        logError("sim restore: checksum mismatch — the snapshot is corrupt");
+        return false;
+    }
+
     InputArchive archive{state.bytes};
 
     std::uint64_t magic = 0;
@@ -196,6 +224,12 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
     archive(humanSlots);
     std::array<std::uint8_t, 2> pendingItemAwards{};
     archive(pendingItemAwards);
+
+    std::array<TickCount, 2> itemSpawnCooldown{};
+    ArenaDesc arena;
+    archive(itemSpawnCooldown);
+    archive(arena);
+
     int aiDifficulty = 0;
     archive(aiDifficulty);
     MatchState match;
@@ -217,14 +251,27 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
     world.rng = rng;
     world.humanSlots = humanSlots;
     world.pendingItemAwards = pendingItemAwards;
+    world.itemSpawnCooldown = itemSpawnCooldown;
+    world.arena = arena;
     world.aiDifficulty = aiDifficulty;
     world.match = match;
     world.ballPreviousPos = ballPreviousPos;
     world.ball = World::fromId(ballId);
 
-    // snapshot_loader restores onto a cleared registry. Entity identities are
-    // part of the snapshot, so handles held across a restore stay valid.
+    // snapshot_loader restores onto an *empty* registry. Entity identities are part
+    // of the snapshot, so handles held across a restore stay valid.
+    //
+    // clear() alone is not empty enough, and the difference is a desync. It erases
+    // entities rather than clearing them, which pushes every one onto the free list;
+    // the loader then assigns the snapshot's identifiers on top of a registry that
+    // still holds them, and entt's own "registry must be empty" assertion is
+    // compiled out of a release build. The damage does not show up at the restore —
+    // the state hash matches — but the next entity created afterwards gets a
+    // different identifier than it would have, so a peer that rolled back across an
+    // item spawn and one that did not disagreed from that pickup onwards. It cost a
+    // day to find because every part of it looked correct in isolation.
     world.registry.clear();
+    world.registry.storage<entt::entity>().clear();
     InputArchive componentArchive{componentBytes};
     loadComponents(world.registry, componentArchive, SimComponents{});
     if (componentArchive.failed) {
@@ -236,6 +283,23 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
         !world.physics->restoreState(physicsBytes)) {
         logError("sim restore: physics rejected the saved state");
         return false;
+    }
+
+    // Put the ball's motion type back in step with the restored simulation.
+    //
+    // Jolt saves "properties that can change at runtime", and motion type is not on
+    // that list — it is treated as part of how a body was created. But this game
+    // changes it constantly: the ball is Dynamic while it is loose and Kinematic
+    // while a carry or a trajectory owns it. A rollback across a pickup therefore
+    // restored a world whose ball was free according to every component, and
+    // kinematic according to Jolt, which then declined to integrate it at all. The
+    // peers' balls drifted a few hundredths of a millimetre apart per tick and the
+    // match diverged for good about thirteen seconds later.
+    if (world.physics && world.registry.valid(world.ball)) {
+        if (const auto* ballState = world.registry.try_get<CBall>(world.ball)) {
+            world.physics->syncBallMotion(ballState->body,
+                                          ballState->mode == BallMode::Free);
+        }
     }
 
     // The event bus is deliberately not restored: re-simulated ticks re-emit

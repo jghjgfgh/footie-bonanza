@@ -66,6 +66,19 @@ if(FOOTIE_BUILD_CLIENT)
     add_test(NAME client COMMAND footie_client_tests)
 endif()
 
+# Netplay, against a virtual clock. Its own executable and its own CTest entry for
+# the same reason determinism has one: a desync is a different kind of alarm from a
+# logic failure, and it should be readable as such in CI.
+add_executable(footie_netsim_tests
+    unit/test_main.cpp
+    netsim/netsim_test.cpp
+)
+target_link_libraries(footie_netsim_tests
+    PRIVATE footie_net footie_sim doctest::doctest footie_common_flags
+)
+add_test(NAME netsim COMMAND footie_netsim_tests)
+set_tests_properties(netsim PROPERTIES LABELS "determinism")
+
 add_test(NAME unit         COMMAND footie_tests)
 add_test(NAME determinism  COMMAND footie_determinism_tests)
 
