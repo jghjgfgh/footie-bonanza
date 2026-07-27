@@ -245,6 +245,37 @@ bool Renderer::loadCharacterModel(const std::string& assetsDirectory) {
                                 (assets / "characters" / "skeleton.ozz").string());
 }
 
+namespace {
+
+// Twenty simulation states, nine poses. The mapping lives here rather than in the
+// animation layer because this is the boundary that knows both: the snapshot
+// carries the character state as a plain byte precisely so engine/anim never has
+// to include the simulation's FSM (DESIGN.md 5.3).
+PoseKind poseKindFor(std::uint8_t rawState) {
+    switch (static_cast<CharState>(rawState)) {
+        case CharState::Stunned:
+        case CharState::KnockedDown:
+        case CharState::FenceSlammed: return PoseKind::Down;
+        case CharState::GetUp:        return PoseKind::Rising;
+        case CharState::SlideTackle:  return PoseKind::Slide;
+        case CharState::TackleHeavy:
+        case CharState::Dodge:        return PoseKind::Lunge;
+        case CharState::Charge:
+        case CharState::SuperWindup:
+        case CharState::SuperMeter:   return PoseKind::WindUp;
+        case CharState::Pass:
+        case CharState::Lob:
+        case CharState::Shoot:        return PoseKind::Kick;
+        case CharState::Trapping:
+        case CharState::Receiving:
+        case CharState::Recover:      return PoseKind::Braced;
+        case CharState::Celebrate:    return PoseKind::Celebrate;
+        default:                      return PoseKind::Locomotion;
+    }
+}
+
+}  // namespace
+
 void Renderer::drawEntities(const World& world, float alpha) {
     world.snapshots.interpolate(alpha, interpolated_);
 
@@ -263,6 +294,16 @@ void Renderer::drawEntities(const World& world, float alpha) {
                 const float yaw = 2.0f * std::atan2(e.rot.y, e.rot.w);
                 bool drewModel = false;
 
+                // Markers sit above the head, so they have to come down with it.
+                // A crown hanging at standing height over a body lying flat reads
+                // as a detached halo, which is worse than no crown at all.
+                const PoseKind poseKind = poseKindFor(e.charState);
+                const float markerLift =
+                    poseKind == PoseKind::Down    ? 0.22f
+                    : poseKind == PoseKind::Rising ? 0.55f
+                    : poseKind == PoseKind::Slide  ? 0.5f
+                                                   : 1.0f;
+
                 if (characterModel_.ready() && e.kind == RenderKind::Character) {
                     // Gait is advanced by distance covered rather than by time, so
                     // legs move at the speed the character actually moves and stop
@@ -280,10 +321,28 @@ void Renderer::drawEntities(const World& world, float alpha) {
                     gait.lastPos = e.pos;
                     gait.seen = true;
 
+                    // Blend into the new pose rather than snapping to it. A hard
+                    // cut between standing and prone reads as a rendering glitch;
+                    // the same cut with an eighth of a second of blend reads as
+                    // falling over.
+                    const PoseKind kind = poseKindFor(e.charState);
+                    if (kind != gait.kind) {
+                        gait.previousKind = gait.kind;
+                        gait.kind = kind;
+                        gait.blend = 0.0f;
+                    }
+                    gait.blend = std::min(1.0f, gait.blend + GetFrameTime() / 0.13f);
+
                     PoseInput pose;
                     pose.speed = speed;
                     pose.phase = gait.phase;
-                    pose.charState = e.charState;
+                    pose.kind = gait.kind;
+                    pose.previousKind = gait.previousKind;
+                    pose.blend = gait.blend;
+                    // Ticks, not seconds, is what the snapshot carries — the poses
+                    // that are progressions need to know where they are in a state
+                    // and deriving it here would drift under rollback.
+                    pose.stateSeconds = static_cast<float>(e.charStateTicks) / 60.0f;
 
                     characterModel_.pose(pose);
                     // The source rig is a unit tall; the simulation's characters are
@@ -314,8 +373,8 @@ void Renderer::drawEntities(const World& world, float alpha) {
                 // bomb" is answerable without reading the HUD.
                 if (e.has(SnapshotFlag::HoldingItem)) {
                     const float bob = std::sin(static_cast<float>(GetTime()) * 4.0f) * 0.06f;
-                    DrawCube(toRay(e.pos + Vec3{0.0f, height + 0.75f + bob, 0.0f}), 0.22f,
-                             0.22f, 0.22f, Color{255, 255, 255, 235});
+                    DrawCube(toRay(e.pos + Vec3{0.0f, (height + 0.75f) * markerLift + bob, 0.0f}),
+                             0.22f, 0.22f, 0.22f, Color{255, 255, 255, 235});
                 }
 
                 // Captains: who they are decides who can Super Strike and who
@@ -329,7 +388,7 @@ void Renderer::drawEntities(const World& world, float alpha) {
                     // Slow spin, presentation-only: motion is what separates it
                     // from a static pip in peripheral vision.
                     const float spin = static_cast<float>(GetTime()) * 1.1f;
-                    const float crownY = height + 0.34f;
+                    const float crownY = (height + 0.34f) * markerLift;
                     constexpr int kSpikes = 6;
                     constexpr float kCrownRadius = 0.40f;
                     for (int i = 0; i < kSpikes; ++i) {
@@ -921,8 +980,14 @@ void Renderer::drawBallDebug(const World& world) {
             DrawCircle3D(toRay(Vec3{characterTransform.pos.x, 0.06f, characterTransform.pos.z}),
                          radius, Vector3{1.0f, 0.0f, 0.0f}, 90.0f, marker);
         }
-        // A pip above the head, readable when capsules overlap.
-        DrawSphere(toRay(characterTransform.pos + Vec3{0.0f, 2.25f, 0.0f}), 0.14f, marker);
+        // A pip above the head, readable when players overlap — and lowered with
+        // them when they are on the floor, for the same reason as the crown.
+        const auto* state = world.registry.try_get<CCharState>(entity);
+        const bool down = state && (state->state == CharState::KnockedDown ||
+                                    state->state == CharState::Stunned ||
+                                    state->state == CharState::FenceSlammed);
+        DrawSphere(toRay(characterTransform.pos + Vec3{0.0f, down ? 0.5f : 2.25f, 0.0f}), 0.14f,
+                   marker);
     }
 }
 

@@ -85,9 +85,12 @@ The controls panel is shown in-game by default (F2 to hide). Actions marked with
 phase are bound but not implemented yet.
 
 **Characters** are a skinned model (`assets/characters/test_human.glb`), tinted red or
-blue per team. The rig carries no animation clips, so the pose is generated: legs and
-arms swing from how far the character actually moved, which keeps feet planted at the
-speed they are travelling. Delete the asset and the game draws the capsules it always
+blue per team. The rig carries no animation clips, so poses are generated: legs and arms
+swing from how far the character actually moved, which keeps feet planted at the speed
+they are travelling, and the character's state puts a body on the floor when it is
+knocked down, extends a leg into a slide, leans back to charge, swings through a kick and
+throws its arms up to celebrate. Poses blend over about an eighth of a second, so falling
+over looks like falling over rather than teleporting. Delete the asset and the game draws the capsules it always
 did. Skeleton conversion is `gltf2ozz --file=test_human.glb`, run by hand — see
 `tools/spikes/ozz_raylib/README.md`.
 

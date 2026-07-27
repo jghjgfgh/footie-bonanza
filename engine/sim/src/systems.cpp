@@ -144,6 +144,7 @@ void sysSnapshot(World& w) {
         if (const auto* team = w.registry.try_get<CTeam>(entity)) e.team = team->team;
         if (const auto* state = w.registry.try_get<CCharState>(entity)) {
             e.charState = static_cast<std::uint8_t>(state->state);
+            e.charStateTicks = static_cast<std::uint8_t>(std::min<TickCount>(state->ticksInState, 255));
         }
         if (w.registry.all_of<CCaptain>(entity)) e.set(SnapshotFlag::Captain);
         if (const auto* holder = w.registry.try_get<CItemHolder>(entity)) {

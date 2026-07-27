@@ -164,6 +164,12 @@ private:
         float phase = 0.0f;
         Vec3 lastPos{};
         bool seen = false;
+
+        // Which pose they are in and which they are coming out of, so a state
+        // change blends instead of cutting.
+        PoseKind kind = PoseKind::Locomotion;
+        PoseKind previousKind = PoseKind::Locomotion;
+        float blend = 1.0f;
     };
     std::unordered_map<EntityId, GaitState> gaits_;
 

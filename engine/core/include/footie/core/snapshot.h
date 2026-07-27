@@ -46,6 +46,11 @@ struct EntitySnapshot {
     // Character state as an integer so this header does not need the sim's FSM
     // enum; presentation maps it to animation states (DESIGN.md 5.3).
     std::uint8_t charState = 0;
+    // How long they have been in it, saturating. Poses that are progressions
+    // rather than positions — getting up, swinging a leg — need to know where they
+    // are in the state, and deriving it presentation-side by watching for changes
+    // would drift the moment rollback re-simulates a tick.
+    std::uint8_t charStateTicks = 0;
     std::uint8_t flags = 0;
 
     bool has(SnapshotFlag flag) const {

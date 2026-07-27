@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <map>
 #include <vector>
 
@@ -81,6 +82,136 @@ void main() {
     finalColor = vec4(lit, 1.0);
 }
 )GLSL";
+
+// A pose is a short list of joint deltas from the rest pose, plus how the whole
+// body sits. Deltas rather than absolute rotations, so poses can be blended by
+// simply mixing the numbers before any of them is applied — mixing quaternions
+// per joint would be more correct and much more code for a placeholder.
+struct JointDelta {
+    const char* joint;
+    float pitch;   // about X: forward and back
+    float roll;    // about Z: out to the side
+};
+
+struct Pose {
+    // Up to eight joints is plenty for hand-authored poses; past that the answer is
+    // real clips, not a longer table.
+    std::array<JointDelta, 8> joints{};
+    int jointCount = 0;
+    float rootPitch = 0.0f;   // the whole body tipping, for lying down
+    float rootLift = 0.0f;    // and dropping with it, as a fraction of height
+    float gait = 1.0f;        // how much of the walk cycle survives this pose
+};
+
+Pose makePose(std::initializer_list<JointDelta> joints, float rootPitch = 0.0f,
+              float rootLift = 0.0f, float gait = 1.0f) {
+    Pose pose;
+    pose.rootPitch = rootPitch;
+    pose.rootLift = rootLift;
+    pose.gait = gait;
+    for (const JointDelta& delta : joints) {
+        if (pose.jointCount >= static_cast<int>(pose.joints.size())) break;
+        pose.joints[static_cast<std::size_t>(pose.jointCount++)] = delta;
+    }
+    return pose;
+}
+
+// The states that need distinct treatment, and nothing else. Twenty states collapse
+// to nine poses because most of them differ in what the *simulation* does, not in
+// what a body looks like doing it.
+Pose poseFor(PoseKind kind, float stateSeconds) {
+    constexpr float kDeg = 3.14159265f / 180.0f;
+
+    switch (kind) {
+        case PoseKind::Down: {
+            // Flat on their back, limbs slack. The body tips over the first fifth of
+            // a second rather than instantly: a knockdown that snaps prone reads as a
+            // glitch, and the fall is most of what sells the hit.
+            const float fall = std::clamp(stateSeconds / 0.2f, 0.0f, 1.0f);
+            return makePose({{"L_Thigh", -20 * kDeg, 0}, {"R_Thigh", -12 * kDeg, 0},
+                             {"L_Calf", 25 * kDeg, 0}, {"R_Calf", 18 * kDeg, 0},
+                             {"L_Upperarm", -30 * kDeg, 25 * kDeg},
+                             {"R_Upperarm", -25 * kDeg, -30 * kDeg},
+                             {"Spine01", 10 * kDeg, 0}},
+                            -88 * kDeg * fall, 0.42f * fall, 0.0f);
+        }
+
+        case PoseKind::Rising: {
+            // The reverse, over the state's own length. Ends standing, so whatever
+            // follows blends from upright rather than from the floor.
+            const float rising = std::clamp(stateSeconds / 0.35f, 0.0f, 1.0f);
+            const float down = 1.0f - rising;
+            return makePose({{"L_Thigh", -55 * kDeg * down, 0},
+                             {"R_Thigh", -35 * kDeg * down, 0},
+                             {"L_Calf", 70 * kDeg * down, 0},
+                             {"Spine01", 40 * kDeg * down, 0}},
+                            -88 * kDeg * down, 0.42f * down, 0.0f);
+        }
+
+        case PoseKind::Slide:
+            // Leaning back with the lead leg out. The root tips and drops, because a
+            // slide happens at shin height and standing upright while sliding is the
+            // single most obvious animation lie in a football game.
+            return makePose({{"L_Thigh", 55 * kDeg, 0}, {"R_Thigh", -30 * kDeg, 0},
+                             {"R_Calf", 60 * kDeg, 0},
+                             {"L_Upperarm", -40 * kDeg, 35 * kDeg},
+                             {"R_Upperarm", -40 * kDeg, -35 * kDeg},
+                             {"Spine01", -25 * kDeg, 0}},
+                            -55 * kDeg, 0.30f, 0.0f);
+
+        case PoseKind::Lunge:
+            // Committed forward, arms trailing. The lunge is the whole read.
+            return makePose({{"Spine01", 28 * kDeg, 0}, {"L_Thigh", -25 * kDeg, 0},
+                             {"R_Thigh", 35 * kDeg, 0}, {"L_Calf", 20 * kDeg, 0},
+                             {"L_Upperarm", -55 * kDeg, 20 * kDeg},
+                             {"R_Upperarm", -55 * kDeg, -20 * kDeg}},
+                            0.0f, 0.0f, 0.25f);
+
+        case PoseKind::WindUp:
+            // Planted and leaning back, arms wide. Reads as "about to do something
+            // enormous", which is exactly what the defence needs to see in time.
+            return makePose({{"Spine01", -22 * kDeg, 0}, {"R_Thigh", -20 * kDeg, 0},
+                             {"L_Thigh", 15 * kDeg, 0}, {"R_Calf", 30 * kDeg, 0},
+                             {"L_Upperarm", 20 * kDeg, 45 * kDeg},
+                             {"R_Upperarm", 20 * kDeg, -45 * kDeg}},
+                            0.0f, 0.0f, 0.0f);
+
+        case PoseKind::Kick: {
+            // A leg swinging through, not a leg held out: the kick states last about
+            // an eighth of a second, so the pose has to be a progression or it is
+            // gone before it reads.
+            const float swing = std::clamp(stateSeconds / 0.14f, 0.0f, 1.0f);
+            const float through = std::sin(swing * 3.14159265f);
+            return makePose({{"R_Thigh", 70 * kDeg * through, 0},
+                             {"R_Calf", -45 * kDeg * through, 0},
+                             {"L_Thigh", -20 * kDeg * through, 0},
+                             {"Spine01", -12 * kDeg * through, 0},
+                             {"L_Upperarm", -30 * kDeg * through, 20 * kDeg}},
+                            0.0f, 0.0f, 0.2f);
+        }
+
+        case PoseKind::Braced:
+            // Braced and low, weight ready to go somewhere.
+            return makePose({{"Spine01", 18 * kDeg, 0}, {"L_Thigh", 18 * kDeg, 0},
+                             {"R_Thigh", 18 * kDeg, 0}, {"L_Calf", -25 * kDeg, 0},
+                             {"R_Calf", -25 * kDeg, 0},
+                             {"L_Upperarm", -20 * kDeg, 15 * kDeg},
+                             {"R_Upperarm", -20 * kDeg, -15 * kDeg}},
+                            0.0f, 0.06f, 0.3f);
+
+        case PoseKind::Celebrate:
+            return makePose({{"L_Upperarm", 30 * kDeg, 150 * kDeg},
+                             {"R_Upperarm", 30 * kDeg, -150 * kDeg},
+                             {"Spine01", -15 * kDeg, 0}},
+                            0.0f, 0.0f, 0.4f);
+
+        case PoseKind::Locomotion:
+            break;
+    }
+
+    // Locomotion: the gait is the pose, and there is nothing to add to it.
+    return makePose({}, 0.0f, 0.0f, 1.0f);
+}
 
 }  // namespace
 
@@ -262,11 +393,38 @@ void SkinnedModel::pose(const PoseInput& input) {
     const ozz::span<const ozz::math::SoaTransform> rest = impl_->skeleton.joint_rest_poses();
     std::copy(rest.begin(), rest.end(), impl_->locals.begin());
 
-    const float stride = std::clamp(input.speed / 7.0f, 0.0f, 1.4f);
+    // The two poses being blended between, mixed as numbers before anything is
+    // applied. Mixing per-joint quaternions afterwards would be more correct and a
+    // great deal more code for a placeholder.
+    const Pose current = poseFor(input.kind, input.stateSeconds);
+    const Pose previous = poseFor(input.previousKind, input.stateSeconds);
+    const float t = std::clamp(input.blend, 0.0f, 1.0f);
+
+    std::map<std::string, std::pair<float, float>> deltas;
+    for (int i = 0; i < previous.jointCount; ++i) {
+        const JointDelta& d = previous.joints[static_cast<std::size_t>(i)];
+        auto& entry = deltas[d.joint];
+        entry.first += d.pitch * (1.0f - t);
+        entry.second += d.roll * (1.0f - t);
+    }
+    for (int i = 0; i < current.jointCount; ++i) {
+        const JointDelta& d = current.joints[static_cast<std::size_t>(i)];
+        auto& entry = deltas[d.joint];
+        entry.first += d.pitch * t;
+        entry.second += d.roll * t;
+    }
+
+    rootPitch_ = previous.rootPitch * (1.0f - t) + current.rootPitch * t;
+    rootLift_ = previous.rootLift * (1.0f - t) + current.rootLift * t;
+    const float gaitWeight = previous.gait * (1.0f - t) + current.gait * t;
+
+    const float stride = std::clamp(input.speed / 7.0f, 0.0f, 1.4f) * gaitWeight;
     const float swing = stride * 0.9f;
     const float cycle = input.phase * 2.0f * 3.14159265f;
 
     const auto rotateJoint = [&](const char* name, float pitch, float roll) {
+        if (std::abs(pitch) < 1e-5f && std::abs(roll) < 1e-5f) return;
+
         const auto found = impl_->jointByName.find(name);
         if (found == impl_->jointByName.end()) return;
 
@@ -298,11 +456,11 @@ void SkinnedModel::pose(const PoseInput& input) {
         transform.rotation.w = ozz::math::simd_float4::LoadPtrU(w);
     };
 
+    // Walk first, state pose on top: a player who is kicking while running should
+    // still have the standing leg doing something.
     const float left = std::sin(cycle);
     const float right = std::sin(cycle + 3.14159265f);
 
-    // Legs drive, arms counter-swing, spine breathes. Knees only bend one way,
-    // which is the difference between a walk and a puppet.
     rotateJoint("L_Thigh", left * swing, 0.0f);
     rotateJoint("R_Thigh", right * swing, 0.0f);
     rotateJoint("L_Calf", std::max(0.0f, -left) * swing * 1.2f, 0.0f);
@@ -312,6 +470,10 @@ void SkinnedModel::pose(const PoseInput& input) {
 
     const float breath = std::sin(input.phase * 2.0f * 3.14159265f * 0.5f) * 0.03f;
     rotateJoint("Spine01", breath - stride * 0.12f, 0.0f);
+
+    for (const auto& [joint, delta] : deltas) {
+        rotateJoint(joint.c_str(), delta.first, delta.second);
+    }
 
     ozz::animation::LocalToModelJob job;
     job.skeleton = &impl_->skeleton;
@@ -333,9 +495,19 @@ void SkinnedModel::draw(Vec3 position, float yaw, float scale, unsigned char r, 
 
     impl_->material.maps[MATERIAL_MAP_DIFFUSE].color = Color{r, g, b, 255};
 
+    // Root pitch tips the body about its own feet, so a knocked-down player falls
+    // over rather than sinking through the pitch, and the lift then drops them onto
+    // it. The simulation still has them standing at this position with an upright
+    // capsule — the visual lies down, the collision does not, which is normal and
+    // occasionally visible when a shot passes over someone who looks flat.
     Matrix transform = MatrixScale(scale, scale, scale);
+    if (std::abs(rootPitch_) > 1e-4f) {
+        transform = MatrixMultiply(transform, MatrixRotateX(rootPitch_));
+    }
     transform = MatrixMultiply(transform, MatrixRotateY(yaw));
-    transform = MatrixMultiply(transform, MatrixTranslate(position.x, position.y, position.z));
+    const float lift = rootLift_ * scale * sourceHeight_;
+    transform = MatrixMultiply(
+        transform, MatrixTranslate(position.x, position.y + lift, position.z));
     DrawMesh(impl_->mesh, impl_->material, transform);
 }
 
