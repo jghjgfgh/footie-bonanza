@@ -238,6 +238,10 @@ void Renderer::drawArena(const ArenaDesc& arena) {
                    Vector3{halfX * 2.0f, fenceHeight, halfZ * 2.0f}, Color{120, 180, 240, 200});
 }
 
+bool Renderer::loadCharacterModel(const std::string& gltfPath, const std::string& skeletonPath) {
+    return characterModel_.load(gltfPath, skeletonPath);
+}
+
 void Renderer::drawEntities(const World& world, float alpha) {
     world.snapshots.interpolate(alpha, interpolated_);
 
@@ -253,18 +257,55 @@ void Renderer::drawEntities(const World& world, float alpha) {
 
             case RenderKind::Character:
             case RenderKind::DebugCapsule: {
-                const Vec3 base = e.pos + Vec3{0.0f, radius, 0.0f};
-                const Vec3 top = e.pos + Vec3{0.0f, height - radius, 0.0f};
-                DrawCapsule(toRay(base), toRay(top), radius, 12, 8, color);
-                DrawCapsuleWires(toRay(base), toRay(top), radius, 12, 8,
-                                 Color{20, 20, 20, 120});
-
-                // Facing marker: without it, rotation interpolation is invisible
-                // on a capsule and yaw bugs go unnoticed.
                 const float yaw = 2.0f * std::atan2(e.rot.y, e.rot.w);
-                const Vec3 forward{std::sin(yaw), 0.0f, std::cos(yaw)};
-                DrawLine3D(toRay(e.pos + Vec3{0.0f, 0.05f, 0.0f}),
-                           toRay(e.pos + forward * 1.2f + Vec3{0.0f, 0.05f, 0.0f}), YELLOW);
+                bool drewModel = false;
+
+                if (characterModel_.ready() && e.kind == RenderKind::Character) {
+                    // Gait is advanced by distance covered rather than by time, so
+                    // legs move at the speed the character actually moves and stop
+                    // when it stops. Cheap, and it is the difference between a walk
+                    // and an ice rink.
+                    GaitState& gait = gaits_[e.id];
+                    float speed = 0.0f;
+                    if (gait.seen) {
+                        const Vec3 delta = e.pos - gait.lastPos;
+                        const float travelled = length(Vec3{delta.x, 0.0f, delta.z});
+                        speed = travelled / std::max(1e-4f, GetFrameTime());
+                        gait.phase += travelled * 0.55f;
+                        gait.phase -= std::floor(gait.phase);
+                    }
+                    gait.lastPos = e.pos;
+                    gait.seen = true;
+
+                    PoseInput pose;
+                    pose.speed = speed;
+                    pose.phase = gait.phase;
+                    pose.charState = e.charState;
+
+                    characterModel_.pose(pose);
+                    // The source rig is a unit tall; the simulation's characters are
+                    // 1.8m, and the two have to agree or feet leave the ground.
+                    const float scale = height / std::max(0.01f, characterModel_.sourceHeight());
+                    characterModel_.draw(e.pos, yaw, scale, color.r, color.g, color.b);
+                    drewModel = true;
+                }
+
+                if (!drewModel) {
+                    const Vec3 base = e.pos + Vec3{0.0f, radius, 0.0f};
+                    const Vec3 top = e.pos + Vec3{0.0f, height - radius, 0.0f};
+                    DrawCapsule(toRay(base), toRay(top), radius, 12, 8, color);
+                    DrawCapsuleWires(toRay(base), toRay(top), radius, 12, 8,
+                                     Color{20, 20, 20, 120});
+                }
+
+                // Facing marker. Redundant once a model is facing where it runs, so
+                // it is kept for the capsule fallback only — on a capsule, rotation
+                // is otherwise invisible and yaw bugs go unnoticed.
+                if (!drewModel) {
+                    const Vec3 forward{std::sin(yaw), 0.0f, std::cos(yaw)};
+                    DrawLine3D(toRay(e.pos + Vec3{0.0f, 0.05f, 0.0f}),
+                               toRay(e.pos + forward * 1.2f + Vec3{0.0f, 0.05f, 0.0f}), YELLOW);
+                }
 
                 // Anyone holding an item carries a small mark, so "who has the
                 // bomb" is answerable without reading the HUD.
@@ -302,10 +343,13 @@ void Renderer::drawEntities(const World& world, float alpha) {
                         DrawCircle3D(toRay(e.pos + Vec3{0.0f, crownY, 0.0f}), band,
                                      Vector3{1.0f, 0.0f, 0.0f}, 90.0f, gold);
                     }
-                    // And a gold seam on the body, for when the crown is behind
-                    // the goal frame or off the top of a tight viewport.
-                    DrawCapsuleWires(toRay(base), toRay(top), radius * 1.02f, 6, 4,
-                                     Color{255, 205, 70, 130});
+                    // And a gold ring around the feet, for when the crown is behind
+                    // the goal frame or off the top of a tight viewport. On a
+                    // capsule this used to be a wire outline of the body; a skinned
+                    // model has no such convenient silhouette to trace.
+                    DrawCircle3D(toRay(Vec3{e.pos.x, 0.05f, e.pos.z}), 0.75f,
+                                 Vector3{1.0f, 0.0f, 0.0f}, 90.0f,
+                                 Color{255, 205, 70, 150});
                 }
                 break;
             }

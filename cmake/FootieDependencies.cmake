@@ -174,6 +174,27 @@ else()
     add_library(footie::lua ALIAS footie_lua)
 endif()
 
+# --- ozz-animation ------------------------------------------------------------
+# Skeletal animation runtime. Only the runtime: gltf2ozz is a build-time tool, run
+# by hand over the source assets (see tools/spikes/ozz_raylib/README.md), so the
+# game links neither the importer nor the FBX SDK.
+find_package(ozz CONFIG QUIET)
+if(NOT ozz_FOUND)
+    FetchContent_Declare(ozz
+        URL      "https://github.com/guillaumeblanc/ozz-animation/archive/refs/tags/0.16.0.tar.gz"
+        URL_HASH SHA256=a7a34322344e9d839eaf637bbc463404c6aed3f52583dea95c856fea580c2693
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    set(ozz_build_samples OFF CACHE BOOL "" FORCE)
+    set(ozz_build_howtos OFF CACHE BOOL "" FORCE)
+    set(ozz_build_tests OFF CACHE BOOL "" FORCE)
+    set(ozz_build_tools OFF CACHE BOOL "" FORCE)
+    set(ozz_build_fbx OFF CACHE BOOL "" FORCE)
+    set(ozz_build_gltf OFF CACHE BOOL "" FORCE)
+    set(ozz_build_postfix OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(ozz)
+endif()
+
 # --- sol2 -----------------------------------------------------------------------
 # The C++ binding layer for the modding API (DESIGN.md 6.4). Two headers from the
 # release, not a clone: sol2 ships a single-header amalgamation precisely so it can

@@ -9,6 +9,7 @@ target_link_libraries(footie_game
 target_compile_definitions(footie_game
     PRIVATE FOOTIE_TUNING_DIR="${CMAKE_SOURCE_DIR}/tuning"
     PRIVATE FOOTIE_MODS_DIR="${CMAKE_SOURCE_DIR}/mods"
+    PRIVATE FOOTIE_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"
 )
 
 set_target_properties(footie_game PROPERTIES OUTPUT_NAME footie)

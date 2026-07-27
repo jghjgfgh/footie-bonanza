@@ -84,6 +84,13 @@ player slot; the press-to-join flow lands in Phase 4):
 The controls panel is shown in-game by default (F2 to hide). Actions marked with a
 phase are bound but not implemented yet.
 
+**Characters** are a skinned model (`assets/characters/test_human.glb`), tinted red or
+blue per team. The rig carries no animation clips, so the pose is generated: legs and
+arms swing from how far the character actually moved, which keeps feet planted at the
+speed they are travelling. Delete the asset and the game draws the capsules it always
+did. Skeleton conversion is `gltf2ozz --file=test_human.glb`, run by hand — see
+`tools/spikes/ozz_raylib/README.md`.
+
 **Sound.** There are no audio assets yet, so the bank is synthesised at startup —
 shaped tones and noise bursts, obvious placeholders, but real audio at the right
 moment, which is what tells you whether a hit landed. A machine with no audio device

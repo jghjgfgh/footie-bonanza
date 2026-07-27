@@ -12,7 +12,7 @@ add_library(footie_render STATIC
 target_include_directories(footie_render PUBLIC include)
 
 target_link_libraries(footie_render
-    PUBLIC  footie_sim raylib
+    PUBLIC  footie_sim footie_anim raylib
     PRIVATE footie_common_flags
 )
 

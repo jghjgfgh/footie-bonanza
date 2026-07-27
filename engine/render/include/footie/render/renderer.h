@@ -8,6 +8,10 @@
 // alter a match outcome.
 
 #include <cstdint>
+#include <string>
+#include <unordered_map>
+
+#include "footie/anim/skinned_model.h"
 #include <vector>
 
 #include "footie/core/event_bus.h"
@@ -64,6 +68,10 @@ struct RenderStats {
 class Renderer {
 public:
     bool init(int width, int height, const char* title);
+
+    // Loads the character model. Optional: without it the game draws capsules,
+    // which is exactly what it did before there was a model at all.
+    bool loadCharacterModel(const std::string& gltfPath, const std::string& skeletonPath);
     void shutdown();
 
     bool shouldClose() const;
@@ -144,6 +152,20 @@ private:
     std::uint8_t flashR_ = 255;
     std::uint8_t flashG_ = 255;
     std::uint8_t flashB_ = 255;
+
+    // Characters, when a model is available. Falls back to capsules when it is
+    // not: a missing asset should cost you looks, not a game.
+    SkinnedModel characterModel_;
+
+    // Gait phase per character, advanced by how far they actually moved. Keyed by
+    // entity id and living entirely on this side — the simulation neither knows
+    // nor cares what phase a leg is at.
+    struct GaitState {
+        float phase = 0.0f;
+        Vec3 lastPos{};
+        bool seen = false;
+    };
+    std::unordered_map<EntityId, GaitState> gaits_;
 
     MatchCamera camera_;
     std::vector<EntitySnapshot> interpolated_;
