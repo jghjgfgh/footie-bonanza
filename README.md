@@ -79,9 +79,18 @@ player slot; the press-to-join flow lands in Phase 4):
 | Restart match | F6 | — |
 | Cycle AI difficulty | F7 | — |
 | Slow the game down | F8 | — |
-| Quit | ESC | — |
+| Pause menu | ESC | Start |
 
-The controls panel is shown in-game by default (F2 to hide). Actions marked with a
+Every one of those is rebindable: **Esc** (or Start) opens the pause menu, and Controls
+lists each action for keyboard and pad. Bindings and sound settings are written to
+`footie-settings.cfg` in the working directory when you resume — plain text, so a binding
+you have made unreachable can be fixed in an editor.
+
+The menu is drivable entirely from a pad, which is why it is hand-rolled rather than
+raygui: none of the obvious libraries model a focus cursor, so gamepad navigation is
+hand-written under any of them, and raygui reads the mouse directly.
+
+The controls panel is also shown in-game by default (F2 to hide). Actions marked with a
 phase are bound but not implemented yet.
 
 **Characters** are a skinned model (`assets/characters/test_human.glb`), tinted red or

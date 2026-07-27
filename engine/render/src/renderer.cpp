@@ -593,15 +593,11 @@ void Renderer::drawSuperMeter(const World& world) {
                       static_cast<int>(barHeight) + 12, RAYWHITE);
     }
 
-    const Font font = GetFontDefault();
-    const float scale = height >= 1300 ? 3.0f : (height >= 760 ? 2.0f : 1.0f);
-    const float fontSize = 10.0f * scale;
+    const float scale = height >= 1300 ? 1.5f : (height >= 760 ? 1.0f : 0.75f);
+    const float fontSize = 26.0f * scale;
     const auto centred = [&](const char* text, float y, float size, Color colour) {
-        const Vector2 measured = MeasureTextEx(font, text, size, scale);
-        DrawTextEx(font, text, Vector2{(width - measured.x) * 0.5f + 1.0f, y + 1.0f}, size, scale,
-                   Color{0, 0, 0, 200});
-        DrawTextEx(font, text, Vector2{(width - measured.x) * 0.5f, y}, size, scale, colour);
-        return measured.y;
+        // Display face: this is read in a hurry, mid-cinematic.
+        return type_.drawCentred(TypeFace::Display, text, y, size, colour).y;
     };
 
     // Instruction above the bar; result below it, so the two never fight for the
@@ -658,22 +654,21 @@ void Renderer::drawMatchHud(const World& world) {
     const MatchState& match = world.match;
     if (match.phase == MatchPhase::Boot) return;  // practice scene: nothing to show
 
-    const Font font = GetFontDefault();
     const int viewport = GetScreenHeight();
-    const float scale = viewport >= 1300 ? 4.0f : (viewport >= 760 ? 3.0f : 2.0f);
-    const float size = 10.0f * scale;
-    const float spacing = scale;
+    const float scale = viewport >= 1300 ? 1.5f : (viewport >= 760 ? 1.0f : 0.75f);
+    const float size = 56.0f * scale;
     const float width = static_cast<float>(GetScreenWidth());
 
     const TickCount seconds = match.clockRemaining / 60u;
     const char* scoreText = TextFormat("%u  -  %u", match.score[0], match.score[1]);
     const char* clockText = TextFormat("%u:%02u", seconds / 60u, seconds % 60u);
 
-    const Vector2 scoreSize = MeasureTextEx(font, scoreText, size, spacing);
-    const Vector2 clockSize = MeasureTextEx(font, clockText, size * 0.7f, spacing);
+    // Display face for both: a score and a clock are glanced at, never read.
+    const Vector2 scoreSize = type_.measure(TypeFace::Display, scoreText, size);
+    const Vector2 clockSize = type_.measure(TypeFace::Display, clockText, size * 0.6f);
 
-    const float plateWidth = std::max(scoreSize.x, clockSize.x) + size * 1.6f;
-    const float plateHeight = scoreSize.y + clockSize.y + size * 0.8f;
+    const float plateWidth = std::max(scoreSize.x, clockSize.x) + size * 1.1f;
+    const float plateHeight = scoreSize.y + clockSize.y + size * 0.12f;
     const float plateX = (width - plateWidth) * 0.5f;
 
     DrawRectangle(static_cast<int>(plateX), 0, static_cast<int>(plateWidth),
@@ -681,11 +676,11 @@ void Renderer::drawMatchHud(const World& world) {
     DrawRectangleLines(static_cast<int>(plateX), 0, static_cast<int>(plateWidth),
                        static_cast<int>(plateHeight), Color{90, 110, 140, 180});
 
-    DrawTextEx(font, scoreText, Vector2{(width - scoreSize.x) * 0.5f, size * 0.25f}, size,
-               spacing, RAYWHITE);
-    DrawTextEx(font, clockText,
-               Vector2{(width - clockSize.x) * 0.5f, size * 0.25f + scoreSize.y},
-               size * 0.7f, spacing, Color{170, 200, 230, 255});
+    type_.draw(TypeFace::Display, scoreText, Vector2{(width - scoreSize.x) * 0.5f, 0.0f}, size,
+               RAYWHITE);
+    type_.draw(TypeFace::Display, clockText,
+               Vector2{(width - clockSize.x) * 0.5f, scoreSize.y - size * 0.06f}, size * 0.6f,
+               Color{170, 200, 230, 255});
 
     // Anything that is not live play gets said out loud, since the player is
     // otherwise left wondering why their input does nothing.
@@ -693,25 +688,24 @@ void Renderer::drawMatchHud(const World& world) {
     switch (match.phase) {
         case MatchPhase::MatchIntro:        banner = "GET READY"; break;
         case MatchPhase::Kickoff:
-        case MatchPhase::GoldenGoalKickoff: banner = "KICKOFF  -  Q to pick your player"; break;
+        case MatchPhase::GoldenGoalKickoff: banner = "KICKOFF  -  Q TO PICK YOUR PLAYER"; break;
         case MatchPhase::GoalScored:
         case MatchPhase::GoalCelebration:   banner = "GOAL!"; break;
         case MatchPhase::HalfTime:          banner = "HALF TIME"; break;
-        case MatchPhase::MatchEnd:          banner = "FULL TIME  -  F6 to restart"; break;
+        case MatchPhase::MatchEnd:          banner = "FULL TIME  -  F6 TO RESTART"; break;
         default:
             if (match.period == MatchPeriod::Overtime) banner = "GOLDEN GOAL";
             break;
     }
     if (!banner) return;
 
-    const float bannerSize = size * 1.2f;
-    const Vector2 bannerExtent = MeasureTextEx(font, banner, bannerSize, spacing);
+    const float bannerSize = size * 0.9f;
+    const Vector2 bannerExtent = type_.measure(TypeFace::Display, banner, bannerSize);
     const float bannerY = static_cast<float>(GetScreenHeight()) * 0.32f;
-    DrawRectangle(0, static_cast<int>(bannerY) - static_cast<int>(size * 0.4f),
-                  GetScreenWidth(), static_cast<int>(bannerExtent.y + size * 0.8f),
-                  Color{10, 12, 16, 190});
-    DrawTextEx(font, banner, Vector2{(width - bannerExtent.x) * 0.5f, bannerY}, bannerSize,
-               spacing, Color{255, 230, 150, 255});
+    DrawRectangle(0, static_cast<int>(bannerY - bannerSize * 0.12f), GetScreenWidth(),
+                  static_cast<int>(bannerExtent.y + bannerSize * 0.24f), Color{10, 12, 16, 195});
+    type_.drawCentred(TypeFace::Display, banner, bannerY, bannerSize,
+                      Color{255, 230, 150, 255});
 }
 
 void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
@@ -719,34 +713,25 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
     // and the live tuning reload count are exactly what you stare at while
     // tuning a pass, so they belong on screen rather than in a log.
     if (!showDebug_) {
-        DrawTextEx(GetFontDefault(), "F3 debug", Vector2{12.0f, 12.0f}, 20.0f, 2.0f,
-                   Color{255, 255, 255, 130});
+        type_.drawShadowed(TypeFace::Ui, "F3 debug", Vector2{14.0f, 12.0f}, 20.0f,
+                           Color{255, 255, 255, 130});
         return;
     }
 
-    // raylib's default font is a 10px bitmap. Drawing it at an arbitrary size
-    // resamples the glyphs and turns them to mush, which is why the overlay was
-    // unreadable. Render at an exact integer multiple of the base size so every
-    // texel maps to a whole pixel, and add letter spacing, which that font badly
-    // needs at small sizes.
-    // The default font has a 10px base, so the size must stay an integer multiple
-    // of it or the glyphs are resampled into mush. The multiple is chosen from the
-    // viewport: fixed pixel sizes made these panels swallow most of the pitch at
-    // 1024x768 while looking thin at 2560 wide.
-    const Font font = GetFontDefault();
+    // Sized from the viewport rather than in fixed pixels: the same panel swallowed
+    // most of the pitch at 1024x768 and looked thin at 2560 wide.
     const int viewport = GetScreenHeight();
-    const float scale = viewport >= 1300 ? 3.0f : (viewport >= 760 ? 2.0f : 1.0f);
-    const float kFontSize = 10.0f * scale;
-    const float kSpacing = scale;
-    const float kLineHeight = kFontSize + 4.0f * scale;
-    const float kPadding = 6.0f * scale;
+    const float scale = viewport >= 1300 ? 1.4f : (viewport >= 760 ? 1.0f : 0.8f);
+    const float kFontSize = 18.0f * scale;
+    const float kLineHeight = kFontSize * 1.3f;
+    const float kPadding = 10.0f * scale;
 
     // Panels are sized from the text they hold rather than hardcoded, so they
     // cannot end up too small to read or larger than they need to be.
     const auto panelWidth = [&](const char* const* lines, std::size_t count) {
         float widest = 0.0f;
         for (std::size_t i = 0; i < count; ++i) {
-            widest = std::max(widest, MeasureTextEx(font, lines[i], kFontSize, kSpacing).x);
+            widest = std::max(widest, type_.measure(TypeFace::Ui, lines[i], kFontSize).x);
         }
         return widest + kPadding * 2.0f;
     };
@@ -755,9 +740,7 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
     const auto line = [&](const char* text, Color color = RAYWHITE) {
         // A dark inset behind the glyphs keeps the text legible over the bright
         // pitch as well as the dark surround.
-        DrawTextEx(font, text, Vector2{kPadding + 1.0f, y + 1.0f}, kFontSize, kSpacing,
-                   Color{0, 0, 0, 200});
-        DrawTextEx(font, text, Vector2{kPadding, y}, kFontSize, kSpacing, color);
+        type_.drawShadowed(TypeFace::Ui, text, Vector2{kPadding, y}, kFontSize, color);
         y += kLineHeight;
     };
 
@@ -858,11 +841,11 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
     if (offBallAwardShownFor_ > 0.0f) {
         offBallAwardShownFor_ -= GetFrameTime();
         const char* text = TextFormat("OFF-BALL TACKLE  -  ITEM TO TEAM %u", offBallAwardTeam_);
-        const Vector2 size = MeasureTextEx(font, text, kFontSize, kSpacing);
+        const Vector2 size = type_.measure(TypeFace::UiBold, text, kFontSize);
         const float x = (static_cast<float>(GetScreenWidth()) - size.x) * 0.5f;
         DrawRectangle(static_cast<int>(x) - 14, 96, static_cast<int>(size.x) + 28,
-                      static_cast<int>(kFontSize) + 16, Color{120, 30, 20, 220});
-        DrawTextEx(font, text, Vector2{x, 104.0f}, kFontSize, kSpacing,
+                      static_cast<int>(size.y) + 16, Color{120, 30, 20, 220});
+        type_.draw(TypeFace::UiBold, text, Vector2{x, 104.0f}, kFontSize,
                    Color{255, 220, 200, 255});
     }
 
@@ -1170,12 +1153,21 @@ void Renderer::drawFrame(const World& world, float alpha, const RenderStats& sta
                             static_cast<unsigned char>(70.0f * strength)});
     }
 
-    drawMatchHud(world);
-    drawSuperMeter(world);
+    // The HUD is hidden behind the menu rather than dimmed with it: a kickoff
+    // banner reading through a list of keybinds is unreadable for both.
+    const bool menuOpen = menu_ && menu_->isOpen();
+    if (!menuOpen) {
+        drawMatchHud(world);
+        drawSuperMeter(world);
+    }
 
     RenderStats withCount = stats;
     withCount.entitiesDrawn = static_cast<int>(interpolated_.size());
     drawDebugOverlay(world, withCount);
+
+    // Last, so it covers the HUD as well as the pitch, and inside this frame
+    // rather than a second one.
+    if (menu_) menu_->draw(type_);
 
     EndDrawing();
 }

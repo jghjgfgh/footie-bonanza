@@ -21,6 +21,7 @@
 #include "footie/core/tuning.h"
 #include "footie/render/input_devices.h"
 #include "footie/audio/audio.h"
+#include "footie/render/menu.h"
 #include "footie/render/renderer.h"
 #include "footie/script/mod_host.h"
 #include "footie/sim/rules.h"
@@ -134,15 +135,32 @@ int main(int argc, char** argv) {
     // Characters. Found the same way tuning and mods are — the compiled-in path is
     // a configure-time guess, and this one had been passed through verbatim. Wholly
     // optional: without the asset the game draws the capsules it always did.
-    renderer.loadCharacterModel(fb::resolveDataDirectory(
+    const std::string assetsDirectory = fb::resolveDataDirectory(
         FOOTIE_ASSETS_DIR, GetApplicationDirectory(), "assets",
         [](const std::filesystem::path& candidate) {
             return fb::directoryHolds(candidate, "characters/skeleton.ozz");
-        }));
+        });
+    renderer.loadFonts(assetsDirectory);
+    renderer.loadCharacterModel(assetsDirectory);
 
     fb::AudioSystem audio;
     audio.init();
     audio.subscribe(sim.world());
+
+    // raylib exits on Escape by default, which cannot coexist with Escape opening
+    // the pause menu.
+    SetExitKey(KEY_NULL);
+
+    fb::PauseMenu menu;
+    renderer.setPauseMenu(&menu);
+    float masterVolume = 0.8f;
+    bool audioEnabled = true;
+
+    // Bindings persist next to the working directory. Not a platform config path
+    // yet — that is a packaging decision, and this is still a dev build — but a
+    // plain text file a player can fix by hand if they bind something unreachable.
+    const std::string settingsPath = "footie-settings.cfg";
+    devices.bindings().load(settingsPath, masterVolume, audioEnabled);
 
     fb::FixedTimestep timestep;
     double lastTime = GetTime();
@@ -162,7 +180,36 @@ int main(int argc, char** argv) {
             nextDeviceScan = now + 1.0;
         }
 
+        // Opening the menu is checked before input is polled, so the press that
+        // opens it is not also delivered to the pitch.
+        if (IsKeyPressed(KEY_ESCAPE) && !menu.isOpen()) menu.open();
+        for (int pad = 0; pad < 8 && !menu.isOpen(); ++pad) {
+            if (IsGamepadAvailable(pad) && IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_MIDDLE_RIGHT)) {
+                menu.open();
+            }
+        }
+
+        if (menu.isOpen()) {
+            const fb::MenuAction action = menu.update(devices.bindings(), masterVolume,
+                                                      audioEnabled);
+            audio.setEnabled(audioEnabled);
+            audio.setMasterVolume(masterVolume);
+
+            if (action == fb::MenuAction::RestartMatch) fb::startMatch(sim.world(), 0);
+            if (action == fb::MenuAction::Quit) break;
+            // Saved on the way out rather than on every keystroke: a settings file
+            // rewritten sixty times a second is one that a crash at the wrong moment
+            // truncates.
+            if (action == fb::MenuAction::Resume) {
+                devices.bindings().save(settingsPath, masterVolume, audioEnabled);
+            }
+        }
+
         devices.poll(sim.world().humanInput);
+        // A paused world takes no input at all: the frames that reach the tick
+        // while a menu is up would otherwise be whatever the sticks happen to be
+        // resting on.
+        if (menu.isOpen()) sim.world().humanInput = {};
 
         // Pick up tuning edits. Checked a few times a second rather than every
         // frame: it stats files, and no one saves faster than that.
@@ -228,7 +275,7 @@ int main(int argc, char** argv) {
         // Slow motion is applied here, in the outer loop, never inside the
         // simulation: it changes how much real time feeds the accumulator, so
         // the tick sequence is untouched and a replay still holds.
-        timestep.setTimeScale(renderer.timeScale());
+        timestep.setTimeScale(menu.isOpen() ? 0.0 : renderer.timeScale());
 
         const fb::FixedTimestep::Step step = timestep.advance(realDt);
         for (int i = 0; i < step.ticks; ++i) {

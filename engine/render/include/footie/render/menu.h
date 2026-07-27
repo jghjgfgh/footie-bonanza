@@ -1,0 +1,79 @@
+#pragma once
+
+// The pause menu (DESIGN.md 5.4).
+//
+// Hand-rolled rather than raygui, Nuklear or Clay, for one reason that outweighs
+// the rest: this is a couch game, and none of those model a focus cursor, so a
+// gamepad-drivable menu means writing navigation by hand under any of them. raygui
+// in particular reads the mouse directly and has no focus concept at all — driving
+// it from a pad would mean synthesising mouse state to poke widgets with, which is
+// worse than not using it.
+//
+// So the library would have saved widget rendering, which the HUD already does, and
+// cost the input model, which is the hard part. Clay stays worth revisiting if
+// layout ever gets past a vertical list of rows.
+
+#include <array>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "footie/render/input_devices.h"
+#include "footie/render/typography.h"
+
+namespace fb {
+
+class World;
+
+// What the menu wants the host to do. Returned rather than done, because the menu
+// has no business knowing how to quit a game or restart a match.
+enum class MenuAction {
+    None,
+    Resume,
+    RestartMatch,
+    Quit,
+};
+
+class PauseMenu {
+public:
+    // Driven every frame while paused. Returns what the player asked for.
+    MenuAction update(Bindings& bindings, float& masterVolume, bool& audioEnabled);
+    void draw(const Typography& type) const;
+
+    bool isOpen() const { return open_; }
+    void open();
+    void close();
+
+    // True while waiting for a key or button to bind, so the host knows not to
+    // treat that press as anything else.
+    bool isCapturing() const { return capturing_ >= 0; }
+
+private:
+    enum class Page { Root, Controls, Settings };
+
+    struct Row {
+        std::string label;
+        std::string value;   // right-aligned, empty for plain items
+        bool selectable = true;
+    };
+
+    void buildRows(const Bindings& bindings, float masterVolume, bool audioEnabled);
+    bool moveFocus(int delta);
+
+    Page page_ = Page::Root;
+    bool open_ = false;
+    int focus_ = 0;
+
+    // Which action is being rebound, and for which device kind. -1 when not
+    // capturing; the whole rebinding flow is these two fields.
+    int capturing_ = -1;
+    bool capturingPad_ = false;
+
+    std::vector<Row> rows_;
+
+    // Repeat handling for held stick or d-pad. Without it, one nudge of an
+    // analogue stick scrolls the whole list.
+    float repeatCooldown_ = 0.0f;
+};
+
+}  // namespace fb

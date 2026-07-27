@@ -1,6 +1,7 @@
 #include "footie/render/input_devices.h"
 
 #include <algorithm>
+#include <fstream>
 #include <cmath>
 
 #include <raylib.h>
@@ -53,6 +54,133 @@ constexpr KeyBinding kKeyBindings[] = {
 constexpr int kNoJoin = -1000;
 
 }  // namespace
+
+Bindings::Bindings() {
+    keys.fill(0);
+    pads.fill(-1);
+    for (const KeyBinding& binding : kKeyBindings) keys[buttonIndex(binding.action)] = binding.key;
+    for (const GamepadBinding& binding : kGamepadBindings) {
+        pads[buttonIndex(binding.action)] = binding.button;
+    }
+}
+
+bool Bindings::save(const std::string& path, float masterVolume, bool audioEnabled) const {
+    std::ofstream file(path, std::ios::trunc);
+    if (!file) return false;
+
+    file << "# Footie Bonanza settings.\n";
+    file << "# key <action> <raylib key code>, pad <action> <raylib gamepad button>\n";
+    file << "set volume " << masterVolume << "\n";
+    file << "set sound " << (audioEnabled ? 1 : 0) << "\n";
+    for (int i = 0; i < kButtonCount; ++i) {
+        const auto action = static_cast<Button>(1u << i);
+        file << "key " << actionName(action) << " " << keys[static_cast<std::size_t>(i)] << "\n";
+        file << "pad " << actionName(action) << " " << pads[static_cast<std::size_t>(i)] << "\n";
+    }
+    return true;
+}
+
+bool Bindings::load(const std::string& path, float& masterVolume, bool& audioEnabled) {
+    std::ifstream file(path);
+    if (!file) return false;
+
+    std::string kind;
+    std::string name;
+    float value = 0.0f;
+    while (file >> kind >> name >> value) {
+        if (kind.empty() || kind[0] == '#') continue;
+
+        if (kind == "set") {
+            if (name == "volume") masterVolume = std::clamp(value, 0.0f, 1.0f);
+            if (name == "sound") audioEnabled = value != 0.0f;
+            continue;
+        }
+        for (int i = 0; i < kButtonCount; ++i) {
+            if (name != actionName(static_cast<Button>(1u << i))) continue;
+            const int code = static_cast<int>(value);
+            if (kind == "key") keys[static_cast<std::size_t>(i)] = code;
+            if (kind == "pad") pads[static_cast<std::size_t>(i)] = code;
+        }
+    }
+    return true;
+}
+
+const char* actionName(Button button) {
+    switch (button) {
+        case Button::Sprint:     return "sprint";
+        case Button::Pass:       return "pass";
+        case Button::Lob:        return "lob";
+        case Button::Shoot:      return "shoot";
+        case Button::LobShot:    return "lob_shot";
+        case Button::Tackle:     return "heavy_tackle";
+        case Button::Slide:      return "slide_tackle";
+        case Button::Dodge:      return "dodge";
+        case Button::UseItem:    return "use_item";
+        case Button::Switch:     return "switch_player";
+        case Button::CallKeeper: return "call_keeper";
+    }
+    return "?";
+}
+
+const char* keyName(int key) {
+    // Only the keys a player is likely to bind. Anything else shows its code,
+    // which is ugly but honest and still tells them something changed.
+    switch (key) {
+        case KEY_SPACE: return "Space";
+        case KEY_LEFT_SHIFT: return "L Shift";
+        case KEY_RIGHT_SHIFT: return "R Shift";
+        case KEY_LEFT_CONTROL: return "L Ctrl";
+        case KEY_RIGHT_CONTROL: return "R Ctrl";
+        case KEY_LEFT_ALT: return "L Alt";
+        case KEY_ENTER: return "Enter";
+        case KEY_TAB: return "Tab";
+        case KEY_BACKSPACE: return "Backspace";
+        case KEY_LEFT: return "Left";
+        case KEY_RIGHT: return "Right";
+        case KEY_UP: return "Up";
+        case KEY_DOWN: return "Down";
+        case KEY_SEMICOLON: return ";";
+        case KEY_COMMA: return ",";
+        case KEY_PERIOD: return ".";
+        case KEY_SLASH: return "/";
+        case 0: return "unbound";
+        default: break;
+    }
+    if (key >= KEY_A && key <= KEY_Z) {
+        static char letter[2] = {0, 0};
+        letter[0] = static_cast<char>(key);
+        return letter;
+    }
+    if (key >= KEY_ZERO && key <= KEY_NINE) {
+        static char digit[2] = {0, 0};
+        digit[0] = static_cast<char>(key);
+        return digit;
+    }
+    return TextFormat("key %d", key);
+}
+
+const char* padButtonName(int button) {
+    switch (button) {
+        case GAMEPAD_BUTTON_RIGHT_FACE_DOWN:  return "A / Cross";
+        case GAMEPAD_BUTTON_RIGHT_FACE_RIGHT: return "B / Circle";
+        case GAMEPAD_BUTTON_RIGHT_FACE_LEFT:  return "X / Square";
+        case GAMEPAD_BUTTON_RIGHT_FACE_UP:    return "Y / Triangle";
+        case GAMEPAD_BUTTON_LEFT_FACE_UP:     return "D-pad up";
+        case GAMEPAD_BUTTON_LEFT_FACE_DOWN:   return "D-pad down";
+        case GAMEPAD_BUTTON_LEFT_FACE_LEFT:   return "D-pad left";
+        case GAMEPAD_BUTTON_LEFT_FACE_RIGHT:  return "D-pad right";
+        case GAMEPAD_BUTTON_LEFT_TRIGGER_1:   return "LB";
+        case GAMEPAD_BUTTON_LEFT_TRIGGER_2:   return "LT";
+        case GAMEPAD_BUTTON_RIGHT_TRIGGER_1:  return "RB";
+        case GAMEPAD_BUTTON_RIGHT_TRIGGER_2:  return "RT";
+        case GAMEPAD_BUTTON_MIDDLE_LEFT:      return "Select";
+        case GAMEPAD_BUTTON_MIDDLE_RIGHT:     return "Start";
+        case GAMEPAD_BUTTON_LEFT_THUMB:       return "L3";
+        case GAMEPAD_BUTTON_RIGHT_THUMB:      return "R3";
+        default: break;
+    }
+    return "unbound";
+}
 
 void InputDevices::refresh() {
     devices_.clear();
@@ -142,8 +270,10 @@ InputFrame InputDevices::readDevice(int deviceId) const {
         // being 1.41x faster than cardinals.
         frame.move = normalized(raw);
 
-        for (const KeyBinding& binding : kKeyBindings) {
-            if (IsKeyDown(binding.key)) frame.held |= bit(binding.action);
+        // The live bindings, not the shipped table: these are editable now.
+        for (int i = 0; i < kButtonCount; ++i) {
+            const int key = bindings_.keys[static_cast<std::size_t>(i)];
+            if (key != 0 && IsKeyDown(key)) frame.held |= 1u << i;
         }
         return frame;
     }
@@ -152,8 +282,9 @@ InputFrame InputDevices::readDevice(int deviceId) const {
                    -GetGamepadAxisMovement(deviceId, GAMEPAD_AXIS_LEFT_Y)};
     frame.move = processStick(raw);
 
-    for (const GamepadBinding& binding : kGamepadBindings) {
-        if (IsGamepadButtonDown(deviceId, binding.button)) frame.held |= bit(binding.action);
+    for (int i = 0; i < kButtonCount; ++i) {
+        const int button = bindings_.pads[static_cast<std::size_t>(i)];
+        if (button >= 0 && IsGamepadButtonDown(deviceId, button)) frame.held |= 1u << i;
     }
 
     // Pads that report the right trigger only as an axis still need to reach the

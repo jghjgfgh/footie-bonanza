@@ -12,6 +12,8 @@
 #include <unordered_map>
 
 #include "footie/anim/skinned_model.h"
+#include "footie/render/menu.h"
+#include "footie/render/typography.h"
 #include <vector>
 
 #include "footie/core/event_bus.h"
@@ -69,6 +71,12 @@ class Renderer {
 public:
     bool init(int width, int height, const char* title);
 
+    // Loads fonts from an assets directory. Missing files fall back to raylib's
+    // built-in face, which is ugly but legible enough to say what went wrong.
+    bool loadFonts(const std::string& assetsDirectory) { return type_.load(assetsDirectory); }
+
+    const Typography& type() const { return type_; }
+
     // Loads the character model from an assets directory. Optional: without it the
     // game draws capsules, which is exactly what it did before there was a model.
     bool loadCharacterModel(const std::string& assetsDirectory);
@@ -80,6 +88,11 @@ public:
     void drawFrame(const World& world, float alpha, const RenderStats& stats);
 
     MatchCamera& camera() { return camera_; }
+
+    // The menu is drawn inside drawFrame, over the HUD, rather than in a second
+    // BeginDrawing pair — that would present the buffer twice a frame. Pointed at
+    // rather than owned: what is paused is the application's business.
+    void setPauseMenu(const PauseMenu* menu) { menu_ = menu; }
 
     // Subscribes the juice systems to the presentation lane. Called once after
     // the world exists; nothing here can write simulation state (DESIGN.md 5.2).
@@ -156,6 +169,8 @@ private:
     // Characters, when a model is available. Falls back to capsules when it is
     // not: a missing asset should cost you looks, not a game.
     SkinnedModel characterModel_;
+    Typography type_;
+    const PauseMenu* menu_ = nullptr;
 
     // Gait phase per character, advanced by how far they actually moved. Keyed by
     // entity id and living entirely on this side — the simulation neither knows

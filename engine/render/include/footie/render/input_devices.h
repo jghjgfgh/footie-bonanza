@@ -44,6 +44,33 @@ struct DeviceAssignment {
     TeamId team = 0;
 };
 
+// The bindings, as data rather than a constant table, because they are about to
+// become something a player edits. One entry per button per device kind; the
+// defaults are the tables the game shipped with.
+struct Bindings {
+    std::array<int, kButtonCount> keys{};      // raylib KeyboardKey
+    std::array<int, kButtonCount> pads{};      // raylib GamepadButton
+
+    Bindings();  // the defaults
+
+    void resetToDefaults() { *this = Bindings{}; }
+
+    // Reading and writing the settings file. Text, one setting per line, because a
+    // player who has bound something unreachable needs to be able to fix it in an
+    // editor without launching the game.
+    //
+    // Volume and sound ride along rather than living in a second file: from a
+    // player's side there is one lot of settings, and two files is two things to
+    // lose.
+    bool save(const std::string& path, float masterVolume, bool audioEnabled) const;
+    bool load(const std::string& path, float& masterVolume, bool& audioEnabled);
+};
+
+// Human-readable names for what a binding is currently set to, for the menu.
+const char* keyName(int key);
+const char* padButtonName(int button);
+const char* actionName(Button button);
+
 class InputDevices {
 public:
     void refresh();
@@ -69,10 +96,14 @@ public:
 
     StickSettings& stickSettings() { return stick_; }
 
+    Bindings& bindings() { return bindings_; }
+    const Bindings& bindings() const { return bindings_; }
+
 private:
     InputFrame readDevice(int deviceId) const;
     Vec2 processStick(Vec2 raw) const;
 
+    Bindings bindings_;
     std::vector<DeviceInfo> devices_;
     std::vector<DeviceAssignment> assignments_;
     StickSettings stick_;
