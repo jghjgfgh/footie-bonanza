@@ -9,6 +9,8 @@
 // types live in the layers that own those libraries.
 
 #include <cmath>
+
+#include "footie/core/det_math.h"
 #include <type_traits>
 
 namespace fb {
@@ -119,10 +121,10 @@ inline Quat slerp(Quat a, Quat b, float t) {
         return Quat{lerpf(a.x, b.x, t), lerpf(a.y, b.y, t),
                     lerpf(a.z, b.z, t), lerpf(a.w, b.w, t)};
     }
-    const float theta = std::acos(cosTheta);
-    const float sinTheta = std::sin(theta);
-    const float wa = std::sin((1.0f - t) * theta) / sinTheta;
-    const float wb = std::sin(t * theta) / sinTheta;
+    const float theta = detAcos(cosTheta);
+    const float sinTheta = detSin(theta);
+    const float wa = detSin((1.0f - t) * theta) / sinTheta;
+    const float wb = detSin(t * theta) / sinTheta;
     return Quat{a.x * wa + b.x * wb, a.y * wa + b.y * wb,
                 a.z * wa + b.z * wb, a.w * wa + b.w * wb};
 }
@@ -130,15 +132,17 @@ inline Quat slerp(Quat a, Quat b, float t) {
 inline Quat quatFromAxisAngle(Vec3 axis, float radians) {
     const Vec3 n = normalized(axis);
     const float h = radians * 0.5f;
-    const float s = std::sin(h);
-    return Quat{n.x * s, n.y * s, n.z * s, std::cos(h)};
+    float s = 0.0f;
+    float c = 0.0f;
+    detSinCos(h, s, c);
+    return Quat{n.x * s, n.y * s, n.z * s, c};
 }
 
 // Yaw about +Y. Characters are upright capsules, so this is the only rotation
 // the simulation ever produces.
 inline Quat quatFromYaw(float radians) { return quatFromAxisAngle({0.0f, 1.0f, 0.0f}, radians); }
 
-inline float yawFromDirection(Vec3 dir) { return std::atan2(dir.x, dir.z); }
+inline float yawFromDirection(Vec3 dir) { return detAtan2(dir.x, dir.z); }
 
 // Signed shortest angular difference in (-pi, pi].
 inline float angleDelta(float from, float to) {

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "footie/sim/combat.h"
+#include "footie/core/det_math.h"
 #include "footie/sim/systems.h"
 #include "footie/sim/world.h"
 
@@ -21,7 +22,7 @@ namespace fb {
 namespace {
 
 Vec3 facingOf(const CCharController& controller) {
-    return Vec3{std::sin(controller.yaw), 0.0f, std::cos(controller.yaw)};
+    return Vec3{detSin(controller.yaw), 0.0f, detCos(controller.yaw)};
 }
 
 bool isStunned(const World& w, entt::entity e) { return w.registry.all_of<CStun>(e); }

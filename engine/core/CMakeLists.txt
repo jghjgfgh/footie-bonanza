@@ -10,6 +10,7 @@ add_library(footie_core STATIC
     src/event_bus.cpp
     src/snapshot.cpp
     src/tuning.cpp
+    src/det_math.cpp
     src/paths.cpp
 )
 

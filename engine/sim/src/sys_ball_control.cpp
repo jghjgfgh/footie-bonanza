@@ -15,6 +15,7 @@
 #include "footie/core/log.h"
 #include "footie/sim/ball_trajectory.h"
 #include "footie/sim/combat.h"
+#include "footie/core/det_math.h"
 #include "footie/sim/systems.h"
 #include "footie/sim/world.h"
 
@@ -28,7 +29,7 @@ struct Candidate {
 };
 
 Vec3 facingOf(const CCharController& controller) {
-    return Vec3{std::sin(controller.yaw), 0.0f, std::cos(controller.yaw)};
+    return Vec3{detSin(controller.yaw), 0.0f, detCos(controller.yaw)};
 }
 
 // Where the ball rides while carried: a fixed offset in front of the carrier.
@@ -470,7 +471,7 @@ void tryCapture(World& w, CBall& ball, const CTransform& ballTransform, Vec3 bal
     if (ball.captureCooldown > 0) return;
 
     const BallTuning& t = w.tuning.ball;
-    const float cosCone = std::cos(t.captureConeDegrees * 0.5f * (kPi / 180.0f));
+    const float cosCone = detCos(t.captureConeDegrees * 0.5f * (kPi / 180.0f));
 
     std::vector<Candidate> claimants;
     for (auto [entity, transform, controller, state] :

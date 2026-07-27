@@ -10,6 +10,7 @@ extern "C" {
 #include <lualib.h>
 }
 
+#include "footie/core/det_math.h"
 #include "footie/core/log.h"
 
 namespace fb {
@@ -168,6 +169,49 @@ void LuaVm::installSandbox() {
     lua_getglobal(L, LUA_MATHLIBNAME);
     removeField(L, "random");
     removeField(L, "randomseed");
+
+    // The trigonometry goes too, replaced by the engine's own. Lua's math library
+    // is a thin wrapper over the C library, and the C library's answers differ
+    // between machines: glibc 2.39 and 2.43 disagree about atan2 on one input in
+    // six. A mod that turned a projectile to face its velocity would desync a match
+    // between two players on different distributions, and the mod would be correct
+    // — which is the worst kind of bug to hand somebody.
+    //
+    // Doubles in, doubles out, to keep Lua's number type, but the answer comes from
+    // the same approximations the simulation uses.
+    const auto install = [L](const char* name, lua_CFunction fn) {
+        lua_pushcfunction(L, fn);
+        lua_setfield(L, -2, name);
+    };
+    install("sin", [](lua_State* s) {
+        lua_pushnumber(s, detSin(static_cast<float>(luaL_checknumber(s, 1))));
+        return 1;
+    });
+    install("cos", [](lua_State* s) {
+        lua_pushnumber(s, detCos(static_cast<float>(luaL_checknumber(s, 1))));
+        return 1;
+    });
+    install("asin", [](lua_State* s) {
+        lua_pushnumber(s, detAsin(static_cast<float>(luaL_checknumber(s, 1))));
+        return 1;
+    });
+    install("acos", [](lua_State* s) {
+        lua_pushnumber(s, detAcos(static_cast<float>(luaL_checknumber(s, 1))));
+        return 1;
+    });
+    install("atan", [](lua_State* s) {
+        // Lua's atan takes an optional second argument and is really atan2.
+        const auto y = static_cast<float>(luaL_checknumber(s, 1));
+        const auto x = static_cast<float>(luaL_optnumber(s, 2, 1.0));
+        lua_pushnumber(s, detAtan2(y, x));
+        return 1;
+    });
+    // tan, exp and log have no deterministic replacement yet, and a mod reaching
+    // for one would be a desync nobody could see. Removed rather than left as a
+    // trap; strikers.rng and the trigonometry above cover what content has needed.
+    removeField(L, "tan");
+    removeField(L, "exp");
+    removeField(L, "log");
     lua_pop(L, 1);
 
     // Nothing should be able to reach the C registry or another state's internals.

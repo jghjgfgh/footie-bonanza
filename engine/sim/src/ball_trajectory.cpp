@@ -1,3 +1,4 @@
+#include "footie/core/det_math.h"
 #include "footie/sim/ball_trajectory.h"
 
 #include <algorithm>
@@ -11,11 +12,11 @@ namespace {
 constexpr float kGroundPassEase = 1.15f;
 
 float easeOut(float t, float exponent) {
-    return 1.0f - std::pow(1.0f - t, exponent);
+    return 1.0f - detPow(1.0f - t, exponent);
 }
 
 float easeOutDerivative(float t, float exponent) {
-    return exponent * std::pow(1.0f - t, exponent - 1.0f);
+    return exponent * detPow(1.0f - t, exponent - 1.0f);
 }
 
 TickCount ticksForDistance(float distance, float speed) {

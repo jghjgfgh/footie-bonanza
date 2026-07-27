@@ -43,6 +43,7 @@ add_executable(footie_determinism_tests
     determinism/replay_hash_test.cpp
     determinism/save_restore_test.cpp
     determinism/mod_rollback_test.cpp
+    determinism/det_math_test.cpp
 )
 
 target_link_libraries(footie_determinism_tests
@@ -83,6 +84,16 @@ target_link_libraries(footie_netsim_tests
 )
 add_test(NAME netsim COMMAND footie_netsim_tests)
 set_tests_properties(netsim PROPERTIES LABELS "determinism")
+
+# The simulation must not reach the C library's transcendentals. Checked against
+# the built libraries rather than the source, so it cannot be dodged by an alias
+# or a helper (tools/check-no-libm.cmake explains why it matters).
+find_program(FOOTIE_NM nm)
+add_test(NAME no_libm COMMAND ${CMAKE_COMMAND}
+    "-DLIBRARIES=$<TARGET_FILE:footie_sim>;$<TARGET_FILE:footie_core>"
+    "-DNM=${FOOTIE_NM}"
+    -P "${CMAKE_SOURCE_DIR}/tools/check-no-libm.cmake")
+set_tests_properties(no_libm PROPERTIES LABELS "determinism")
 
 add_test(NAME unit         COMMAND footie_tests)
 add_test(NAME determinism  COMMAND footie_determinism_tests)

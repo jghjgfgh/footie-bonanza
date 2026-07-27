@@ -16,6 +16,9 @@
 
 #include "footie/core/log.h"
 #include "footie/sim/scenario.h"
+#include <cstring>
+#include "footie/sim/components.h"
+#include "footie/sim/world.h"
 #include "footie/sim/simulation.h"
 
 namespace {
@@ -26,6 +29,7 @@ struct Options {
     fb::TickCount hashInterval = 60;  // print a hash once per simulated second
     bool quiet = false;
     bool listEvents = false;
+    bool dumpState = false;
 };
 
 void printUsage() {
@@ -37,6 +41,8 @@ void printUsage() {
         "  --hash-interval N  print the rolling state hash every N ticks (0 = only final)\n"
         "  --list-events      print the event catalog and exit\n"
         "  --quiet            print only the final hash\n"
+        "  --dump-state       print every entity's state as raw bits, for diffing\n"
+        "                     two machines against each other\n"
         "  --help\n");
 }
 
@@ -63,6 +69,8 @@ bool parseArgs(int argc, char** argv, Options& opts) {
         if (arg == "--help" || arg == "-h") {
             printUsage();
             std::exit(0);
+        } else if (arg == "--dump-state") {
+            opts.dumpState = true;
         } else if (arg == "--quiet") {
             opts.quiet = true;
         } else if (arg == "--list-events") {
@@ -103,6 +111,15 @@ int main(int argc, char** argv) {
 
     if (opts.quiet) fb::setLogLevel(fb::LogLevel::Warn);
 
+    // Raw bits, because the question this answers is "are these two machines
+    // computing the same number", and a decimal rendering hides the last bit —
+    // which is exactly where a desync starts.
+    const auto bitsOf = [](float v) {
+        std::uint32_t b = 0;
+        std::memcpy(&b, &v, sizeof(b));
+        return static_cast<unsigned long>(b);
+    };
+
     fb::Simulation sim(opts.seed);
     fb::spawnDebugScene(sim.world(), /*humanSlots=*/0, /*driftingCapsules=*/6);
 
@@ -110,6 +127,19 @@ int main(int argc, char** argv) {
     // the cheapest possible check that events are flowing.
     std::size_t eventCount = 0;
     sim.world().bus.subscribeSimAll([&](const fb::EventEnvelope&) { ++eventCount; });
+
+    if (opts.dumpState) {
+        // Before any tick, so a difference here means the two machines did not
+        // even build the same world.
+        std::printf("--- spawn ---\n");
+        for (const auto entity : sim.world().registry.view<entt::entity>()) {
+            const auto* t = sim.world().registry.try_get<fb::CTransform>(entity);
+            if (t == nullptr) continue;
+            std::printf("e%-3u pos %08lx %08lx %08lx\n",
+                        static_cast<unsigned>(fb::World::toId(entity)), bitsOf(t->pos.x),
+                        bitsOf(t->pos.y), bitsOf(t->pos.z));
+        }
+    }
 
     if (!opts.quiet) {
         std::printf("running %u ticks @ %d Hz (seed %llu)\n",
@@ -123,6 +153,34 @@ int main(int argc, char** argv) {
         // Presentation would drain here every frame; headless has no
         // presentation, so drop the queue to keep memory flat over long runs.
         sim.world().bus.clearFrameEvents();
+
+            if (opts.dumpState) {
+            std::printf("--- tick %llu ---\n",
+                        static_cast<unsigned long long>(sim.currentTick()));
+            for (int stream = 1; stream <= 7; ++stream) {
+                const fb::Pcg32& rng = sim.world().rng.stream(static_cast<fb::RngStream>(stream));
+                std::printf("rng%d %016llx\n", stream,
+                            static_cast<unsigned long long>(rng.state()));
+            }
+            for (const auto entity : sim.world().registry.view<entt::entity>()) {
+                const auto id = static_cast<unsigned>(fb::World::toId(entity));
+                if (const auto* t = sim.world().registry.try_get<fb::CTransform>(entity)) {
+                    std::printf("e%-3u pos %08lx %08lx %08lx rot %08lx %08lx %08lx %08lx\n", id,
+                                bitsOf(t->pos.x), bitsOf(t->pos.y), bitsOf(t->pos.z),
+                                bitsOf(t->rot.x), bitsOf(t->rot.y), bitsOf(t->rot.z),
+                                bitsOf(t->rot.w));
+                }
+                if (const auto* v = sim.world().registry.try_get<fb::CVelocity>(entity)) {
+                    std::printf("e%-3u vel %08lx %08lx %08lx\n", id, bitsOf(v->linear.x),
+                                bitsOf(v->linear.y), bitsOf(v->linear.z));
+                }
+                if (const auto* c = sim.world().registry.try_get<fb::CCharController>(entity)) {
+                    std::printf("e%-3u ctl yaw %08lx vel %08lx %08lx %08lx\n", id, bitsOf(c->yaw),
+                                bitsOf(c->velocity.x), bitsOf(c->velocity.y),
+                                bitsOf(c->velocity.z));
+                }
+            }
+        }
 
         if (!opts.quiet && opts.hashInterval > 0 && (i + 1) % opts.hashInterval == 0) {
             std::printf("  tick %6llu  hash %016llx\n",

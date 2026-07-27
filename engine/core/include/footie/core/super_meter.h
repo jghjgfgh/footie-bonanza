@@ -10,6 +10,8 @@
 
 #include <cmath>
 
+#include "footie/core/det_math.h"
+
 #include "footie/core/event_catalog.h"
 #include "footie/core/tuning.h"
 
@@ -62,7 +64,7 @@ inline float superStrikeQuality(float accuracyA, float accuracyB, int clicks) {
 inline float superSaveScale(const SuperTuning& t, float quality) {
     if (quality >= 1.0f) return t.perfectSaveScale;
     const float shortfall = 1.0f - (quality < 0.0f ? 0.0f : quality);
-    return std::pow(shortfall, t.saveScaleCurve);
+    return detPow(shortfall, t.saveScaleCurve);
 }
 
 }  // namespace fb

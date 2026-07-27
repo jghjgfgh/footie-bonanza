@@ -13,6 +13,7 @@
 
 #include "footie/core/super_meter.h"
 #include "footie/sim/combat.h"
+#include "footie/core/det_math.h"
 #include "footie/sim/systems.h"
 #include "footie/sim/world.h"
 
@@ -375,7 +376,7 @@ void sysCharState(World& w) {
         const bool receiving = state.state == CharState::Receiving;
 
         // --- locomotion ---------------------------------------------------------
-        const Vec3 facingOfController{std::sin(controller.yaw), 0.0f, std::cos(controller.yaw)};
+        const Vec3 facingOfController{detSin(controller.yaw), 0.0f, detCos(controller.yaw)};
         const Vec2 stick = input.frame.move;
         const bool moving = lengthSq(stick) > 0.01f;
         // Carriers may sprint. They are still slower than a free runner through
@@ -488,7 +489,7 @@ void sysCharState(World& w) {
         if (input.buffer.hasBufferedPress(Button::Dodge) && !isCharging) {
             input.buffer.consume(Button::Dodge);
             const Vec3 dir = moving ? normalized(stickToWorld(stick))
-                                    : Vec3{std::sin(controller.yaw), 0.0f, std::cos(controller.yaw)};
+                                    : Vec3{detSin(controller.yaw), 0.0f, detCos(controller.yaw)};
             controller.velocity = dir * tuning.movement.dodgeSpeed;
             enterState(state, CharState::Dodge);
             w.bus.emit(OnDodge{id, kNoEntity});
