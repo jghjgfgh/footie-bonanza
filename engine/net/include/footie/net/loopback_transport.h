@@ -61,6 +61,10 @@ public:
 
     void setQuality(const LinkQuality& quality) { quality_ = quality; }
 
+    // How many endpoints exist, so a test that adds them as players come and go can
+    // address the one it just made.
+    std::size_t endpointCount() const { return endpoints_.size(); }
+
     // Connects two endpoints, both of which see a Connected event on the next poll.
     // Instant on purpose: connection establishment is ENet's problem, not the
     // session's, and the session's timeouts are tested by *not* calling this.

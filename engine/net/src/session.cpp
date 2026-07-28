@@ -673,11 +673,11 @@ struct Session::Impl {
     // never knew its own slot was not its own yet, so it never produced the empty
     // frames everyone else was producing for it — and its confirmation, and with it
     // the whole session, stopped dead.
-    std::vector<ControlMessage> pendingControl;
+    std::vector<std::pair<int, ControlMessage>> pendingControl;
 
-    void onControl(const ControlMessage& message) {
+    void onControl(int fromPeerIndex, const ControlMessage& message) {
         if (sim == nullptr) {
-            pendingControl.push_back(message);
+            pendingControl.emplace_back(fromPeerIndex, message);
             return;
         }
         switch (message.kind) {
@@ -755,11 +755,23 @@ struct Session::Impl {
                 }
                 break;
 
-            case ControlKind::Bye:
-                if (state == SessionState::Playing || state == SessionState::Lobby) {
-                    state = SessionState::Ended;
+            case ControlKind::Bye: {
+                // One player leaving is not the end of the match. The host carries on
+                // with the AI in their place — ending the session here meant a single
+                // guest quitting closed everybody's game, which the soak found within
+                // seconds of anyone doing it politely.
+                for (Peer& peer : peers) {
+                    if (peer.index != fromPeerIndex) continue;
+                    peer.connected = false;
+                    if (isArbiter()) takeOver(peer);
+                    break;
                 }
+
+                // Unless it was the host telling a joiner the match is over, in which
+                // case there is nothing left to play.
+                if (!hosting && fromPeerIndex == 0) state = SessionState::Ended;
                 break;
+            }
             case ControlKind::PauseVote:
                 // Designed (DESIGN.md 3.7) and not built. Ignoring it is correct for
                 // now and better than half-applying it.
@@ -946,7 +958,9 @@ void Session::pump() {
                     }
                     case MessageType::Control: {
                         ControlMessage control;
-                        if (decodeControl(event.payload, control)) self.onControl(control);
+                        if (decodeControl(event.payload, control)) {
+                            self.onControl(peer->index, control);
+                        }
                         break;
                     }
                 }
@@ -992,7 +1006,9 @@ void Session::beginMatch(Simulation& sim) {
         self.reportStartMismatch(self.pendingStartPeer, self.pendingStartHash);
     }
 
-    for (const ControlMessage& queued : self.pendingControl) self.onControl(queued);
+    for (const auto& [fromIndex, queued] : self.pendingControl) {
+        self.onControl(fromIndex, queued);
+    }
     self.pendingControl.clear();
 
     // Joining a match in progress: the freshly spawned world is the right shape but
