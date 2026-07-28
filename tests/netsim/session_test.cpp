@@ -9,6 +9,7 @@
 #include <doctest/doctest.h>
 
 #include <array>
+#include <cmath>
 #include <memory>
 
 #include "footie/core/rng.h"
@@ -74,11 +75,11 @@ struct Machine {
     }
 
     // Feeds this machine's own player and steps the network forward one tick.
-    bool play(Tick tick) {
+    TickOutcome play(Tick tick) {
         std::array<InputFrame, 1> local{scriptedInput(session.firstSlot(), tick)};
-        const bool advanced = session.advance(local);
+        const TickOutcome outcome = session.advance(local);
         sim->world().bus.clearFrameEvents();
-        return advanced;
+        return outcome;
     }
 };
 
@@ -171,8 +172,15 @@ TEST_CASE("two peers play a minute of football over a bad link") {
         session.host.session.pump();
         session.guest.session.pump();
 
-        if (!session.host.play(session.host.sim->currentTick())) ++hostStalls;
-        if (!session.guest.play(session.guest.sim->currentTick())) ++guestStalls;
+        // Stalls only. A tick given back to stay level with the other machine is
+        // the pacing working, and counting it here would be measuring health as
+        // sickness.
+        if (session.host.play(session.host.sim->currentTick()) == TickOutcome::Stalled) {
+            ++hostStalls;
+        }
+        if (session.guest.play(session.guest.sim->currentTick()) == TickOutcome::Stalled) {
+            ++guestStalls;
+        }
 
         session.network.advance();
     }
@@ -187,6 +195,10 @@ TEST_CASE("two peers play a minute of football over a bad link") {
 
     // And they really did play the same match, checked directly rather than only
     // through the hashes they sent each other.
+    CAPTURE(session.host.sim->currentTick());
+    CAPTURE(session.guest.sim->currentTick());
+    CAPTURE(session.host.session.clock().ticksGivenBack);
+    CAPTURE(session.guest.session.clock().ticksGivenBack);
     const Tick settled = std::min(session.host.sim->currentTick(),
                                   session.guest.sim->currentTick()) - 20;
     std::uint64_t hostHash = 0;
@@ -199,6 +211,14 @@ TEST_CASE("two peers play a minute of football over a bad link") {
     CHECK(session.network.dropped() > 0);
     CHECK(hostStalls < kSteps / 20);
     CHECK(guestStalls < kSteps / 20);
+
+    // And the clocks stayed together without either peer sprinting into the
+    // rollback window: the skew measure has the flight time cancelled out of it, so
+    // two peers stepping in lockstep should read close to zero and hand back
+    // almost nothing.
+    CAPTURE(session.host.session.clock().frameAdvantage);
+    CHECK(std::abs(session.host.session.clock().frameAdvantage) <= 2);
+    CHECK(session.host.session.clock().ticksGivenBack < kSteps / 10);
 }
 
 TEST_CASE("the tripwire catches a peer that is playing a different match") {
@@ -277,4 +297,50 @@ TEST_CASE("a disconnected player's characters are handed to the AI on an agreed 
         if (human.slot == 1) stillHuman = true;
     }
     CHECK_FALSE(stillHuman);
+}
+
+TEST_CASE("a peer whose clock runs fast gives ticks back instead of sprinting") {
+    // Two machines never tick at exactly the same rate. Here the host runs an extra
+    // tick every eighth frame — about 12% fast, which is far worse than a real pair
+    // of machines but makes the mechanism visible in a short test.
+    //
+    // What should happen is that the host notices it is ahead and holds back, so the
+    // two stay together. What used to happen is that it ran until it hit the edge of
+    // the rollback window and hard-stalled there, repeatedly, which is the hitching
+    // that frame-advantage exchange exists to remove.
+    TwoPeerSession session(LinkQuality{/*latency=*/5, /*jitter=*/2, /*loss=*/0.0f});
+    session.bringUp();
+    session.host.startMatch();
+    session.guest.startMatch();
+
+    int hostStalls = 0;
+    for (int step = 0; step < 1800; ++step) {
+        session.host.session.pump();
+        session.guest.session.pump();
+
+        if (session.host.play(session.host.sim->currentTick()) == TickOutcome::Stalled) {
+            ++hostStalls;
+        }
+        if (step % 8 == 0) {
+            if (session.host.play(session.host.sim->currentTick()) == TickOutcome::Stalled) {
+                ++hostStalls;
+            }
+        }
+        session.guest.play(session.guest.sim->currentTick());
+        session.network.advance();
+    }
+
+    // The fast peer held itself back...
+    CHECK(session.host.session.clock().ticksGivenBack > 0);
+
+    // ...and the two are still playing the same match, close together, without the
+    // host having spent the session stalled at the window edge.
+    const int gap = std::abs(static_cast<int>(session.host.sim->currentTick()) -
+                             static_cast<int>(session.guest.sim->currentTick()));
+    CAPTURE(gap);
+    CAPTURE(hostStalls);
+    CHECK(gap <= 12);
+    CHECK(hostStalls < 300);
+    CHECK_FALSE(session.host.session.desync().detected);
+    CHECK(session.host.session.state() == SessionState::Playing);
 }

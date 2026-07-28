@@ -34,7 +34,9 @@ struct Session::Impl {
         std::string name;
         bool connected = false;
         bool ready = false;
-        Tick lastHeardTick = 0;
+        Tick lastHeardTick = 0;      // the tick they said they were on
+        int reportedAdvantage = 0;   // how far ahead of us they think they are
+        bool heardTick = false;
         bool takenOver = false;
     };
 
@@ -49,6 +51,7 @@ struct Session::Impl {
     SessionState state = SessionState::Idle;
     std::string failure;
     DesyncReport desyncReport;
+    ClockReport clockReport;
 
     bool hosting = false;
     int selfIndex = 0;
@@ -64,6 +67,8 @@ struct Session::Impl {
     std::vector<NetEvent> events;
     std::vector<std::uint8_t> scratch;
     Tick lastHashSent = 0;
+    int localAdvantage = 0;      // what we last told the other peers about our clock
+    int paceCooldown = 0;        // frames left before another correction is allowed
 
     // The hash of the world as it was before anybody had played a tick, and any
     // peer's copy of it that arrived before we had spawned ours.
@@ -260,6 +265,18 @@ struct Session::Impl {
             }
         }
         if (owner == nullptr) return;
+
+        // Their clock, as of the packet that just arrived. Compared against ours in
+        // advance(), which is where the pacing decision belongs.
+        for (Peer& peer : peers) {
+            if (message.slot >= peer.firstSlot &&
+                message.slot < peer.firstSlot + peer.localPlayers) {
+                peer.lastHeardTick = message.senderTick;
+                peer.reportedAdvantage = message.senderAdvantage;
+                peer.heardTick = true;
+                break;
+            }
+        }
 
         for (std::size_t i = 0; i < message.frames.size(); ++i) {
             driver.submitRemote(message.slot, message.baseTick + static_cast<Tick>(i),
@@ -554,9 +571,9 @@ void Session::beginMatch(Simulation& sim) {
     }
 }
 
-bool Session::advance(std::span<const InputFrame> localFrames) {
+TickOutcome Session::advance(std::span<const InputFrame> localFrames) {
     Impl& self = *impl_;
-    if (self.sim == nullptr || self.state != SessionState::Playing) return false;
+    if (self.sim == nullptr || self.state != SessionState::Playing) return TickOutcome::Stalled;
 
     const Tick applyAt = self.driver.currentTick() +
                          static_cast<Tick>(std::max(0, self.config.rollback.inputDelayTicks));
@@ -595,10 +612,52 @@ bool Session::advance(std::span<const InputFrame> localFrames) {
 
         InputsMessage message;
         message.slot = static_cast<std::uint8_t>(slot);
+        message.senderTick = self.driver.currentTick();
+        message.senderAdvantage = static_cast<std::int16_t>(self.localAdvantage);
         message.baseTick = history.front().first;
         for (const auto& [tick, past] : history) message.frames.push_back(past);
         encodeInputs(message, self.scratch);
         self.broadcast(Channel::Input);
+    }
+
+    // --- frame advantage ------------------------------------------------------
+    // How far ahead of the furthest-behind peer we are. Their reported tick is
+    // already a little stale by the time it arrives, which is fine: this only has
+    // to catch sustained drift, and reacting to a single late packet would make the
+    // pacing worse than leaving it alone.
+    int rawAdvantage = 0;
+    int skew = 0;
+    for (const Impl::Peer& peer : self.peers) {
+        if (!peer.connected || !peer.heardTick || peer.takenOver) continue;
+
+        // The raw measure is dominated by flight time — on a 150 ms link it reads as
+        // eight or nine frames even when the two machines are in perfect step. It is
+        // still what gets *sent*, because the other end subtracts it from its own
+        // identical measurement and the flight time cancels. Sending the already
+        // halved figure instead, which is what this did first, leaves each peer
+        // subtracting half a number from a whole one: both concluded they were
+        // ahead, both gave a tick back, and they did it for a fifth of the match.
+        const int mine = static_cast<int>(self.driver.currentTick()) -
+                         static_cast<int>(peer.lastHeardTick);
+        rawAdvantage = std::max(rawAdvantage, mine);
+        skew = std::max(skew, (mine - peer.reportedAdvantage) / 2);
+    }
+    self.clockReport.frameAdvantage = skew;
+    self.localAdvantage = rawAdvantage;
+
+    // One correction, then a pause long enough to see its effect. The measurement
+    // arrives a round trip late, so correcting on every frame means correcting
+    // repeatedly for a skew that has already been dealt with — the two peers chase
+    // each other and neither settles.
+    if (self.paceCooldown > 0) --self.paceCooldown;
+
+    if (skew > self.config.maxFrameAdvantage && self.paceCooldown == 0) {
+        self.paceCooldown = self.config.paceCooldownTicks;
+        // Give a tick back, once, rather than sprinting into the rollback window
+        // and stalling there. Local input for this tick has already been submitted
+        // and sent, so nothing is lost — the tick simply happens next frame.
+        ++self.clockReport.ticksGivenBack;
+        return TickOutcome::Paced;
     }
 
     const bool advanced = self.driver.advance();
@@ -636,7 +695,7 @@ bool Session::advance(std::span<const InputFrame> localFrames) {
         }
     }
 
-    return advanced;
+    return advanced ? TickOutcome::Advanced : TickOutcome::Stalled;
 }
 
 void Session::leave() {
@@ -664,6 +723,7 @@ int Session::firstSlot() const { return impl_->selfFirstSlot; }
 int Session::localPlayers() const { return impl_->identity.localPlayers; }
 const SessionMatch& Session::match() const { return impl_->match; }
 const DesyncReport& Session::desync() const { return impl_->desyncReport; }
+const ClockReport& Session::clock() const { return impl_->clockReport; }
 
 std::vector<SessionPeerView> Session::peers() const {
     std::vector<SessionPeerView> out;

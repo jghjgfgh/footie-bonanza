@@ -91,10 +91,35 @@ std::size_t EventBus::dispatchSim() {
     return dispatched;
 }
 
+void EventBus::beginResimulation() {
+    if (!anyPresented_) return;
+    dedupeTick_ = presentedTick_;
+    dedupeSeq_ = presentedSeq_;
+    dedupeArmed_ = true;
+}
+
 void EventBus::dispatchPresentation() {
     for (const auto& envelope : frameEvents_) {
+        if (dedupeArmed_) {
+            // Everything up to the mark has been shown once already; the goal horn
+            // does not sound twice because the tick it happened on was replayed.
+            const bool alreadySeen = envelope.tick < dedupeTick_ ||
+                                     (envelope.tick == dedupeTick_ && envelope.seq <= dedupeSeq_);
+            if (alreadySeen) continue;
+            dedupeArmed_ = false;   // past the replay; back to delivering everything
+        }
+
+        presentedTick_ = envelope.tick;
+        presentedSeq_ = envelope.seq;
+        anyPresented_ = true;
         deliver(envelope, presentationSubscribers_, presentationAllSubscribers_);
     }
+    frameEvents_.clear();
+}
+
+void EventBus::dropQueued() {
+    pending_.clear();
+    dispatching_.clear();
     frameEvents_.clear();
 }
 
@@ -104,6 +129,12 @@ void EventBus::reset() {
     frameEvents_.clear();
     currentTick_ = 0;
     nextSeq_ = 0;
+    presentedTick_ = 0;
+    presentedSeq_ = 0;
+    anyPresented_ = false;
+    dedupeTick_ = 0;
+    dedupeSeq_ = 0;
+    dedupeArmed_ = false;
 }
 
 }  // namespace fb

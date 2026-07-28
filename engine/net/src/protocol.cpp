@@ -192,6 +192,8 @@ void encodeInputs(const InputsMessage& message, std::vector<std::uint8_t>& out) 
     Writer w{out};
     w.u8(message.slot);
     w.u32(static_cast<std::uint32_t>(message.baseTick));
+    w.u32(static_cast<std::uint32_t>(message.senderTick));
+    w.u16(static_cast<std::uint16_t>(message.senderAdvantage));
 
     const std::size_t count = message.frames.size() < kMaxInputFramesPerPacket
                                   ? message.frames.size()
@@ -211,6 +213,8 @@ bool decodeInputs(std::span<const std::uint8_t> bytes, InputsMessage& out) {
     InputsMessage m;
     m.slot = r.u8();
     m.baseTick = static_cast<Tick>(r.u32());
+    m.senderTick = static_cast<Tick>(r.u32());
+    m.senderAdvantage = static_cast<std::int16_t>(r.u16());
 
     const std::size_t count = r.u8();
     // Checked before reserving, not after. The count is a number a stranger sent.

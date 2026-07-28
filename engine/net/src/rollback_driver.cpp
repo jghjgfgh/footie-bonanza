@@ -219,6 +219,10 @@ bool RollbackDriver::advance() {
 
         if (restoreTo(dirtyFrom_)) {
             ++stats_.rollbacks;
+            // Presentation has already seen everything up to here. The ticks about
+            // to be replayed will emit it all again, and the player should not see
+            // the same goal celebrated twice.
+            sim_->world().bus.beginResimulation();
             stats_.rolledBackTicks += depth;
             stats_.deepestRollback = std::max(stats_.deepestRollback, depth);
 

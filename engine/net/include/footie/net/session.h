@@ -31,6 +31,18 @@
 
 namespace fb {
 
+// What came of asking the session to run a tick.
+enum class TickOutcome : std::uint8_t {
+    Advanced,
+    // Held back one tick on purpose, to stay level with a peer whose clock runs
+    // slightly slower. Healthy, invisible, and emphatically not a stall: showing a
+    // connection warning for this would light up on every well-behaved session.
+    Paced,
+    // Waiting on input that has not arrived. This is the one worth telling the
+    // player about.
+    Stalled,
+};
+
 enum class SessionState : std::uint8_t {
     Idle,
     Connecting,     // socket opened, waiting to be told we are connected
@@ -74,6 +86,19 @@ struct SessionConfig {
     // How long a peer may be silent before the arbiter hands its slots to the AI.
     TickCount silenceBeforeTakeover = 120;   // 2 s
 
+    // How far ahead of the furthest-behind peer this one may run before it gives a
+    // tick back (GGPO's frame advantage). Two machines never tick at exactly the
+    // same rate — one is on a 60 Hz panel, one is on 59.94, one is thermally
+    // throttled — so without this the faster one drifts forward until it hits the
+    // rollback window and hard-stalls, over and over. Skipping one tick
+    // occasionally is invisible; hitching eight ticks at a time is not.
+    int maxFrameAdvantage = 2;
+
+    // How long to wait after giving a tick back before considering it again. The
+    // skew measurement is a round trip old, so correcting every frame is correcting
+    // for something already fixed.
+    int paceCooldownTicks = 30;
+
     int maxPeers = 3;
 };
 
@@ -89,6 +114,13 @@ struct SessionPeerView {
 
 // What a desync looks like when it happens. Kept rather than logged and discarded,
 // because the first question is always "which tick, and by how much".
+// How far ahead of the other peers this one is running, in ticks, and what it has
+// done about it. Shown in the debug overlay; a healthy session hovers near zero.
+struct ClockReport {
+    int frameAdvantage = 0;      // positive means this peer is ahead
+    int ticksGivenBack = 0;      // how often it has waited a frame to even things up
+};
+
 struct DesyncReport {
     bool detected = false;
     Tick tick = 0;
@@ -125,10 +157,9 @@ public:
     void beginMatch(Simulation& sim);
 
     // One tick. `localFrames` holds this peer's own players' input, in slot order
-    // from firstSlot(). Returns false when the driver stalled rather than advancing
-    // — the caller should render the previous frame again and show a connection
-    // indicator rather than treating it as an error.
-    bool advance(std::span<const InputFrame> localFrames);
+    // from firstSlot(). When it returns anything but Advanced the caller should draw
+    // the previous frame again — and only show a connection indicator for Stalled.
+    TickOutcome advance(std::span<const InputFrame> localFrames);
 
     // Leaves cleanly, so the other end can tell quitting from crashing.
     void leave();
@@ -144,6 +175,7 @@ public:
 
     std::vector<SessionPeerView> peers() const;
     const DesyncReport& desync() const;
+    const ClockReport& clock() const;
 
     // Null until beginMatch. Exposed because the debug overlay and the connection
     // indicator want the stall and rollback counters.

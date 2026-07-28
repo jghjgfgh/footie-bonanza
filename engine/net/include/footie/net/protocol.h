@@ -34,7 +34,7 @@ namespace fb {
 // Bumped whenever the meaning of any message changes. Peers that disagree here
 // cannot even parse each other's rejection, so it is the first field of the first
 // message and never moves.
-inline constexpr std::uint16_t kProtocolVersion = 2;
+inline constexpr std::uint16_t kProtocolVersion = 3;
 
 inline constexpr int kMaxInputFramesPerPacket = 8;
 inline constexpr std::size_t kMaxDisplayName = 31;
@@ -123,6 +123,22 @@ struct RejectMessage {
 struct InputsMessage {
     std::uint8_t slot = 0;
     Tick baseTick = 0;                // tick of frames[0]
+
+    // Which tick the sender was simulating when it sent this. Costs four bytes on
+    // a packet that already goes out sixty times a second, and it is what lets the
+    // two peers agree on who is running ahead — see the frame advantage handling in
+    // the session. Without it the only tool is the hard stall at the edge of the
+    // rollback window, which is the difference between a game that eases and a game
+    // that hitches.
+    Tick senderTick = 0;
+
+    // How far ahead of *us* the sender believes it is. Sent because the naive
+    // measure — our tick minus the last tick they told us about — is dominated by
+    // the flight time of the packet, so it reads as "I am nine frames ahead" on a
+    // link where both peers are perfectly in step. Subtracting their measure from
+    // ours cancels the latency and leaves the real skew, which is GGPO's trick.
+    std::int16_t senderAdvantage = 0;
+
     std::vector<InputFrame> frames;   // consecutive from baseTick
 };
 

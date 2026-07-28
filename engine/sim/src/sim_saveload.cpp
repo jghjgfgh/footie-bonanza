@@ -321,9 +321,11 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
         }
     }
 
-    // The event bus is deliberately not restored: re-simulated ticks re-emit
-    // their events, and the presentation lane dedupes them (DESIGN.md 3.7).
-    world.bus.reset();
+    // The event bus is deliberately not restored: re-simulated ticks re-emit their
+    // events, and the presentation lane dedupes them (DESIGN.md 3.7). Only the
+    // queue is dropped — what presentation has already been shown has to survive,
+    // or there is nothing to dedupe against.
+    world.bus.dropQueued();
     return true;
 }
 

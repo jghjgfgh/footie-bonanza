@@ -131,8 +131,13 @@ TEST_CASE("a packet is never trusted about its own length") {
     std::vector<std::uint8_t> bytes;
     encodeInputs(message, bytes);
 
+    // The count is the last byte the encoder writes before the frames themselves,
+    // found by length rather than by a hardcoded offset — the offset moved once
+    // already when the packet grew a field, and the test carried on "passing" by
+    // corrupting something else.
     std::vector<std::uint8_t> lying = bytes;
-    lying[6] = 255;   // the frame count byte, after type, slot and a four-byte tick
+    const std::size_t countByte = bytes.size() - message.frames.size() * 12 - 1;
+    lying[countByte] = 255;
 
     InputsMessage got;
     CHECK_FALSE(decodeInputs(lying, got));

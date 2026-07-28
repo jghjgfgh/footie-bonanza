@@ -16,6 +16,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <map>
 #include <vector>
 
 #include "footie/core/rng.h"
@@ -305,4 +306,50 @@ TEST_CASE("a link worse than the rollback window stalls instead of guessing furt
 
     CHECK(result.statsA.stalls > 0);
     CHECK(result.statsA.deepestRollback <= 8);
+}
+
+TEST_CASE("a rolled-back tick does not celebrate the same goal twice") {
+    // Presentation is the one place rollback is allowed to be sloppy, but not this
+    // sloppy: a re-simulated tick re-emits everything it emitted the first time, so
+    // without dedupe the goal horn, the confetti and the screen shake all fire again
+    // — several times a second on a link that corrects often.
+    RollbackConfig config;
+    config.inputDelayTicks = 2;
+    config.maxRollbackTicks = 8;
+    config.historyTicks = 24;
+    config.activeSlotMask = 0x3;
+
+    Simulation sim(0xC0FFEE);
+    spawnMatchScene(sim.world(), 2);
+
+    // Count what presentation is shown, by tick, so a repeat is visible as a count
+    // above one rather than as a total that could be explained away.
+    std::map<std::pair<Tick, std::uint32_t>, int> shown;
+    sim.world().bus.subscribePresentationAll([&](const EventEnvelope& envelope) {
+        ++shown[{envelope.tick, envelope.seq}];
+    });
+
+    RollbackDriver driver;
+    driver.attach(sim, config);
+
+    // Slot 1's input arrives late and wrong, so almost every tick is corrected.
+    for (int step = 0; step < 600; ++step) {
+        driver.submitLocal(0, scriptedInput(0, sim.currentTick() + 2));
+        if (step >= 6) {
+            const Tick knowable = static_cast<Tick>(step) - 6 + 2;
+            driver.submitRemote(1, knowable, scriptedInput(1, knowable));
+        }
+        driver.advance();
+        sim.world().bus.dispatchPresentation();
+    }
+
+    REQUIRE(driver.stats().rollbacks > 0);
+    REQUIRE_FALSE(shown.empty());
+
+    int repeated = 0;
+    for (const auto& [pair, count] : shown) {
+        if (count > 1) ++repeated;
+    }
+    CAPTURE(shown.size());
+    CHECK(repeated == 0);
 }

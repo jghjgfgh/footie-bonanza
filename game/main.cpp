@@ -549,11 +549,14 @@ int main(int argc, char** argv) {
             // drawn again with an indicator instead of the match running on a guess.
             netStalling = false;
             for (int i = 0; i < step.ticks; ++i) {
-                if (!session->advance(std::span<const fb::InputFrame>(
-                        polled.data(), static_cast<std::size_t>(session->localPlayers())))) {
-                    netStalling = true;
-                    break;
-                }
+                const fb::TickOutcome outcome = session->advance(std::span<const fb::InputFrame>(
+                    polled.data(), static_cast<std::size_t>(session->localPlayers())));
+                // Only a real stall is worth telling the player about. A tick given
+                // back to stay level with the other machine is the pacing working,
+                // and flashing a connection warning for it would light the indicator
+                // up on every healthy session.
+                if (outcome == fb::TickOutcome::Stalled) netStalling = true;
+                if (outcome != fb::TickOutcome::Advanced) break;
             }
 
             const std::vector<fb::SessionPeerView> peers = session->peers();
@@ -563,6 +566,9 @@ int main(int argc, char** argv) {
             }
             netText = netStalling ? "waiting for the network"
                                   : (rtt >= 0 ? std::to_string(rtt) + " ms" : "online");
+            if (!netStalling && session->clock().frameAdvantage > 0) {
+                netText += "  +" + std::to_string(session->clock().frameAdvantage);
+            }
         } else {
             for (int i = 0; i < step.ticks; ++i) {
                 sim.tick();

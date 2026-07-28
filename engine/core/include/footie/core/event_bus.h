@@ -95,7 +95,32 @@ public:
     // queue. Returns the number of events dispatched.
     std::size_t dispatchSim();
 
+    // Tells the bus that the ticks about to run have already been played once and
+    // are being replayed after a rollback, so anything they emit that presentation
+    // has already seen must not be shown again.
+    //
+    // Armed by the rollback driver rather than always on, and that distinction was
+    // learned the hard way: an event emitted *outside* a tick is stamped with the
+    // tick that just finished, and the per-tick sequence counter has already reset,
+    // so two unrelated events can carry the same pair. Suppressing on that basis
+    // unconditionally silenced a legitimate second sound. While disarmed nothing is
+    // ever dropped, which is exactly the behaviour a local match had before any of
+    // this existed.
+    void beginResimulation();
+
     // Called once per rendered frame by the presentation layer.
+    //
+    // Delivers each (tick, seq) pair at most once for the life of a match. That is
+    // what makes rollback survivable on the presentation side: a re-simulated tick
+    // re-emits everything it emitted the first time, and without this the goal horn
+    // sounds twice, the confetti bursts twice, and the screen shakes twice for one
+    // goal — several times a second on a bad connection.
+    //
+    // The trade is deliberate and is the standard one (DESIGN.md 3.7): an effect
+    // fired for a tick that was then rolled back has already been seen, and the
+    // corrected event carrying the same pair is suppressed. Inside an eight-tick
+    // window that is a rare, one-frame wrongness, and the alternative — replaying
+    // every effect after every correction — is unwatchable.
     void dispatchPresentation();
 
     // Read-only view of everything dispatched since the last presentation drain.
@@ -104,8 +129,16 @@ public:
     void clearFrameEvents() { frameEvents_.clear(); }
 
     // Discards queued and buffered events without delivering them; used on match
-    // teardown so stale events never leak into the next match.
+    // teardown so stale events never leak into the next match. Forgets what
+    // presentation has been shown, which is right for a new match and wrong for a
+    // rollback — see dropQueued.
     void reset();
+
+    // The same, minus the forgetting. A restore throws away events the rolled-back
+    // ticks had queued, but presentation has already *seen* the ones before that
+    // point and must go on knowing it: clearing the high-water mark here quietly
+    // disabled the rollback dedupe entirely, since a restore precedes every replay.
+    void dropQueued();
 
     std::size_t pendingCount() const { return pending_.size(); }
 
@@ -137,6 +170,18 @@ private:
 
     Tick currentTick_ = 0;
     std::uint32_t nextSeq_ = 0;
+
+    // The newest (tick, seq) handed to presentation, so re-emitted events are not
+    // handed over again.
+    Tick presentedTick_ = 0;
+    std::uint32_t presentedSeq_ = 0;
+    bool anyPresented_ = false;
+
+    // The high-water mark as it stood when a rollback began, and whether we are
+    // still replaying up to it.
+    Tick dedupeTick_ = 0;
+    std::uint32_t dedupeSeq_ = 0;
+    bool dedupeArmed_ = false;
     SubscriptionId nextSubscriptionId_ = 1;
 };
 
