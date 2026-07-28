@@ -11,9 +11,17 @@ add_library(footie_render STATIC
     src/particles.cpp
     src/setup_screen.cpp
     src/input_devices.cpp
+    src/gc_adapter.cpp
 )
 
 target_include_directories(footie_render PUBLIC include)
+
+# dl, for opening libusb by name at runtime. The GameCube adapter is optional
+# hardware and libusb is not linked: a machine without it runs the game unchanged
+# rather than refusing to start over a controller nobody has plugged in.
+if(UNIX AND NOT APPLE)
+    target_link_libraries(footie_render PRIVATE ${CMAKE_DL_LIBS})
+endif()
 
 target_link_libraries(footie_render
     PUBLIC  footie_sim footie_anim raylib

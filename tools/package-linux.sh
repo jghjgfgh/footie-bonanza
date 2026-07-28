@@ -124,6 +124,30 @@ A 64-bit desktop Linux with X11, OpenGL 3.3 and glibc 2.38 or newer (Ubuntu
 will refuse to start with a message about GLIBC — that needs a build made on
 that distribution rather than a file you can copy across.
 
+GameCube controllers
+--------------------
+
+The official adapter (WUP-028, the one with two USB plugs) is supported directly:
+plug it in and its ports appear as players, with A to join. It is read over USB
+rather than as a joystick, because Linux does not create one for it.
+
+That needs permission to talk to the device. Once, as root:
+
+    cat > /etc/udev/rules.d/51-gcadapter.rules <<'RULE'
+    SUBSYSTEM=="usb", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="0337", MODE="0666"
+    RULE
+    udevadm control --reload-rules && udevadm trigger
+
+Unplug and replug the adapter afterwards. Without the rule the game says so in the
+log rather than pretending the adapter is broken.
+
+Note that Dolphin and this game cannot both hold the adapter at once — whichever
+claims it first keeps it.
+
+The layout: A shoots, B is the heavy challenge, X passes, Y lobs, Z uses an item.
+The triggers are analog — squeeze the left one to slide in, click it through for
+the heavy tackle, and hold the right one to sprint.
+
 Useful keys
 -----------
 

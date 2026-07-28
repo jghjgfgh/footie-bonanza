@@ -62,6 +62,7 @@ if(FOOTIE_BUILD_CLIENT)
     add_executable(footie_client_tests
         unit/test_main.cpp
         client/audio_test.cpp
+        client/gc_adapter_test.cpp
     )
     target_link_libraries(footie_client_tests
         PRIVATE footie_audio footie_render footie_sim doctest::doctest footie_common_flags

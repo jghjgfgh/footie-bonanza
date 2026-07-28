@@ -33,6 +33,31 @@ constexpr GamepadBinding kGamepadBindings[] = {
     {Button::CallKeeper, GAMEPAD_BUTTON_MIDDLE_RIGHT},
 };
 
+// The GameCube layout, chosen for the pad rather than translated from another one.
+//
+// A is the big button under the thumb and gets the shot, because that is what it is
+// for and what Strikers used it for. B sits beside it for the heavy challenge, X
+// and Y wrap around them for the passes. Both triggers are analog with a click at
+// the bottom: the click is sprint on the right and the slide on the left, so a
+// player can hold a trigger part-way without either firing. Z is the item.
+struct GcBinding {
+    Button action;
+    GcButton button;
+};
+
+constexpr GcBinding kGcBindings[] = {
+    {Button::Shoot,      GcButton::A},
+    {Button::Tackle,     GcButton::B},       // heavy challenge
+    {Button::Pass,       GcButton::X},
+    {Button::Lob,        GcButton::Y},
+    {Button::UseItem,    GcButton::Z},
+    {Button::Switch,     GcButton::DpadDown},
+    {Button::Dodge,      GcButton::DpadLeft},
+    {Button::CallKeeper, GcButton::DpadUp},
+    {Button::LobShot,    GcButton::DpadRight},
+    // Start is the pause button and is deliberately not an action.
+};
+
 struct KeyBinding {
     Button action;
     KeyboardKey key;
@@ -63,11 +88,35 @@ Bindings::Bindings() {
     for (const GamepadBinding& binding : kGamepadBindings) {
         pads[buttonIndex(binding.action)] = binding.button;
     }
+    gcPads.fill(static_cast<int>(GcButton::None));
+    for (const GcBinding& binding : kGcBindings) {
+        gcPads[buttonIndex(binding.action)] = static_cast<int>(binding.button);
+    }
 
     moveKeys[static_cast<std::size_t>(Move::Up)] = KEY_W;
     moveKeys[static_cast<std::size_t>(Move::Down)] = KEY_S;
     moveKeys[static_cast<std::size_t>(Move::Left)] = KEY_A;
     moveKeys[static_cast<std::size_t>(Move::Right)] = KEY_D;
+}
+
+std::string gcButtonName(int button) {
+    switch (static_cast<GcButton>(button)) {
+        case GcButton::A:          return "A";
+        case GcButton::B:          return "B";
+        case GcButton::X:          return "X";
+        case GcButton::Y:          return "Y";
+        case GcButton::Z:          return "Z";
+        case GcButton::L:          return "L click";
+        case GcButton::R:          return "R click";
+        case GcButton::Start:      return "Start";
+        case GcButton::DpadUp:     return "D-pad up";
+        case GcButton::DpadDown:   return "D-pad down";
+        case GcButton::DpadLeft:   return "D-pad left";
+        case GcButton::DpadRight:  return "D-pad right";
+        case GcButton::None:
+        case GcButton::Count:      break;
+    }
+    return "unbound";
 }
 
 const char* moveName(Bindings::Move direction) {
@@ -86,13 +135,15 @@ bool Bindings::save(const std::string& path, float masterVolume, bool audioEnabl
     if (!file) return false;
 
     file << "# Footie Bonanza settings.\n";
-    file << "# key <action> <raylib key code>, pad <action> <raylib gamepad button>\n";
+    file << "# key <action> <raylib key code>, pad <action> <raylib gamepad button>,\n";
+    file << "# gc <action> <GameCube button: A B X Y Z L R Start, then the d-pad>\n";
     file << "set volume " << masterVolume << "\n";
     file << "set sound " << (audioEnabled ? 1 : 0) << "\n";
     for (int i = 0; i < kButtonCount; ++i) {
         const auto action = static_cast<Button>(1u << i);
         file << "key " << actionName(action) << " " << keys[static_cast<std::size_t>(i)] << "\n";
         file << "pad " << actionName(action) << " " << pads[static_cast<std::size_t>(i)] << "\n";
+        file << "gc " << actionName(action) << " " << gcPads[static_cast<std::size_t>(i)] << "\n";
     }
     for (int i = 0; i < static_cast<int>(Move::Count); ++i) {
         file << "key " << moveName(static_cast<Move>(i)) << " "
@@ -131,6 +182,7 @@ bool Bindings::load(const std::string& path, float& masterVolume, bool& audioEna
             const int code = static_cast<int>(value);
             if (kind == "key") keys[static_cast<std::size_t>(i)] = code;
             if (kind == "pad") pads[static_cast<std::size_t>(i)] = code;
+            if (kind == "gc") gcPads[static_cast<std::size_t>(i)] = code;
         }
         for (int i = 0; i < static_cast<int>(Move::Count) && kind == "key"; ++i) {
             if (name != moveName(static_cast<Move>(i))) continue;
@@ -215,6 +267,28 @@ void InputDevices::refresh() {
 
     devices_.push_back(DeviceInfo{kKeyboardDeviceId, "Keyboard", true});
 
+    // The GameCube adapter, if there is one. Retried on a timer rather than every
+    // scan: when nobody owns one — which is most people — each attempt is a USB
+    // enumeration that finds nothing, and doing that on a loop for the whole match
+    // is a cost paid by everybody for a device almost nobody has plugged in.
+    const double now = GetTime();
+    if (!gc_.isOpen() && now >= nextGcOpenAttempt_) {
+        nextGcOpenAttempt_ = now + 5.0;
+        static bool saidWhyNot = false;
+        if (!gc_.open() && !saidWhyNot) {
+            saidWhyNot = true;
+            logInfo("input: {}", gc_.status());
+        }
+    }
+    if (gc_.isOpen()) {
+        gc_.poll();
+        for (int port = 0; port < kGcPorts; ++port) {
+            if (!gc_.pads()[static_cast<std::size_t>(port)].connected) continue;
+            devices_.push_back(DeviceInfo{kGcDeviceIdBase + port,
+                                          "GameCube pad " + std::to_string(port + 1), true});
+        }
+    }
+
     // raylib exposes a fixed number of gamepad slots; walk them all so hot-plug
     // is picked up without any platform-specific device notification.
     for (int i = 0; i < 8; ++i) {
@@ -244,6 +318,15 @@ int InputDevices::pollForJoin() const {
         if (isAssigned(device.id)) continue;
         if (device.id == kKeyboardDeviceId) {
             if (IsKeyPressed(KEY_ENTER)) return device.id;
+        } else if (isGcDevice(device.id)) {
+            // A, the big one, same as every other pad's confirm. Edge-detected here
+            // rather than by the adapter, which reports level state only.
+            const int port = gcPortOf(device.id);
+            if (port < 0 || port >= kGcPorts) continue;
+            const bool downNow = gc_.pads()[static_cast<std::size_t>(port)].a;
+            const bool wasDown = gcJoinHeld_[static_cast<std::size_t>(port)];
+            gcJoinHeld_[static_cast<std::size_t>(port)] = downNow;
+            if (downNow && !wasDown) return device.id;
         } else if (IsGamepadButtonPressed(device.id, GAMEPAD_BUTTON_RIGHT_FACE_DOWN)) {
             return device.id;
         }
@@ -310,6 +393,40 @@ InputFrame InputDevices::readDevice(int deviceId) const {
             const int key = bindings_.keys[static_cast<std::size_t>(i)];
             if (key != 0 && IsKeyDown(key)) frame.held |= 1u << i;
         }
+        return frame;
+    }
+
+    if (isGcDevice(deviceId)) {
+        const int port = gcPortOf(deviceId);
+        if (port < 0 || port >= kGcPorts) return frame;
+        const GcPadState& pad = gc_.pads()[static_cast<std::size_t>(port)];
+
+        // Through the same dead zone and curve as every other stick: the adapter
+        // layer hands over a plain [-1, 1] with the pad's own centre already
+        // removed, and how that becomes movement is a tuning decision that should
+        // not depend on which controller is in your hands.
+        frame.move = processStick(Vec2{pad.stickX, pad.stickY});
+
+        const bool pressed[static_cast<std::size_t>(GcButton::Count)] = {
+            pad.a, pad.b, pad.x, pad.y, pad.z, pad.l, pad.r,
+            pad.start, pad.dpadUp, pad.dpadDown, pad.dpadLeft, pad.dpadRight,
+        };
+        for (int i = 0; i < kButtonCount; ++i) {
+            const int button = bindings_.gcPads[static_cast<std::size_t>(i)];
+            if (button < 0 || button >= static_cast<int>(GcButton::Count)) continue;
+            if (pressed[static_cast<std::size_t>(button)]) frame.held |= 1u << i;
+        }
+
+        // The analog half of the triggers. A GameCube trigger travels a long way
+        // before it clicks, and this game has two challenges that want telling
+        // apart: squeezing the left trigger slides, and clicking it through commits
+        // to the heavy one. Nothing else on the pad can express that.
+        if (pad.triggerL > 0.35f) frame.held |= bit(Button::Slide);
+        if (pad.l) {
+            frame.held |= bit(Button::Tackle);
+            frame.held &= ~bit(Button::Slide);
+        }
+        if (pad.triggerR > 0.35f) frame.held |= bit(Button::Sprint);
         return frame;
     }
 

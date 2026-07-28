@@ -18,11 +18,19 @@
 #include <vector>
 
 #include "footie/core/event_catalog.h"  // TeamId
+#include "footie/render/gc_adapter.h"
 #include "footie/sim/input.h"
 
 namespace fb {
 
 inline constexpr int kKeyboardDeviceId = -1;
+
+// GameCube pads are numbered above the raylib gamepads they sit alongside, because
+// they do not come from raylib at all: the adapter is read over USB directly (see
+// gc_adapter.h) and its four ports are devices in their own right.
+inline constexpr int kGcDeviceIdBase = 100;
+inline constexpr bool isGcDevice(int id) { return id >= kGcDeviceIdBase; }
+inline constexpr int gcPortOf(int id) { return id - kGcDeviceIdBase; }
 
 struct DeviceInfo {
     int id = kKeyboardDeviceId;  // raylib gamepad index, or kKeyboardDeviceId
@@ -51,6 +59,12 @@ struct Bindings {
     std::array<int, kButtonCount> keys{};      // raylib KeyboardKey
     std::array<int, kButtonCount> pads{};      // raylib GamepadButton
 
+    // The GameCube pad needs its own map. Its face buttons are not laid out like
+    // anything else — one big A, a smaller B beside it, X and Y wrapped around them
+    // — so borrowing the Xbox mapping puts shoot somewhere nobody would look for it.
+    // Values are GcButton.
+    std::array<int, kButtonCount> gcPads{};
+
     // Movement is not a Button — it is a stick, and on a keyboard four keys
     // pretending to be one. It still has to be rebindable: a Controls page that
     // covers every action except walking is a Controls page that has missed the
@@ -73,6 +87,25 @@ struct Bindings {
     bool load(const std::string& path, float& masterVolume, bool& audioEnabled);
 };
 
+// A GameCube pad's buttons, in the order the adapter reports them. Not raylib's
+// enumeration, because this pad is not one of raylib's.
+enum class GcButton : int {
+    None = -1,
+    A = 0,
+    B,
+    X,
+    Y,
+    Z,
+    L,          // the click at the bottom of the analog trigger
+    R,
+    Start,
+    DpadUp,
+    DpadDown,
+    DpadLeft,
+    DpadRight,
+    Count,
+};
+
 // Human-readable names for what a binding is currently set to, for the menu.
 //
 // By value, not by pointer. These used to hand back a pointer into a shared static
@@ -80,6 +113,7 @@ struct Bindings {
 // "www" — the movement row in the controls panel read "WWWW".
 std::string keyName(int key);
 std::string padButtonName(int button);
+std::string gcButtonName(int button);
 const char* actionName(Button button);
 const char* moveName(Bindings::Move direction);
 
@@ -111,10 +145,21 @@ public:
     Bindings& bindings() { return bindings_; }
     const Bindings& bindings() const { return bindings_; }
 
+    // Reads the GameCube adapter, if one is plugged in. Called from refresh(),
+    // which is already the once-a-second hot-plug scan, so an adapter appearing is
+    // picked up the same way a USB pad is.
+    const GcAdapter& gcAdapter() const { return gc_; }
+
 private:
     InputFrame readDevice(int deviceId) const;
     Vec2 processStick(Vec2 raw) const;
 
+    GcAdapter gc_;
+    double nextGcOpenAttempt_ = 0.0;
+
+    // A press, not a hold: the adapter reports level state, so the edge has to be
+    // found here or holding A would join a slot every frame.
+    mutable std::array<bool, kGcPorts> gcJoinHeld_{};
     Bindings bindings_;
     std::vector<DeviceInfo> devices_;
     std::vector<DeviceAssignment> assignments_;
