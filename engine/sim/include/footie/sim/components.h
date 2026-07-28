@@ -165,6 +165,13 @@ struct CChaseBrain {
 // Present only on characters a local human currently controls.
 struct CHumanControlled {
     std::int8_t slot = kNoHumanSlot;
+
+    // True while the AI is playing this slot because its player is gone
+    // (DESIGN.md 3.7). The component stays rather than being removed, which is what
+    // makes the player's return possible: whoever comes back gets the same
+    // character, and every peer reaches that conclusion the same way — by reading
+    // simulation state — rather than by re-deriving "whose character was that".
+    bool aiDriven = false;
 };
 
 // Kinematic character controller (DESIGN.md 4.2). Characters are never dynamic

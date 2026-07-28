@@ -17,6 +17,7 @@ void RollbackDriver::attach(Simulation& sim, const RollbackConfig& config) {
 
     for (InputRing& ring : inputs_) ring.reset();
     aiFrom_.fill(std::numeric_limits<Tick>::max());
+    humanFrom_.fill(std::numeric_limits<Tick>::max());
     history_.assign(static_cast<std::size_t>(std::max(2, config.historyTicks)), Snapshot{});
     dirty_ = false;
     dirtyFrom_ = 0;
@@ -44,8 +45,27 @@ void RollbackDriver::submitLocal(int slot, const InputFrame& frame) {
 
 void RollbackDriver::scheduleAiTakeover(int slot, Tick at) {
     if (!sim_ || slot < 0 || slot >= kMaxHumanSlots) return;
-    if (aiFrom_[static_cast<std::size_t>(slot)] <= at) return;   // already gone, earlier
-    aiFrom_[static_cast<std::size_t>(slot)] = at;
+    // Already AI-played at that tick? Then there is nothing to schedule. Comparing
+    // against the takeover alone was wrong once a slot could be handed back: a
+    // player who left, returned, and left again was refused a second takeover
+    // because the *first* one was still on the books, and the match sat stalling for
+    // input from somebody who had gone.
+    const auto index = static_cast<std::size_t>(slot);
+    if (aiFrom_[index] <= at && humanFrom_[index] > at) return;
+    aiFrom_[index] = at;
+    humanFrom_[index] = std::numeric_limits<Tick>::max();
+
+    // Fill the ring from the takeover tick to now, immediately.
+    //
+    // Leaving it to applyInputsFor — which supplies the empty frame for whichever
+    // tick is being simulated — is a deadlock waiting to happen: confirmation cannot
+    // pass a tick with no frame, the driver cannot simulate more than the window
+    // past its confirmed tick, and so the one tick that needed filling never gets
+    // simulated and never gets filled. Both peers then sit still for the rest of the
+    // match, each of them stalled on input for a player who left.
+    for (Tick tick = at; tick <= sim_->currentTick(); ++tick) {
+        inputs_[static_cast<std::size_t>(slot)].submit(tick, InputFrame{});
+    }
 
     logInfo("net: slot {} is played by the AI from tick {}", slot, at);
 
@@ -78,12 +98,70 @@ InputFrame RollbackDriver::inputFor(int slot, Tick tick) const {
     return inputs_[static_cast<std::size_t>(slot)].at(tick);
 }
 
+void RollbackDriver::scheduleHumanResume(int slot, Tick at) {
+    if (!sim_ || slot < 0 || slot >= kMaxHumanSlots) return;
+    if (at <= aiFrom_[static_cast<std::size_t>(slot)]) return;   // nothing to resume from
+    humanFrom_[static_cast<std::size_t>(slot)] = at;
+
+    logInfo("net: slot {} is played by its own player again from tick {}", slot, at);
+
+    if (at < sim_->currentTick() && (!dirty_ || at < dirtyFrom_)) {
+        dirty_ = true;
+        dirtyFrom_ = at;
+    }
+}
+
+Tick RollbackDriver::humanResumeTick(int slot) const {
+    if (slot < 0 || slot >= kMaxHumanSlots) return std::numeric_limits<Tick>::max();
+    return humanFrom_[static_cast<std::size_t>(slot)];
+}
+
+bool RollbackDriver::adoptSnapshot(const SimSnapshotState& state) {
+    if (!sim_) return false;
+    if (!restoreSimState(sim_->world(), state)) return false;
+
+    // The snapshot ring describes a timeline this peer never played, so it is
+    // dropped rather than kept: a correction that restored one of those would put
+    // the world somewhere it has never been.
+    for (Snapshot& snapshot : history_) snapshot.used = false;
+    dirty_ = false;
+    dirtyFrom_ = 0;
+
+    // Everything before this world's tick is settled by definition.
+    for (InputRing& ring : inputs_) ring.assumeConfirmedThrough(state.tick);
+    return true;
+}
+
+bool RollbackDriver::isSlotKnown(int slot, Tick tick) const {
+    if (slot < 0 || slot >= kMaxHumanSlots) return false;
+    return inputs_[static_cast<std::size_t>(slot)].isKnown(tick);
+}
+
+Tick RollbackDriver::firstMissing(int slot, Tick from) const {
+    if (slot < 0 || slot >= kMaxHumanSlots) return from;
+    const InputRing& ring = inputs_[static_cast<std::size_t>(slot)];
+    for (int i = 0; i < InputRing::kCapacity; ++i) {
+        if (!ring.isKnown(from + static_cast<Tick>(i))) return from + static_cast<Tick>(i);
+    }
+    return from + static_cast<Tick>(InputRing::kCapacity);
+}
+
 void RollbackDriver::applyTakeovers(Tick tick) {
     if (!sim_) return;
     for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
-        if (tick < aiFrom_[static_cast<std::size_t>(slot)]) continue;
+        const auto index = static_cast<std::size_t>(slot);
+        if (tick < aiFrom_[index]) continue;
+        if (tick >= humanFrom_[index]) {
+            resumeHumanSlot(sim_->world(), slot);
+            continue;
+        }
         releaseHumanSlot(sim_->world(), slot);
     }
+}
+
+void RollbackDriver::submitLocalAt(int slot, Tick at, const InputFrame& frame) {
+    if (!sim_ || slot < 0 || slot >= kMaxHumanSlots) return;
+    inputs_[static_cast<std::size_t>(slot)].submit(at, frame);
 }
 
 void RollbackDriver::submitRemote(int slot, Tick tick, const InputFrame& frame) {
@@ -93,7 +171,10 @@ void RollbackDriver::submitRemote(int slot, Tick tick, const InputFrame& frame) 
     // discarded. The takeover tick is agreed; what arrived after it is not, and one
     // peer acting on a straggling packet that another peer never received is
     // exactly the sort of thing that ends a match forty seconds later.
-    if (tick >= aiFrom_[static_cast<std::size_t>(slot)]) return;
+    if (tick >= aiFrom_[static_cast<std::size_t>(slot)] &&
+        tick < humanFrom_[static_cast<std::size_t>(slot)]) {
+        return;
+    }
 
     const bool contradicted = inputs_[static_cast<std::size_t>(slot)].submit(tick, frame);
     if (!contradicted) return;
@@ -159,7 +240,8 @@ void RollbackDriver::applyInputsFor(Tick tick) {
     if (!sim_) return;
     World& world = sim_->world();
     for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
-        if (tick >= aiFrom_[static_cast<std::size_t>(slot)]) {
+        const auto index = static_cast<std::size_t>(slot);
+        if (tick >= aiFrom_[index] && tick < humanFrom_[index]) {
             // Submitted rather than merely used: an empty frame that is *known*
             // advances confirmation, and without that the session would wait
             // forever on input from a peer that has gone.

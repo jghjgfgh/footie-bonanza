@@ -292,11 +292,17 @@ TEST_CASE("a disconnected player's characters are handed to the AI on an agreed 
     CHECK(session.host.sim->currentTick() > beforeTakeover + 200);
     CHECK(session.host.session.state() == SessionState::Playing);
 
-    bool stillHuman = false;
+    // The character is still tagged with the slot it belongs to, and marked as
+    // being played by the AI. Keeping the tag is what makes the player's return
+    // possible: they get their own character back rather than whichever one the
+    // engine would have guessed.
+    bool found = false;
     for (auto [entity, human] : session.host.sim->world().registry.view<CHumanControlled>().each()) {
-        if (human.slot == 1) stillHuman = true;
+        if (human.slot != 1) continue;
+        found = true;
+        CHECK(human.aiDriven);
     }
-    CHECK_FALSE(stillHuman);
+    CHECK(found);
 }
 
 TEST_CASE("a peer whose clock runs fast gives ticks back instead of sprinting") {
@@ -343,4 +349,167 @@ TEST_CASE("a peer whose clock runs fast gives ticks back instead of sprinting") 
     CHECK(hostStalls < 300);
     CHECK_FALSE(session.host.session.desync().detected);
     CHECK(session.host.session.state() == SessionState::Playing);
+}
+
+TEST_CASE("a player who drops out can rejoin the match in progress") {
+    // The cable-pull demo from the plan. The slot stalls, flips to AI, and when the
+    // player comes back they are handed their own character again in the same match
+    // — not a new one, and not a match that has been quietly running two versions of
+    // itself in the meantime.
+    LoopbackNetwork network;
+    network.setQuality(LinkQuality{/*latency=*/3, /*jitter=*/2, /*loss=*/0.0f});
+
+    Machine host;
+    Machine guest;
+    host.transport = &network.addEndpoint();
+    guest.transport = &network.addEndpoint();
+
+    REQUIRE(host.session.host(*host.transport, 7777, identityFor("host"), matchSettings(),
+                              configFor()));
+    REQUIRE(guest.session.join(*guest.transport, "127.0.0.1", 7777, identityFor("guest"),
+                               configFor()));
+    network.connect(0, 1);
+    for (int i = 0; i < 60 && guest.session.state() != SessionState::Lobby; ++i) {
+        host.session.pump();
+        guest.session.pump();
+        network.advance();
+    }
+    REQUIRE(guest.session.state() == SessionState::Lobby);
+
+    host.startMatch();
+    guest.startMatch();
+
+    const auto step = [&](Machine& a, Machine* b) {
+        a.session.pump();
+        if (b != nullptr) b->session.pump();
+        a.play(a.sim->currentTick());
+        if (b != nullptr) b->play(b->sim->currentTick());
+        network.advance();
+    };
+
+    for (int i = 0; i < 200; ++i) step(host, &guest);
+    REQUIRE(host.session.state() == SessionState::Playing);
+
+    // The guest's connection dies and the host carries the match alone.
+    guest.transport->disconnect(0);
+    for (int i = 0; i < 200; ++i) step(host, nullptr);
+
+    const Tick takeover = host.session.driver()->aiTakeoverTick(1);
+    REQUIRE(takeover < std::numeric_limits<Tick>::max());
+    const Tick tickWhileAway = host.sim->currentTick();
+    CHECK(tickWhileAway > 380);
+
+    // They come back: a fresh session object, as a relaunched client would be.
+    Machine returning;
+    returning.transport = &network.addEndpoint();
+    REQUIRE(returning.session.join(*returning.transport, "127.0.0.1", 7777,
+                                   identityFor("guest"), configFor()));
+    network.connect(0, 2);
+
+    for (int i = 0; i < 90 && returning.session.state() != SessionState::Lobby; ++i) {
+        host.session.pump();
+        returning.session.pump();
+        network.advance();
+    }
+    REQUIRE(returning.session.state() == SessionState::Lobby);
+
+    // They spawn the same match from the same seed — the wrong moment, which is
+    // what the world transfer is for.
+    returning.startMatch();
+    CHECK(returning.session.transfer() == TransferState::Receiving);
+
+    for (int i = 0; i < 600; ++i) step(host, &returning);
+
+    // They have the match: caught up, playing, and nowhere near the host's tick by
+    // accident — they were four hundred ticks behind when they arrived.
+    CHECK(returning.session.transfer() == TransferState::Idle);
+    CHECK(returning.session.state() == SessionState::Playing);
+    CHECK_FALSE(returning.session.desync().detected);
+    CHECK_FALSE(host.session.desync().detected);
+
+    const int gap = std::abs(static_cast<int>(host.sim->currentTick()) -
+                             static_cast<int>(returning.sim->currentTick()));
+    CAPTURE(host.sim->currentTick());
+    CAPTURE(returning.sim->currentTick());
+    CHECK(gap <= 12);
+
+    // And it is the *same* match: a state hash both peers agree on.
+    const Tick settled = std::min(host.sim->currentTick(), returning.sim->currentTick()) - 20;
+    std::uint64_t hostHash = 0;
+    std::uint64_t backHash = 0;
+    REQUIRE(host.session.driver()->snapshotHash(settled, hostHash));
+    REQUIRE(returning.session.driver()->snapshotHash(settled, backHash));
+    CHECK(hostHash == backHash);
+
+    // Their character is theirs again, on both machines.
+    const auto slotIsHuman = [](const Machine& machine) {
+        for (auto [entity, human] :
+             machine.sim->world().registry.view<CHumanControlled>().each()) {
+            if (human.slot == 1) return !human.aiDriven;
+        }
+        return false;
+    };
+    CHECK(slotIsHuman(host));
+    CHECK(slotIsHuman(returning));
+
+    // And if they leave again, the match carries on without them a second time.
+    // The first version of this could not: the takeover was refused because an
+    // older one was still on the books, and the host sat stalling for input from
+    // somebody who had gone.
+    const Tick beforeSecondExit = host.sim->currentTick();
+    returning.transport->disconnect(0);
+    for (int i = 0; i < 400; ++i) step(host, nullptr);
+
+    CAPTURE(beforeSecondExit);
+    CAPTURE(host.sim->currentTick());
+    CHECK(host.sim->currentTick() > beforeSecondExit + 250);
+    CHECK_FALSE(slotIsHuman(host));
+}
+
+TEST_CASE("a desync gets one repair attempt before the match is called off") {
+    // A divergence that rollback cannot explain, injected where rollback cannot undo
+    // it: one extra draw from a peer's random stream, then long enough that the
+    // moment is past the window and baked into every snapshot after it.
+    //
+    // The design gives this exactly one repair: the peer that noticed asks the
+    // arbiter for its world and adopts it. Copying state fixes a one-off divergence
+    // and cannot fix a systematic one, which is why the second time ends the match.
+    TwoPeerSession session(LinkQuality{/*latency=*/3, /*jitter=*/1, /*loss=*/0.0f});
+    session.bringUp();
+    session.host.startMatch();
+    session.guest.startMatch();
+
+    for (int i = 0; i < 100; ++i) {
+        session.host.session.pump();
+        session.guest.session.pump();
+        session.host.play(session.host.sim->currentTick());
+        session.guest.play(session.guest.sim->currentTick());
+        session.network.advance();
+    }
+
+    (void)session.guest.sim->world().rng.stream(RngStream::Ai).next();
+
+    for (int i = 0; i < 500; ++i) {
+        session.host.session.pump();
+        session.guest.session.pump();
+        session.host.play(session.host.sim->currentTick());
+        session.guest.play(session.guest.sim->currentTick());
+        session.network.advance();
+    }
+
+    // Somebody noticed and asked for a world rather than ending the session...
+    CHECK(session.guest.session.desync().resyncAttempts >= 1);
+    CHECK(session.guest.session.state() == SessionState::Playing);
+    CHECK(session.host.session.state() == SessionState::Playing);
+
+    // ...and they are playing the same match again.
+    CAPTURE(session.host.sim->currentTick());
+    CAPTURE(session.guest.sim->currentTick());
+    const Tick settled = std::min(session.host.sim->currentTick(),
+                                  session.guest.sim->currentTick()) - 20;
+    std::uint64_t hostHash = 0;
+    std::uint64_t guestHash = 0;
+    REQUIRE(session.host.session.driver()->snapshotHash(settled, hostHash));
+    REQUIRE(session.guest.session.driver()->snapshotHash(settled, guestHash));
+    CHECK(hostHash == guestHash);
 }

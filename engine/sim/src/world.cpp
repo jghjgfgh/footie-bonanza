@@ -93,6 +93,10 @@ std::uint64_t World::stateHash() const {
             h.value(in->frame.held);
             h.value(in->chargeHeldTicks);
         }
+        if (const auto* human = registry.try_get<CHumanControlled>(e)) {
+            h.value(human->slot);
+            h.value(human->aiDriven);
+        }
         if (const auto* life = registry.try_get<CLifetime>(e)) {
             h.value(life->despawnTick);
         }

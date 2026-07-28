@@ -9,6 +9,15 @@ void InputRing::reset() {
     anyKnown_ = false;
 }
 
+void InputRing::assumeConfirmedThrough(Tick tick) {
+    if (tick <= confirmed_) return;
+    confirmed_ = tick;
+    anyKnown_ = true;
+
+    // The ring itself is left alone: those ticks are behind the snapshot and will
+    // never be asked for again. Only the confirmation point moves.
+}
+
 bool InputRing::submit(Tick tick, const InputFrame& frame) {
     Slot& slot = slotFor(tick);
 

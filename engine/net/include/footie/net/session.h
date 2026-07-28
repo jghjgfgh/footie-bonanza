@@ -100,6 +100,15 @@ struct SessionConfig {
     int paceCooldownTicks = 30;
 
     int maxPeers = 3;
+
+    // How long a peer that has gone quiet may take to come back before its slot is
+    // given up for good. The design's ten seconds (DESIGN.md 3.7).
+    TickCount rejoinWindowTicks = 600;
+
+    // How many ticks a peer catching up after a transfer may run per frame. High
+    // enough to close a two-second gap in a couple of seconds, low enough that the
+    // frame it happens in is not a freeze.
+    int catchUpTicksPerFrame = 4;
 };
 
 struct SessionPeerView {
@@ -127,6 +136,20 @@ struct DesyncReport {
     std::uint64_t localHash = 0;
     std::uint64_t remoteHash = 0;
     int peerIndex = 0;
+
+    // A desync gets one chance to be repaired by taking the other peer's world
+    // (DESIGN.md 3.7). A second one ends the match: if the states diverge again
+    // after a resync, something is wrong that copying state cannot fix, and
+    // carrying on means two people playing two different matches.
+    int resyncAttempts = 0;
+};
+
+// What a peer is doing about a world it is receiving or has just received.
+enum class TransferState : std::uint8_t {
+    Idle,
+    Sending,
+    Receiving,
+    CatchingUp,
 };
 
 class Session {
@@ -172,6 +195,10 @@ public:
     int firstSlot() const;
     int localPlayers() const;
     const SessionMatch& match() const;
+
+    // True while this peer is receiving or replaying somebody else's world. The
+    // caller should keep drawing but expect the tick to jump.
+    TransferState transfer() const;
 
     std::vector<SessionPeerView> peers() const;
     const DesyncReport& desync() const;

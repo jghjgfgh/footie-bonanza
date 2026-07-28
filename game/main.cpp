@@ -63,6 +63,10 @@ struct Options {
     // count is the wrong unit for "wait for another machine to connect": the lobby
     // draws almost nothing and burns thousands of frames a second doing it.
     double exitAfterSeconds = 0.0;
+
+    // A line a second about the session. Off by default because it is noise during
+    // a normal game and indispensable the moment somebody reports "it froze".
+    bool netDebug = false;
 };
 
 Options parseArgs(int argc, char** argv) {
@@ -87,6 +91,8 @@ Options parseArgs(int argc, char** argv) {
             opts.port = std::atoi(argv[++i]);
         } else if (arg == "--seconds" && i + 1 < argc) {
             opts.exitAfterSeconds = std::atof(argv[++i]);
+        } else if (arg == "--net-debug") {
+            opts.netDebug = true;
         } else if (arg == "--screenshot-at" && i + 1 < argc) {
             opts.screenshotAtSeconds = std::atof(argv[++i]);
         } else if (arg == "--help" || arg == "-h") {
@@ -99,7 +105,8 @@ Options parseArgs(int argc, char** argv) {
                 "  --join ADDRESS        join an online match\n"
                 "  --port N              which port to use (default 7777)\n"
                 "  --seconds N           run N seconds then exit\n"
-                "  --screenshot-at N     capture N seconds in, rather than at a frame\n");
+                "  --screenshot-at N     capture N seconds in, rather than at a frame\n"
+                "  --net-debug           log the online session's state once a second\n");
             std::exit(0);
         }
     }
@@ -557,6 +564,25 @@ int main(int argc, char** argv) {
                 // up on every healthy session.
                 if (outcome == fb::TickOutcome::Stalled) netStalling = true;
                 if (outcome != fb::TickOutcome::Advanced) break;
+            }
+
+            // A line a second while online, so a session that goes wrong in the
+            // field leaves something to read afterwards. The numbers are the ones
+            // that explain a stall: where we are, what we are waiting for, and how
+            // the two clocks compare.
+            static double nextNetLog = 0.0;
+            if (opts.netDebug && now >= nextNetLog) {
+                nextNetLog = now + 1.0;
+                const fb::RollbackDriver* d = session->driver();
+                fb::logInfo("net: tick {} confirmed {} gap0 {} gap1 {} stalls {} "
+                            "advantage {} transfer {}",
+                            d != nullptr ? d->currentTick() : 0,
+                            d != nullptr ? d->confirmedTick() : 0,
+                            d != nullptr ? d->firstMissing(0, d->confirmedTick()) : 0,
+                            d != nullptr ? d->firstMissing(1, d->confirmedTick()) : 0,
+                            d != nullptr ? d->stats().stalls : 0,
+                            session->clock().frameAdvantage,
+                            static_cast<int>(session->transfer()));
             }
 
             const std::vector<fb::SessionPeerView> peers = session->peers();

@@ -34,7 +34,7 @@ namespace fb {
 // Bumped whenever the meaning of any message changes. Peers that disagree here
 // cannot even parse each other's rejection, so it is the first field of the first
 // message and never moves.
-inline constexpr std::uint16_t kProtocolVersion = 3;
+inline constexpr std::uint16_t kProtocolVersion = 4;
 
 inline constexpr int kMaxInputFramesPerPacket = 8;
 inline constexpr std::size_t kMaxDisplayName = 31;
@@ -48,7 +48,14 @@ enum class MessageType : std::uint8_t {
     Inputs,
     StateHash,
     Control,
+    Snapshot,
 };
+
+// A snapshot is a few kilobytes and a datagram is not, so it travels in pieces on
+// the reliable channel, which delivers them in order and without loss. Sized to sit
+// under the message limit with room for the header.
+inline constexpr std::size_t kSnapshotChunkBytes = 1024;
+inline constexpr std::uint32_t kMaxSnapshotBytes = 512 * 1024;
 
 enum class Platform : std::uint8_t { Unknown = 0, Windows, Linux, MacOS };
 
@@ -68,8 +75,17 @@ enum class ControlKind : std::uint8_t {
     // stay exact.
     AiTakeover = 1,
 
-    // The slot's peer is back and wants the state to catch up from.
+    // The slot's peer is back and wants a world to catch up from. Sent by the
+    // returning peer; answered with a snapshot.
     RejoinRequest,
+
+    // The returning peer has the world and has caught up. The arbiter answers with
+    // HumanResume, naming the tick everyone hands the slot back on.
+    RejoinReady,
+    HumanResume,
+
+    // Our state hash disagreed with somebody's and we would like theirs, once.
+    ResyncRequest,
 
     // Pause is a vote that takes effect at an agreed tick, not a local freeze:
     // there is no such thing as pausing someone else's simulation.
@@ -148,6 +164,18 @@ struct StateHashMessage {
     std::uint64_t hash = 0;
 };
 
+// One piece of a world in flight. The reliable channel keeps them in order, so
+// reassembly is an append rather than a jigsaw — but the index is still checked,
+// because a peer that sends nonsense should be dropped rather than trusted.
+struct SnapshotMessage {
+    std::uint32_t transferId = 0;
+    Tick tick = 0;                    // the tick the world was taken at
+    std::uint16_t chunkIndex = 0;
+    std::uint16_t chunkCount = 0;
+    std::uint32_t totalBytes = 0;
+    std::vector<std::uint8_t> chunk;
+};
+
 struct ControlMessage {
     ControlKind kind = ControlKind::Bye;
     Tick tick = 0;                    // the tick it takes effect on
@@ -166,6 +194,7 @@ void encodeReject(const RejectMessage& message, std::vector<std::uint8_t>& out);
 void encodeInputs(const InputsMessage& message, std::vector<std::uint8_t>& out);
 void encodeStateHash(const StateHashMessage& message, std::vector<std::uint8_t>& out);
 void encodeControl(const ControlMessage& message, std::vector<std::uint8_t>& out);
+void encodeSnapshot(const SnapshotMessage& message, std::vector<std::uint8_t>& out);
 
 // Reads the leading type byte without consuming the message. False for an empty
 // buffer or a type this build has never heard of.
@@ -177,6 +206,7 @@ bool decodeReject(std::span<const std::uint8_t> bytes, RejectMessage& out);
 bool decodeInputs(std::span<const std::uint8_t> bytes, InputsMessage& out);
 bool decodeStateHash(std::span<const std::uint8_t> bytes, StateHashMessage& out);
 bool decodeControl(std::span<const std::uint8_t> bytes, ControlMessage& out);
+bool decodeSnapshot(std::span<const std::uint8_t> bytes, SnapshotMessage& out);
 
 // The platform this build was compiled for, for the parity handshake.
 Platform currentPlatform();

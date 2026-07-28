@@ -39,4 +39,7 @@ void sysSnapshot(World& w);          // 16 publish the render snapshot
 // moment a socket closes, and a rollback across that tick re-applies it.
 void releaseHumanSlot(World& w, int slot);
 
+// Gives it back, at the tick everyone agreed the player returns (DESIGN.md 3.7).
+void resumeHumanSlot(World& w, int slot);
+
 }  // namespace fb

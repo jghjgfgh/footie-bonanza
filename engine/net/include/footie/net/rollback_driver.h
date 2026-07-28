@@ -68,6 +68,13 @@ public:
     // before the remote peer needs it.
     void submitLocal(int slot, const InputFrame& frame);
 
+    // The same, for a tick this peer has not reached yet. A peer waiting for a world
+    // to be transferred is frozen but its player is not, and the rest of the session
+    // needs those frames to keep moving — without them everyone stalls waiting for
+    // input from the one machine that has stopped producing any, which is a deadlock
+    // that resolves itself only by the match ending.
+    void submitLocalAt(int slot, Tick at, const InputFrame& frame);
+
     // Input from a remote peer, for the tick they pressed it on. Late is normal;
     // out of order is normal; duplicated is normal, because the transport sends the
     // last eight frames in every packet.
@@ -93,6 +100,18 @@ public:
     void scheduleAiTakeover(int slot, Tick at);
     Tick aiTakeoverTick(int slot) const;
 
+    // And the way back, once the player has reconnected and caught up. Also agreed
+    // on the control channel, also applied inside the tick loop, so a rollback
+    // across the moment somebody rejoined replays it identically.
+    void scheduleHumanResume(int slot, Tick at);
+    Tick humanResumeTick(int slot) const;
+
+    // Adopts a world someone else sent us — a rejoin, or a resync after a desync —
+    // and continues from the tick it was taken at. The input rings are kept: they
+    // hold the frames that arrived while the snapshot was in flight, which is
+    // exactly what the catch-up needs.
+    bool adoptSnapshot(const SimSnapshotState& state);
+
     // The most recent tick this peer has real input for on a slot, searching back no
     // further than the ring holds. The session uses it to answer "how long has this
     // player been silent" and to pick the tick the AI takes over on.
@@ -103,6 +122,13 @@ public:
     // same inputs and different states means the simulation is not deterministic,
     // different inputs means the driver was fed the wrong frame.
     InputFrame inputFor(int slot, Tick tick) const;
+    bool isSlotKnown(int slot, Tick tick) const;
+
+    // The first tick at or after `from` this peer has no input for. What a stalled
+    // session is always actually waiting on, and far more use than the newest tick
+    // known — a slot can hold a frame for a much later tick and still be missing the
+    // one that matters.
+    Tick firstMissing(int slot, Tick from) const;
 
     Tick currentTick() const { return sim_ ? sim_->currentTick() : 0; }
 
@@ -156,6 +182,12 @@ private:
     // When each slot stops being a player. Past the end of a match by default, so
     // the common case is one comparison against a number that is never reached.
     std::array<Tick, kMaxHumanSlots> aiFrom_{};
+
+    // When a slot goes back to its player. A slot is AI-played on tick t when
+    // aiFrom_ <= t < humanFrom_, which reads oddly but is what lets both
+    // transitions be part of the simulation instead of the netcode's private
+    // bookkeeping.
+    std::array<Tick, kMaxHumanSlots> humanFrom_{};
     std::vector<Snapshot> history_;
 
     // The earliest tick known to be wrong. Set when a remote frame contradicts a

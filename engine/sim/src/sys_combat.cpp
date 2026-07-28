@@ -21,6 +21,14 @@
 namespace fb {
 namespace {
 
+// Human-controlled *and* actually being played by a human: a slot handed to the AI
+// after a disconnect should be treated as any other AI character.
+bool isPlayerControlled(const World& w, entt::entity entity) {
+    const auto* human = w.registry.try_get<CHumanControlled>(entity);
+    return human != nullptr && !human->aiDriven;
+}
+
+
 Vec3 facingOf(const CCharController& controller) {
     return Vec3{detSin(controller.yaw), 0.0f, detCos(controller.yaw)};
 }
@@ -302,7 +310,7 @@ void sysCombat(World& w) {
                 // or a Super Strike still cannot be rehearsed. Humans are never
                 // gated — difficulty describes opponents, not the controls.
                 if (!w.difficulty().allowSprintSteal &&
-                    !w.registry.all_of<CHumanControlled>(entity)) {
+                    !isPlayerControlled(w, entity)) {
                     continue;
                 }
                 if (w.registry.all_of<CStun>(entity) || w.registry.all_of<CHitstop>(entity)) continue;

@@ -209,11 +209,22 @@ void sysPlayerSwitching(World& w) {
 void releaseHumanSlot(World& w, int slot) {
     // Idempotent on purpose. The netcode applies this on every tick from the agreed
     // one onward rather than once, so that a rollback across the takeover cannot
-    // leave a departed player's character controlled by nobody — and so that player
-    // switching cannot quietly hand the slot back to a peer that has gone.
+    // leave a departed player's character controlled by nobody.
+    //
+    // The component stays and is only marked: removing it threw away the one record
+    // of which character belonged to that slot, so there was nothing to give back
+    // when the player reconnected.
     for (auto [entity, human] : w.registry.view<CHumanControlled>().each()) {
         if (human.slot != static_cast<std::int8_t>(slot)) continue;
-        w.registry.remove<CHumanControlled>(entity);
+        human.aiDriven = true;
+        break;
+    }
+}
+
+void resumeHumanSlot(World& w, int slot) {
+    for (auto [entity, human] : w.registry.view<CHumanControlled>().each()) {
+        if (human.slot != static_cast<std::int8_t>(slot)) continue;
+        human.aiDriven = false;
         break;
     }
 }

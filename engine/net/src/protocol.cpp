@@ -29,6 +29,9 @@ struct Writer {
         std::memcpy(&bits, &v, sizeof(bits));
         u32(bits);
     }
+    void write(const std::vector<std::uint8_t>& bytes) {
+        out.insert(out.end(), bytes.begin(), bytes.end());
+    }
     void text(const std::string& s, std::size_t limit) {
         const std::size_t n = s.size() < limit ? s.size() : limit;
         u8(static_cast<std::uint8_t>(n));
@@ -80,6 +83,12 @@ struct Reader {
         float v = 0.0f;
         std::memcpy(&v, &bits, sizeof(v));
         return v;
+    }
+    bool read(std::uint8_t* into, std::size_t n) {
+        if (!take(n)) return false;
+        std::memcpy(into, in.data() + offset, n);
+        offset += n;
+        return true;
     }
     std::string text(std::size_t limit) {
         const std::size_t n = u8();
@@ -275,10 +284,46 @@ bool decodeControl(std::span<const std::uint8_t> bytes, ControlMessage& out) {
     return true;
 }
 
+void encodeSnapshot(const SnapshotMessage& message, std::vector<std::uint8_t>& out) {
+    begin(out, MessageType::Snapshot);
+    Writer w{out};
+    w.u32(message.transferId);
+    w.u32(static_cast<std::uint32_t>(message.tick));
+    w.u16(message.chunkIndex);
+    w.u16(message.chunkCount);
+    w.u32(message.totalBytes);
+    w.u32(static_cast<std::uint32_t>(message.chunk.size()));
+    w.write(message.chunk);
+}
+
+bool decodeSnapshot(std::span<const std::uint8_t> bytes, SnapshotMessage& out) {
+    Reader r{bytes};
+    if (!expect(r, MessageType::Snapshot)) return false;
+    SnapshotMessage m;
+    m.transferId = r.u32();
+    m.tick = static_cast<Tick>(r.u32());
+    m.chunkIndex = r.u16();
+    m.chunkCount = r.u16();
+    m.totalBytes = r.u32();
+
+    const std::uint32_t size = r.u32();
+    // Every one of these is a number a stranger sent, so they are checked against
+    // each other and against the buffer before a byte is reserved.
+    if (r.failed || size > kSnapshotChunkBytes || m.totalBytes > kMaxSnapshotBytes ||
+        m.chunkCount == 0 || m.chunkIndex >= m.chunkCount) {
+        return false;
+    }
+    m.chunk.resize(size);
+    if (size > 0 && !r.read(m.chunk.data(), size)) return false;
+    if (r.failed) return false;
+    out = std::move(m);
+    return true;
+}
+
 bool peekMessageType(std::span<const std::uint8_t> bytes, MessageType& out) {
     if (bytes.empty()) return false;
     const auto type = static_cast<MessageType>(bytes[0]);
-    if (type < MessageType::Hello || type > MessageType::Control) return false;
+    if (type < MessageType::Hello || type > MessageType::Snapshot) return false;
     out = type;
     return true;
 }

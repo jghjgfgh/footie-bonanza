@@ -341,7 +341,12 @@ void sysAI(World& w) {
          w.registry.view<CAIBrain, CTeam, CTransform, CPlayerInput>().each()) {
         // Keepers have their own brain, and a human has taken this character over.
         if (w.registry.all_of<CKeeper>(entity)) continue;
-        if (w.registry.all_of<CHumanControlled>(entity)) continue;
+        // A slot whose player has gone is the AI's to play, so the component alone
+        // is not the test any more.
+        if (const auto* human = w.registry.try_get<CHumanControlled>(entity);
+            human != nullptr && !human->aiDriven) {
+            continue;
+        }
         if (w.registry.all_of<CHitstop>(entity) || w.registry.all_of<CStun>(entity)) continue;
 
         const EntityId selfId = World::toId(entity);

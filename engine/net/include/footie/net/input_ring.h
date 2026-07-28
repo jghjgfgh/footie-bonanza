@@ -56,6 +56,15 @@ public:
     // back snapshots must be kept.
     Tick confirmedTick() const { return confirmed_; }
 
+    // Declares every tick before `tick` settled, without having the frames.
+    //
+    // For a peer that has just been handed somebody else's world: everything before
+    // the snapshot's tick is baked into it and can never be re-simulated, so the
+    // absence of those frames must not hold confirmation at zero. Without this a
+    // rejoining peer adopts a world at tick 406, decides it is 406 ticks ahead of
+    // what it has confirmed, and stalls forever on input from before it arrived.
+    void assumeConfirmedThrough(Tick tick);
+
     void reset();
 
 private:

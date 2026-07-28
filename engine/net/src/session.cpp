@@ -37,6 +37,13 @@ struct Session::Impl {
         Tick lastHeardTick = 0;      // the tick they said they were on
         int reportedAdvantage = 0;   // how far ahead of us they think they are
         bool heardTick = false;
+
+        // Frames — not ticks — since anything arrived from them. It has to be
+        // frames: a peer waiting on missing input does not advance its tick, so a
+        // tick-based timeout can never elapse. The match stalled indefinitely
+        // waiting for a player who had gone, because the clock it was waiting on
+        // had stopped for the same reason.
+        int quietFrames = 0;
         bool takenOver = false;
     };
 
@@ -69,6 +76,224 @@ struct Session::Impl {
     Tick lastHashSent = 0;
     int localAdvantage = 0;      // what we last told the other peers about our clock
     int paceCooldown = 0;        // frames left before another correction is allowed
+    Tick rejoinFromTick = 0;     // non-zero when the Welcome was for a running match
+
+    // --- world transfer (rejoin and resync) ----------------------------------
+    TransferState transferState = TransferState::Idle;
+    std::uint32_t nextTransferId = 1;
+
+    // What we are receiving: the pieces so far, and what they claim to be.
+    std::uint32_t incomingId = 0;
+    Tick incomingTick = 0;
+    std::uint32_t incomingExpected = 0;
+    std::uint16_t incomingNextChunk = 0;
+    std::vector<std::uint8_t> incoming;
+
+    // After adopting a world we are behind the rest of the session and run extra
+    // ticks per frame until level.
+    Tick catchUpTarget = 0;
+    bool awaitingResume = false;
+
+    // Whether waiting for a world means standing still.
+    //
+    // A rejoining peer has no usable world, so it must stop — and it can, because
+    // its slots are being played by the AI and nobody is waiting on its input. A
+    // peer resyncing mid-match is in the opposite position: its world is wrong but
+    // its *input* is still needed by everyone else, and freezing it punched a hole
+    // in that stream that stalled the whole session permanently, both sides waiting
+    // for frames the other was no longer producing.
+    bool transferFreezes = false;
+
+    // Hash comparisons are suspended until this tick while a repair is under way.
+    //
+    // Both peers notice the same divergence, and the one being copied goes on
+    // receiving hashes from the other's old world for as long as the transfer and
+    // catch-up take. Counting those as fresh disagreements meant the arbiter used up
+    // the single retry on the divergence that was already being fixed, and ended the
+    // match while the repair was still in the post.
+    Tick hashQuietUntil = 0;
+
+    void quietenHashChecks() {
+        hashQuietUntil = driver.currentTick() + 180;   // three seconds
+    }
+
+    // Slots this peer owns that are currently being played by the AI because we
+    // were away. Cleared when the arbiter names the tick we get them back.
+    bool ownSlotsAreAi = false;
+
+    void sendWorld(PeerHandle to) {
+        if (sim == nullptr) return;
+
+        SimSnapshotState state;
+        saveSimState(sim->world(), state);
+
+        // The frames the receiver will need to play the very first tick of the
+        // world it is about to be given, sent reliably and first.
+        //
+        // Without them it restores at, say, tick 371 and then cannot move: the live
+        // input packets carry only the last eight frames, the sender has long since
+        // moved past 371, and no redundant copy of that tick will ever be sent
+        // again. Both peers then sit eight ticks apart forever, each waiting for
+        // input the other is no longer producing — which is precisely what happened,
+        // and which looks from the outside exactly like a bad connection.
+        for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
+            InputsMessage catchUp;
+            catchUp.slot = static_cast<std::uint8_t>(slot);
+            catchUp.baseTick = state.tick;
+            catchUp.senderTick = driver.currentTick();
+            for (Tick tick = state.tick;
+                 tick < state.tick + static_cast<Tick>(kRedundancy) &&
+                 driver.isSlotKnown(slot, tick);
+                 ++tick) {
+                catchUp.frames.push_back(driver.inputFor(slot, tick));
+            }
+            if (catchUp.frames.empty()) continue;
+            encodeInputs(catchUp, scratch);
+            transport->send(to, scratch, Channel::Control);
+            logInfo("net: sent {} catch-up frames for slot {} from tick {}",
+                    catchUp.frames.size(), slot, catchUp.baseTick);
+        }
+
+        const std::uint32_t id = nextTransferId++;
+        const auto total = static_cast<std::uint32_t>(state.bytes.size());
+        const auto chunks = static_cast<std::uint16_t>(
+            (state.bytes.size() + kSnapshotChunkBytes - 1) / kSnapshotChunkBytes);
+
+        for (std::uint16_t index = 0; index < chunks; ++index) {
+            const std::size_t begin = static_cast<std::size_t>(index) * kSnapshotChunkBytes;
+            const std::size_t size = std::min(kSnapshotChunkBytes, state.bytes.size() - begin);
+
+            SnapshotMessage message;
+            message.transferId = id;
+            message.tick = state.tick;
+            message.chunkIndex = index;
+            message.chunkCount = chunks;
+            message.totalBytes = total;
+            message.chunk.assign(state.bytes.begin() + static_cast<std::ptrdiff_t>(begin),
+                                 state.bytes.begin() + static_cast<std::ptrdiff_t>(begin + size));
+            encodeSnapshot(message, scratch);
+            transport->send(to, scratch, Channel::Control);
+        }
+        logInfo("net: sent a {}-byte world in {} pieces at tick {}", total, chunks, state.tick);
+    }
+
+    void onSnapshot(const SnapshotMessage& message) {
+        if (sim == nullptr) return;
+
+        if (message.chunkIndex == 0) {
+            incomingId = message.transferId;
+            incomingTick = message.tick;
+            incomingExpected = message.totalBytes;
+            incomingNextChunk = 0;
+            incoming.clear();
+            incoming.reserve(message.totalBytes);
+            transferState = TransferState::Receiving;
+        } else if (message.transferId != incomingId ||
+                   message.chunkIndex != incomingNextChunk) {
+            // Out of order or from a transfer we are not following. The channel is
+            // ordered, so this means a peer is confused or hostile; drop the lot
+            // rather than assembling a world out of parts of two.
+            logError("net: discarding a snapshot chunk that does not fit");
+            incoming.clear();
+            transferState = TransferState::Idle;
+            return;
+        }
+
+        incoming.insert(incoming.end(), message.chunk.begin(), message.chunk.end());
+        ++incomingNextChunk;
+        if (incomingNextChunk < message.chunkCount) return;
+
+        if (incoming.size() != incomingExpected) {
+            logError("net: a transferred world is {} bytes, not the {} promised",
+                     incoming.size(), incomingExpected);
+            incoming.clear();
+            transferState = TransferState::Idle;
+            return;
+        }
+
+        SimSnapshotState state;
+        state.tick = incomingTick;
+        state.bytes = std::move(incoming);
+        incoming.clear();
+
+        // Where to catch up to, measured before adopting: a resync jumps *backwards*
+        // to a tick the session has already passed, and after the adoption the
+        // driver's own clock is no longer evidence of where the match is.
+        const Tick before = std::max(driver.currentTick(), catchUpTargetTick());
+
+        if (!driver.adoptSnapshot(state)) {
+            fail("the world another peer sent could not be restored");
+            return;
+        }
+
+        // Everything after the snapshot's tick has to be replayed from the inputs
+        // that arrived while it was in flight, which the rings have been collecting
+        // all along.
+        catchUpTarget = std::max(before, catchUpTargetTick());
+        transferState = TransferState::CatchingUp;
+        logInfo("net: adopted a world at tick {}, catching up to {}", state.tick, catchUpTarget);
+    }
+
+    void sendLocalInput(std::span<const InputFrame> localFrames, Tick applyAt, bool frozen) {
+        for (int i = 0; i < identity.localPlayers && i < static_cast<int>(localFrames.size());
+             ++i) {
+            const int slot = selfFirstSlot + i;
+            if (slot >= kMaxHumanSlots) break;
+
+            // The edge masks are cleared before anything else sees the frame. The
+            // simulation derives them from the previous tick's held mask, so sending
+            // them would send something the receiver recomputes — and if the local
+            // copy kept them while the transmitted copy did not, the driver would
+            // read its own correct prediction as a contradiction and roll back for
+            // nothing.
+            InputFrame frame = localFrames[static_cast<std::size_t>(i)];
+            frame.pressed = 0;
+            frame.released = 0;
+
+            if (frozen) {
+                driver.submitLocalAt(slot, applyAt, frame);
+            } else {
+                driver.submitLocal(slot, frame);
+            }
+
+            // The redundant window has to stay *consecutive*, because the packet
+            // sends one base tick and the receiver counts forward from it. A stalled
+            // peer submits the same tick again next frame, and appending that blindly
+            // put a duplicate in the middle of the window — after which every frame
+            // past it landed on the wrong tick at the far end. It desynced a match in
+            // under a minute and looked exactly like a rollback bug.
+            auto& past = history[static_cast<std::size_t>(slot)];
+            if (!past.empty() && past.back().first == applyAt) {
+                past.back().second = frame;
+            } else if (!past.empty() && applyAt != past.back().first + 1) {
+                // A jump — the session moved on while we were frozen. Start the
+                // window again rather than sending a run of frames with a hole in it.
+                past.clear();
+                past.emplace_back(applyAt, frame);
+            } else {
+                past.emplace_back(applyAt, frame);
+            }
+            if (past.size() > static_cast<std::size_t>(kRedundancy)) past.erase(past.begin());
+
+            InputsMessage message;
+            message.slot = static_cast<std::uint8_t>(slot);
+            message.senderTick = driver.currentTick();
+            message.senderAdvantage = static_cast<std::int16_t>(localAdvantage);
+            message.baseTick = past.front().first;
+            for (const auto& [tick, value] : past) message.frames.push_back(value);
+            encodeInputs(message, scratch);
+            broadcast(Channel::Input);
+        }
+    }
+
+    // The furthest any peer has told us it has reached; where catching up aims.
+    Tick catchUpTargetTick() const {
+        Tick target = driver.currentTick();
+        for (const Peer& peer : peers) {
+            if (peer.connected && peer.heardTick) target = std::max(target, peer.lastHeardTick);
+        }
+        return target;
+    }
 
     // The hash of the world as it was before anybody had played a tick, and any
     // peer's copy of it that arrived before we had spawned ours.
@@ -180,12 +405,83 @@ struct Session::Impl {
             return;
         }
         if (state == SessionState::Playing) {
-            reject.reason = RejectReason::AlreadyStarted;
-            reject.detail = "join before kickoff, or wait for the next match";
-            encodeReject(reject, scratch);
-            send(peer.handle, Channel::Control);
-            transport->disconnect(peer.handle);
-            peer.connected = false;
+            // Somebody returning inside the rejoin window keeps the slots they had
+            // and the AI has been holding. Matched by the slots being AI-played
+            // rather than by any notion of identity — a returning player arrives on
+            // a fresh connection and there is nothing else to recognise them by,
+            // and the worst case is that a stranger takes an abandoned slot in a
+            // game they had to be told the address of.
+            // The returning connection may land on the *same* entry it left from:
+            // the transport frees a peer slot on disconnect and hands the number
+            // straight back out, so pump() finds the old entry and marks it
+            // connected again rather than making a new one. Looking only at *other*
+            // entries therefore found nothing, refused the rejoin, and dropped the
+            // player who had just come back — silently, because this refusal did not
+            // log either.
+            Peer* returning = nullptr;
+            if (peer.takenOver) {
+                returning = &peer;
+            } else {
+                for (Peer& other : peers) {
+                    if (&other != &peer && !other.connected && other.takenOver) {
+                        returning = &other;
+                        break;
+                    }
+                }
+            }
+            if (returning == nullptr) {
+                reject.reason = RejectReason::AlreadyStarted;
+                reject.detail = "join before kickoff, or wait for the next match";
+                encodeReject(reject, scratch);
+                send(peer.handle, Channel::Control);
+                logInfo("net: refused {} — {}", hello.displayName, describeReject(reject));
+                transport->disconnect(peer.handle);
+                peer.connected = false;
+                return;
+            }
+
+            if (returning != &peer) {
+                // Came back on a different connection: move the slots across and
+                // retire the placeholder pump() made for it.
+                returning->handle = peer.handle;
+                peer.connected = false;
+                peer.localPlayers = 0;
+            }
+            returning->connected = true;
+            returning->ready = true;
+            returning->name = hello.displayName;
+
+            WelcomeMessage back;
+            back.peerIndex = static_cast<std::uint8_t>(returning->index);
+            back.firstSlot = static_cast<std::uint8_t>(returning->firstSlot);
+            back.localPlayers = static_cast<std::uint8_t>(returning->localPlayers);
+            back.seed = match.seed;
+            back.aiDifficulty = static_cast<std::uint8_t>(match.aiDifficulty);
+            back.halfLengthTicks = static_cast<std::uint32_t>(match.halfLengthTicks);
+            back.squads[0] = match.squads[0];
+            back.squads[1] = match.squads[1];
+            back.arena = match.arena;
+            back.startTick = static_cast<std::uint32_t>(driver.currentTick());
+            encodeWelcome(back, scratch);
+            send(returning->handle, Channel::Control);
+
+            // Tell them their own slots have been AI-played since a particular tick.
+            // Their driver has to agree about that or it will apply the input they
+            // are about to start sending to ticks everyone else played without it.
+            // Reliable and ordered, so it lands before the world does.
+            for (int slot = returning->firstSlot;
+                 slot < returning->firstSlot + returning->localPlayers; ++slot) {
+                ControlMessage takeover;
+                takeover.kind = ControlKind::AiTakeover;
+                takeover.tick = driver.aiTakeoverTick(slot);
+                takeover.slot = static_cast<std::uint8_t>(slot);
+                if (takeover.tick == std::numeric_limits<Tick>::max()) continue;
+                encodeControl(takeover, scratch);
+                send(returning->handle, Channel::Control);
+            }
+
+            logInfo("net: {} is back, on slot {} — sending them the match",
+                    returning->name, returning->firstSlot);
             return;
         }
 
@@ -245,8 +541,13 @@ struct Session::Impl {
         peer.localPlayers = selfFirstSlot;
         peer.ready = true;
 
+        rejoinFromTick = static_cast<Tick>(welcome.startTick);
         state = SessionState::Lobby;
-        logInfo("net: joined as peer {} on slot {}", selfIndex, selfFirstSlot);
+        if (rejoinFromTick > 0) {
+            logInfo("net: rejoining a match already at tick {}", rejoinFromTick);
+        } else {
+            logInfo("net: joined as peer {} on slot {}", selfIndex, selfFirstSlot);
+        }
     }
 
     // --- in-match ----------------------------------------------------------------
@@ -274,6 +575,7 @@ struct Session::Impl {
                 peer.lastHeardTick = message.senderTick;
                 peer.reportedAdvantage = message.senderAdvantage;
                 peer.heardTick = true;
+                peer.quietFrames = 0;
                 break;
             }
         }
@@ -298,6 +600,7 @@ struct Session::Impl {
 
     void onStateHash(Peer& peer, const StateHashMessage& message) {
         if (desyncReport.detected) return;
+        if (message.tick > 0 && driver.currentTick() < hashQuietUntil) return;
 
         // Tick zero is answered from the stored start hash rather than from a
         // snapshot, because it can arrive before this peer has spawned its world.
@@ -326,16 +629,57 @@ struct Session::Impl {
         desyncReport.remoteHash = message.hash;
         desyncReport.peerIndex = peer.index;
 
-        // Ending the match is the honest response. Resync by snapshot transfer is
-        // the design's next step (DESIGN.md 3.7) and is not built yet; carrying on
-        // would mean two people playing two different matches and neither being
-        // told, which is strictly worse than stopping.
+        // One repair attempt, by taking the arbiter's world (DESIGN.md 3.7). The
+        // arbiter does not ask anybody — it is the one being copied — and a second
+        // divergence after a resync ends the match, because whatever is causing it
+        // is not something copying state can fix.
+        if (desyncReport.resyncAttempts == 0 && !isArbiter()) {
+            ++desyncReport.resyncAttempts;
+            desyncReport.detected = false;
+            logWarn("net: desynced from peer {} at tick {} ({} against {}) — asking for "
+                    "their world",
+                    peer.index, message.tick, hex(local), hex(message.hash));
+
+            transferState = TransferState::Receiving;
+            transferFreezes = false;
+            quietenHashChecks();
+            ControlMessage request;
+            request.kind = ControlKind::ResyncRequest;
+            request.tick = message.tick;
+            request.slot = static_cast<std::uint8_t>(selfIndex);
+            encodeControl(request, scratch);
+            broadcast(Channel::Control);
+            return;
+        }
+        if (isArbiter() && desyncReport.resyncAttempts == 0) {
+            ++desyncReport.resyncAttempts;
+            desyncReport.detected = false;
+            logWarn("net: peer {} disagrees at tick {}; waiting for it to ask for our world",
+                    peer.index, message.tick);
+            quietenHashChecks();
+            return;
+        }
+
         fail("desynced from peer " + std::to_string(peer.index) + " at tick " +
              std::to_string(message.tick) + " (" + hex(local) + " against " +
-             hex(message.hash) + ")");
+             hex(message.hash) + ") and a resync did not fix it");
     }
 
+    // Control messages that arrived before there was a match to apply them to.
+    //
+    // A rejoining peer is told "your slot has been played by the AI since tick N"
+    // in the same breath as the Welcome, and that lands a frame before it has
+    // spawned a world and bound a driver. Dropping it meant the returning peer
+    // never knew its own slot was not its own yet, so it never produced the empty
+    // frames everyone else was producing for it — and its confirmation, and with it
+    // the whole session, stopped dead.
+    std::vector<ControlMessage> pendingControl;
+
     void onControl(const ControlMessage& message) {
+        if (sim == nullptr) {
+            pendingControl.push_back(message);
+            return;
+        }
         switch (message.kind) {
             case ControlKind::AiTakeover:
                 driver.scheduleAiTakeover(message.slot, message.tick);
@@ -346,15 +690,79 @@ struct Session::Impl {
                     }
                 }
                 break;
+            case ControlKind::RejoinRequest:
+                // Only the arbiter answers, so a four-peer mesh does not send four
+                // copies of the world to somebody who needs one.
+                if (isArbiter()) {
+                    for (const Peer& peer : peers) {
+                        if (peer.index == message.slot && peer.connected) {
+                            transferState = TransferState::Sending;
+                            sendWorld(peer.handle);
+                            transferState = TransferState::Idle;
+                            break;
+                        }
+                    }
+                }
+                break;
+
+            case ControlKind::ResyncRequest:
+                quietenHashChecks();
+                if (isArbiter()) {
+                    for (const Peer& peer : peers) {
+                        if (peer.index == message.slot && peer.connected) {
+                            sendWorld(peer.handle);
+                            break;
+                        }
+                    }
+                }
+                break;
+
+            case ControlKind::RejoinReady:
+                // They have the world and are level with us. Name the tick their
+                // slots become theirs again — far enough ahead that everybody hears
+                // about it first.
+                if (isArbiter()) {
+                    for (Peer& peer : peers) {
+                        if (peer.index != message.slot) continue;
+                        const Tick resumeAt = driver.currentTick() + 20;
+                        for (int slot = peer.firstSlot;
+                             slot < peer.firstSlot + peer.localPlayers; ++slot) {
+                            ControlMessage resume;
+                            resume.kind = ControlKind::HumanResume;
+                            resume.tick = resumeAt;
+                            resume.slot = static_cast<std::uint8_t>(slot);
+                            encodeControl(resume, scratch);
+                            broadcast(Channel::Control);
+                            driver.scheduleHumanResume(slot, resumeAt);
+                        }
+                        peer.takenOver = false;
+                        break;
+                    }
+                }
+                break;
+
+            case ControlKind::HumanResume:
+                driver.scheduleHumanResume(message.slot, message.tick);
+                if (message.slot >= selfFirstSlot &&
+                    message.slot < selfFirstSlot + identity.localPlayers) {
+                    ownSlotsAreAi = false;
+                }
+                for (Peer& peer : peers) {
+                    if (message.slot >= peer.firstSlot &&
+                        message.slot < peer.firstSlot + peer.localPlayers) {
+                        peer.takenOver = false;
+                    }
+                }
+                break;
+
             case ControlKind::Bye:
                 if (state == SessionState::Playing || state == SessionState::Lobby) {
                     state = SessionState::Ended;
                 }
                 break;
-            case ControlKind::RejoinRequest:
             case ControlKind::PauseVote:
-                // Both are designed (DESIGN.md 3.7) and neither is built. Ignoring
-                // them is correct for now and better than half-applying one.
+                // Designed (DESIGN.md 3.7) and not built. Ignoring it is correct for
+                // now and better than half-applying it.
                 break;
         }
     }
@@ -366,9 +774,12 @@ struct Session::Impl {
         peer.takenOver = true;
 
         for (int slot = peer.firstSlot; slot < peer.firstSlot + peer.localPlayers; ++slot) {
-            // The last tick we have real input for. Everything after it is a guess
-            // about somebody who is not there.
-            const Tick from = driver.lastKnownTick(slot) + 1;
+            // The first tick we have *no* input for — not the tick after the newest
+            // one we hold. Those are different numbers whenever a packet arrived out
+            // of order or a gap was left behind, and taking the newest one leaves the
+            // holes below it unfilled: the AI takes over from tick 12 while everyone
+            // still waits forever for the frame from tick 3.
+            const Tick from = driver.firstMissing(slot, driver.confirmedTick());
 
             // Flush that slot's final frames reliably before announcing the tick, so
             // a peer that lost the packet carrying them can still fill the gap. The
@@ -514,12 +925,23 @@ void Session::pump() {
                     }
                     case MessageType::Inputs: {
                         InputsMessage inputs;
-                        if (decodeInputs(event.payload, inputs)) self.onInputs(inputs);
+                        if (decodeInputs(event.payload, inputs)) {
+                            if (event.channel == Channel::Control) {
+                                logInfo("net: got {} catch-up frames for slot {} from tick {}",
+                                        inputs.frames.size(), inputs.slot, inputs.baseTick);
+                            }
+                            self.onInputs(inputs);
+                        }
                         break;
                     }
                     case MessageType::StateHash: {
                         StateHashMessage hash;
                         if (decodeStateHash(event.payload, hash)) self.onStateHash(*peer, hash);
+                        break;
+                    }
+                    case MessageType::Snapshot: {
+                        SnapshotMessage snapshot;
+                        if (decodeSnapshot(event.payload, snapshot)) self.onSnapshot(snapshot);
                         break;
                     }
                     case MessageType::Control: {
@@ -569,56 +991,99 @@ void Session::beginMatch(Simulation& sim) {
     if (self.pendingStartPeer >= 0 && self.pendingStartHash != self.startHash) {
         self.reportStartMismatch(self.pendingStartPeer, self.pendingStartHash);
     }
+
+    for (const ControlMessage& queued : self.pendingControl) self.onControl(queued);
+    self.pendingControl.clear();
+
+    // Joining a match in progress: the freshly spawned world is the right shape but
+    // the wrong moment, so ask for the real one rather than playing a different
+    // match from tick zero. The start-hash check above is skipped for the same
+    // reason — of course they differ.
+    if (self.rejoinFromTick > 0) {
+        self.desyncReport = DesyncReport{};
+        self.transferState = TransferState::Receiving;
+        self.transferFreezes = true;
+        self.awaitingResume = true;
+        self.ownSlotsAreAi = true;
+
+        ControlMessage request;
+        request.kind = ControlKind::RejoinRequest;
+        request.tick = self.rejoinFromTick;
+        request.slot = static_cast<std::uint8_t>(self.selfIndex);
+        encodeControl(request, self.scratch);
+        self.broadcast(Channel::Control);
+    }
 }
 
 TickOutcome Session::advance(std::span<const InputFrame> localFrames) {
     Impl& self = *impl_;
     if (self.sim == nullptr || self.state != SessionState::Playing) return TickOutcome::Stalled;
 
-    const Tick applyAt = self.driver.currentTick() +
-                         static_cast<Tick>(std::max(0, self.config.rollback.inputDelayTicks));
+    // Local input goes out first, whatever else is happening. A peer waiting for a
+    // world is still holding a controller, and the rest of the session cannot
+    // advance without its frames — that is a deadlock, and it is what this used to
+    // do: the peer receiving a world stopped sending input, everybody stalled
+    // waiting for it, and the match sat frozen forever with both sides blaming the
+    // network.
+    //
+    // While frozen the frames are labelled with where the *session* is rather than
+    // where we are, since that is the tick they will be played on.
+    const bool frozen =
+        (self.transferState == TransferState::Receiving && self.transferFreezes) ||
+        self.transferState == TransferState::CatchingUp;
+    const Tick base = frozen ? self.catchUpTargetTick() : self.driver.currentTick();
+    const Tick applyAt =
+        base + static_cast<Tick>(std::max(0, self.config.rollback.inputDelayTicks));
+    self.sendLocalInput(localFrames, applyAt, frozen);
 
-    for (int i = 0; i < self.identity.localPlayers && i < static_cast<int>(localFrames.size());
-         ++i) {
-        const int slot = self.selfFirstSlot + i;
-        if (slot >= kMaxHumanSlots) break;
-
-        // The edge masks are cleared before anything else sees the frame. The
-        // simulation derives them from the previous tick's held mask, so sending
-        // them would send something the receiver recomputes — and if the local copy
-        // kept them while the transmitted copy did not, the driver would read its
-        // own correct prediction as a contradiction and roll back for nothing.
-        InputFrame frame = localFrames[static_cast<std::size_t>(i)];
-        frame.pressed = 0;
-        frame.released = 0;
-
-        self.driver.submitLocal(slot, frame);
-
-        // The redundant window has to stay *consecutive*, because the packet sends
-        // one base tick and the receiver counts forward from it. A stalled peer
-        // submits the same tick again next frame, and appending that blindly put a
-        // duplicate in the middle of the window — after which every frame past it
-        // landed on the wrong tick at the far end. It desynced a match in under a
-        // minute and looked exactly like a rollback bug.
-        auto& history = self.history[static_cast<std::size_t>(slot)];
-        if (!history.empty() && history.back().first == applyAt) {
-            history.back().second = frame;
-        } else {
-            history.emplace_back(applyAt, frame);
-        }
-        if (history.size() > static_cast<std::size_t>(kRedundancy)) {
-            history.erase(history.begin());
-        }
-
-        InputsMessage message;
-        message.slot = static_cast<std::uint8_t>(slot);
-        message.senderTick = self.driver.currentTick();
-        message.senderAdvantage = static_cast<std::int16_t>(self.localAdvantage);
-        message.baseTick = history.front().first;
-        for (const auto& [tick, past] : history) message.frames.push_back(past);
-        encodeInputs(message, self.scratch);
-        self.broadcast(Channel::Input);
+    // A rejoining peer waits: the world it has is not this match. A resyncing peer
+    // keeps playing its own — wrong — copy until the replacement arrives, because
+    // everyone else needs its input in the meantime and it is about to throw the
+    // result away regardless.
+    if (self.transferState == TransferState::Receiving && self.transferFreezes) {
+        return TickOutcome::Paced;
     }
+
+    // Replaying from the world we were given, using the inputs that arrived while it
+    // was in flight. Several ticks a frame, so a two-second gap closes in about half
+    // a second rather than never — a peer catching up one tick per frame never
+    // catches up at all.
+    if (self.transferState == TransferState::CatchingUp) {
+        for (int i = 0; i < self.config.catchUpTicksPerFrame &&
+                        self.driver.currentTick() < self.catchUpTarget;
+             ++i) {
+            if (!self.driver.advance()) break;
+        }
+        self.catchUpTarget = std::max(self.catchUpTarget, self.catchUpTargetTick());
+
+        // Not until somebody has told us where the match actually is. Straight after
+        // adopting a world, no peer tick has arrived yet, so the target is our own
+        // tick and the catch-up ends before it starts — the peer then plays on at
+        // normal speed several hundred ticks in the past, feeling perfectly healthy
+        // right up until it runs out of the other side's input.
+        const bool knowWhereTheMatchIs = std::any_of(
+            self.peers.begin(), self.peers.end(),
+            [](const Impl::Peer& peer) { return peer.connected && peer.heardTick; });
+
+        if (knowWhereTheMatchIs && self.driver.currentTick() + 2 >= self.catchUpTarget) {
+            self.transferState = TransferState::Idle;
+            self.transferFreezes = false;
+            self.startHash = 0;
+            logInfo("net: caught up at tick {}", self.driver.currentTick());
+
+            if (self.awaitingResume) {
+                self.awaitingResume = false;
+                ControlMessage ready;
+                ready.kind = ControlKind::RejoinReady;
+                ready.tick = self.driver.currentTick();
+                ready.slot = static_cast<std::uint8_t>(self.selfIndex);
+                encodeControl(ready, self.scratch);
+                self.broadcast(Channel::Control);
+            }
+        }
+        return TickOutcome::Paced;
+    }
+
 
     // --- frame advantage ------------------------------------------------------
     // How far ahead of the furthest-behind peer we are. Their reported tick is
@@ -660,7 +1125,30 @@ TickOutcome Session::advance(std::span<const InputFrame> localFrames) {
         return TickOutcome::Paced;
     }
 
-    const bool advanced = self.driver.advance();
+    bool advanced = self.driver.advance();
+
+    // Behind the rest of the session, for whatever reason — a hitch, a long frame,
+    // a world just adopted — so run a few extra ticks rather than staying behind
+    // forever at one tick per frame. This is the mirror of the frame-advantage
+    // pacing above: that one gives a tick back, this one takes a few.
+    if (advanced) {
+        const Tick target = self.catchUpTargetTick();
+        for (int i = 0; i < self.config.catchUpTicksPerFrame &&
+                        self.driver.currentTick() + 2 < target;
+             ++i) {
+            // Each extra tick needs a frame of its own, or the peer outruns its own
+            // input: local input is produced once per rendered frame, so advancing
+            // several ticks in one frame while submitting one leaves gaps that
+            // everybody — including this peer — then waits on forever. The player's
+            // hands have not moved in the meantime, so repeating the frame is also
+            // the truthful thing to send.
+            const Tick extraAt = self.driver.currentTick() +
+                                 static_cast<Tick>(
+                                     std::max(0, self.config.rollback.inputDelayTicks));
+            self.sendLocalInput(localFrames, extraAt, false);
+            if (!self.driver.advance()) break;
+        }
+    }
 
     // The desync tripwire. A tick far enough back to be settled and recent enough
     // to still be in everyone's snapshot ring.
@@ -687,11 +1175,10 @@ TickOutcome Session::advance(std::span<const InputFrame> localFrames) {
     if (self.isArbiter()) {
         for (Impl::Peer& peer : self.peers) {
             if (!peer.connected || peer.takenOver || peer.localPlayers <= 0) continue;
-            Tick newest = 0;
-            for (int slot = peer.firstSlot; slot < peer.firstSlot + peer.localPlayers; ++slot) {
-                newest = std::max(newest, self.driver.lastKnownTick(slot));
+            ++peer.quietFrames;
+            if (peer.quietFrames > static_cast<int>(self.config.silenceBeforeTakeover)) {
+                self.takeOver(peer);
             }
-            if (now - newest > self.config.silenceBeforeTakeover) self.takeOver(peer);
         }
     }
 
@@ -724,6 +1211,7 @@ int Session::localPlayers() const { return impl_->identity.localPlayers; }
 const SessionMatch& Session::match() const { return impl_->match; }
 const DesyncReport& Session::desync() const { return impl_->desyncReport; }
 const ClockReport& Session::clock() const { return impl_->clockReport; }
+TransferState Session::transfer() const { return impl_->transferState; }
 
 std::vector<SessionPeerView> Session::peers() const {
     std::vector<SessionPeerView> out;
