@@ -329,6 +329,14 @@ struct CKeeper {
     ShotOutcome decided = ShotOutcome::Miss;
     bool hasDecision = false;
     EntityId shooter = kNoEntity;
+
+    // Who last touched the ball when the decision was taken. The decision belongs
+    // to *that* touch and is not re-rolled until somebody else plays the ball:
+    // without this the keeper re-decided every time its read of the flight
+    // flickered, taking a fresh roll each time, and a single shot was contested
+    // three times over. It was quietly the most generous term in the save model and
+    // it was not in the tuning file.
+    EntityId decidedForTouch = kNoEntity;
     // Where the keeper expects to meet the ball, so the dive commits to a spot.
     Vec3 interceptPoint{};
 

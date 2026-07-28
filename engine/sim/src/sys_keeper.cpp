@@ -56,7 +56,7 @@ Vec3 arcPosition(const World& w, TeamId team, Vec3 ballPos) {
 // about them individually, and the whole thing is clamped so nothing is ever a
 // certainty in either direction.
 float saveChance(const World& w, const CKeeper& keeper, const CStats& stats, const CBall& ball,
-                 Vec3 keeperPos, Vec3 interceptPoint, float shotSpeed) {
+                 Vec3 keeperPos, Vec3 interceptPoint, float shotSpeed, float secondsToArrive) {
     const KeeperTuning& t = w.tuning.keeper;
 
     // Missing the Super Strike meter outright is not a weak shot but a gift, so it
@@ -70,8 +70,18 @@ float saveChance(const World& w, const CKeeper& keeper, const CStats& stats, con
     // Base, scaled by the keeper's own defensive stat around the 5 midpoint.
     float chance = t.baseSaveChance * (0.7f + stats.defense * 0.06f);
 
-    // Reach: comfortable within standing reach, falling away to full stretch.
-    const float distance = length(interceptPoint - keeperPos);
+    // Reach: comfortable within standing reach, falling away to full stretch —
+    // measured against what the keeper can actually cover, not where it is standing
+    // this instant.
+    //
+    // Judging it on the current distance alone made the keeper hopeless at anything
+    // slow: a ball trickling toward the far post two seconds away was written off as
+    // unreachable and conceded, when a keeper has all the time in the world to walk
+    // across and pick it up. It is also what made every tuning value in this
+    // function irrelevant — the roll came out "beaten" before the keeper had taken a
+    // step. Fast shots are unaffected, because there is no time to cover anything.
+    const float travelled = std::max(0.0f, secondsToArrive) * t.speed * 1.6f;
+    const float distance = std::max(0.0f, length(interceptPoint - keeperPos) - travelled);
     const float stretch =
         clampf((distance - t.reach) / std::max(0.1f, t.diveReach - t.reach), 0.0f, 1.0f);
     chance *= lerpf(1.0f, t.cornerPenalty, stretch);
@@ -140,6 +150,50 @@ Vec3 closestApproach(const CBall& ball, Vec3 keeperPos, TickCount& atTick) {
     return best;
 }
 
+// Is that ball going to end up in my goal?
+//
+// Asked of the ball in any state, which is the whole point. The keeper used to
+// answer this only for a ball in ShotInFlight, so anything that stopped being a
+// shot — deflected off a defender, or simply having reached the end of its
+// trajectory a few metres out — became invisible to it. Measuring a hundred and
+// forty matches of AI football turned up twenty goals a match, every single one of
+// them scored by a loose ball, and not one by a shot the keeper had looked at. A
+// keeper that only reacts to shots is not a keeper; it is a shot-blocker standing
+// among a pinball table.
+//
+// Prediction is a straight line, deliberately. A rolling ball is mostly horizontal
+// and the horizon is short, so gravity and drag change little over it; the keeper
+// is meant to read the ball, not to solve it.
+bool ballThreatensGoal(const World& w, const CBall& ball, Vec3 ballPos, Vec3 ballVelocity,
+                       float goalX, TeamId team, Vec3& interceptOut, float& speedOut,
+                       float& secondsOut) {
+    constexpr float kHorizonSeconds = 2.0f;
+    const float toGoal = (team == 0) ? -1.0f : 1.0f;   // which way my goal lies
+
+    speedOut = length(ballVelocity);
+    if (speedOut < 0.5f) return false;                 // going nowhere
+
+    const float towards = ballVelocity.x * toGoal;
+    if (towards <= 0.01f) return false;                // not coming this way
+
+    const float distance = (goalX - ballPos.x) * toGoal;
+    if (distance <= 0.0f) return false;                // already past the line
+
+    const float seconds = distance / towards;
+    if (seconds > kHorizonSeconds) return false;       // too far off to commit
+
+    // Where it crosses, and whether that is inside the frame plus a margin — a
+    // keeper covers the area around its goal, not a plane.
+    const float crossZ = ballPos.z + ballVelocity.z * seconds;
+    const float crossY = ballPos.y + ballVelocity.y * seconds;
+    if (std::abs(crossZ) > w.arena.goalHalfWidth + 1.5f) return false;
+    if (crossY > w.arena.goalHeight + 1.0f) return false;
+
+    interceptOut = Vec3{goalX, std::max(crossY, 0.0f), crossZ};
+    secondsOut = seconds;
+    return true;
+}
+
 void resolveSave(World& w, entt::entity keeperEntity, CKeeper& keeper, CBall& ball,
                  CTransform& ballTransform) {
     const KeeperTuning& t = w.tuning.keeper;
@@ -206,8 +260,9 @@ void resolveSave(World& w, entt::entity keeperEntity, CKeeper& keeper, CBall& ba
     }
 
     // Beaten: the ball is left alone to reach the goal, and the dive plays out.
+    // The outcome was announced when the decision was taken — resolveSave is only
+    // reached when the keeper intervenes, so announcing it here reached nobody.
     enterState(keeper, KeeperState::Beaten);
-    w.bus.emit(OnShotResolved{keeper.shooter, keeperId, ShotOutcome::Goal});
 }
 
 // Throws the ball to the least-marked teammate. A keeper who holds forever is
@@ -375,19 +430,44 @@ void sysKeeper(World& w) {
             }
         }
 
-        // --- is a shot coming at my goal? -------------------------------------
+        // --- is something coming at my goal? ----------------------------------
+        // A ball on a trajectory carries its own velocity; a loose one is whatever
+        // the physics world says it is doing.
+        const Vec3 ballVelocity =
+            (ball->mode == BallMode::ShotInFlight || ball->mode == BallMode::PassInFlight)
+                ? trajectoryVelocity(ball->trajectory, ball->trajTick)
+                : ((w.physics && ball->body != kNoBody) ? w.physics->bodyVelocity(ball->body)
+                                                        : Vec3{});
+
+        Vec3 threatIntercept{};
+        float threatSpeed = 0.0f;
+        float threatSeconds = 0.0f;
         const bool shotIncoming =
-            ball->mode == BallMode::ShotInFlight &&
-            (ball->trajectory.end.x - goalX) * ((team.team == 0) ? -1.0f : 1.0f) > -1.0f;
+            ball->mode != BallMode::Carried &&
+            ballThreatensGoal(w, *ball, ballTransform->pos, ballVelocity, goalX, team.team,
+                              threatIntercept, threatSpeed, threatSeconds);
 
         if (shotIncoming && !keeper.hasDecision) {
             // One roll, now, from the keeper's own RNG stream so that adding or
             // removing other consumers cannot shift these numbers.
+            // On a trajectory, the closest the ball will pass to the keeper; loose,
+            // the point it is predicted to cross the line at.
             TickCount atTick = 0;
-            const Vec3 intercept = closestApproach(*ball, transform.pos, atTick);
-            const float speed = length(trajectoryVelocity(ball->trajectory, ball->trajTick));
+            const bool onTrajectory = ball->mode == BallMode::ShotInFlight ||
+                                      ball->mode == BallMode::PassInFlight;
+            const Vec3 intercept =
+                onTrajectory ? closestApproach(*ball, transform.pos, atTick) : threatIntercept;
+            const float speed = threatSpeed;
+
+            // How long the keeper has before it has to be there.
+            const float secondsToArrive =
+                onTrajectory
+                    ? static_cast<float>(atTick > ball->trajTick ? atTick - ball->trajTick : 0) /
+                          static_cast<float>(kTicksPerSecond)
+                    : threatSeconds;
             const float chance =
-                saveChance(w, keeper, stats, *ball, transform.pos, intercept, speed);
+                saveChance(w, keeper, stats, *ball, transform.pos, intercept, speed,
+                           secondsToArrive);
 
             const bool saved = w.rng.stream(RngStream::Keeper).chance(chance);
 
@@ -408,10 +488,23 @@ void sysKeeper(World& w) {
             keeper.decided = !saved ? ShotOutcome::Goal
                                     : (clean ? ShotOutcome::Save : ShotOutcome::Parry);
             keeper.hasDecision = true;
+            keeper.decidedForTouch = ball->lastToucher;
+
             keeper.shooter = ball->lastToucher;
             keeper.interceptPoint = intercept;
             enterState(keeper, KeeperState::Tracking);
-        } else if (!shotIncoming && keeper.hasDecision) {
+        } else if (keeper.hasDecision && ball->lastToucher != keeper.decidedForTouch) {
+            // Somebody else has played it — a block, a deflection, a teammate's
+            // touch — so the decision that was made about the old touch no longer
+            // applies and the next one gets its own roll.
+            keeper.hasDecision = false;
+            if (keeper.state == KeeperState::Tracking || keeper.state == KeeperState::Beaten) {
+                enterState(keeper, KeeperState::Positioning);
+            }
+        } else if (!shotIncoming && keeper.hasDecision &&
+                   ball->mode == BallMode::Carried) {
+            // Or it has been gathered by somebody, which ends the threat properly
+            // rather than for the one tick the prediction wobbled.
             // The shot went away without being resolved (deflected, or it missed
             // the target entirely).
             keeper.hasDecision = false;
@@ -439,7 +532,26 @@ void sysKeeper(World& w) {
                 controller.velocity = Vec3{};
             }
 
-            if (willIntervene && toBall <= t.diveReach) {
+            // The decision is honoured, at the latest on the line.
+            //
+            // It used to require the keeper to physically reach the ball, which
+            // meant the roll decided nothing: a keeper that had "saved" a shot but
+            // was a metre short simply watched it go in, and no outcome was ever
+            // recorded. Across a hundred and forty AI matches not one shot in the
+            // entire sample resolved as a goal, while twenty-odd balls a match
+            // crossed the line — the save model was being bypassed rather than
+            // beaten, and every tuning value in it was decoration.
+            //
+            // Distance is already priced into that roll: saveChance falls away with
+            // the stretch to the intercept and bottoms out beyond a dive, so a
+            // keeper who is nowhere near has almost certainly decided it is beaten
+            // and will not be here. What this guarantees is only that a keeper who
+            // *did* win the roll gets its hand to the ball, which is the arcade
+            // convention and what the dive animation is there to sell.
+            const float distanceToLine = (goalX - ballTransform->pos.x) *
+                                         ((team.team == 0) ? -1.0f : 1.0f);
+            const bool atTheLine = distanceToLine <= t.reach;
+            if (willIntervene && (toBall <= t.diveReach || atTheLine)) {
                 keeper.hasDecision = false;
                 resolveSave(w, entity, keeper, *ball, *ballTransform);
                 continue;

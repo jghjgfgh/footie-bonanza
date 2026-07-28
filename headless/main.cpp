@@ -19,6 +19,7 @@
 #include <cstring>
 #include "footie/sim/components.h"
 #include "footie/sim/world.h"
+#include "footie/headless/match_stats.h"
 #include "footie/sim/simulation.h"
 
 namespace {
@@ -30,6 +31,12 @@ struct Options {
     bool quiet = false;
     bool listEvents = false;
     bool dumpState = false;
+
+    // Play real 5v5 matches and report what happened, rather than running the debug
+    // scene. The only way to see whether the game is any good without playing it a
+    // hundred times by hand.
+    bool matchStats = false;
+    int matches = 1;
 };
 
 void printUsage() {
@@ -41,6 +48,8 @@ void printUsage() {
         "  --hash-interval N  print the rolling state hash every N ticks (0 = only final)\n"
         "  --list-events      print the event catalog and exit\n"
         "  --quiet            print only the final hash\n"
+        "  --match-stats      play whole 5v5 matches and report what happened\n"
+        "  --matches N        how many, for --match-stats (default 1)\n"
         "  --dump-state       print every entity's state as raw bits, for diffing\n"
         "                     two machines against each other\n"
         "  --help\n");
@@ -69,6 +78,12 @@ bool parseArgs(int argc, char** argv, Options& opts) {
         if (arg == "--help" || arg == "-h") {
             printUsage();
             std::exit(0);
+        } else if (arg == "--match-stats") {
+            opts.matchStats = true;
+        } else if (arg == "--matches") {
+            std::uint64_t count = 0;
+            if (!needValue(count)) return false;
+            opts.matches = static_cast<int>(count);
         } else if (arg == "--dump-state") {
             opts.dumpState = true;
         } else if (arg == "--quiet") {
@@ -110,6 +125,13 @@ int main(int argc, char** argv) {
     }
 
     if (opts.quiet) fb::setLogLevel(fb::LogLevel::Warn);
+
+    if (opts.matchStats) {
+        fb::setLogLevel(fb::LogLevel::Warn);
+        fb::printMatchStats(fb::playMatches(opts.matches, /*aiDifficulty=*/2,
+                                            /*halfLengthTicks=*/0, opts.seed));
+        return 0;
+    }
 
     // Raw bits, because the question this answers is "are these two machines
     // computing the same number", and a decimal rendering hides the last bit —

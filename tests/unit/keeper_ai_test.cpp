@@ -687,3 +687,95 @@ TEST_CASE("difficulty survives a save and restore") {
     REQUIRE(restoreSimState(w, state));
     CHECK(w.aiDifficulty == 1);
 }
+
+TEST_CASE("a loose ball rolling at the goal is the keeper's problem too") {
+    // The keeper used to react only to a ball in ShotInFlight, which meant anything
+    // that stopped being a shot — deflected, or simply having run out of trajectory
+    // a few metres out — became invisible to it and rolled in unopposed. A keeper
+    // that only blocks shots is not a keeper.
+    Match m;
+    m.run(30);
+
+    World& w = m.world();
+    const entt::entity keeper = m.keeperOf(0);
+    REQUIRE(w.registry.valid(keeper));
+
+    // A ball trundling toward team 0's goal from just outside the box, as a
+    // deflection or a spilled parry would.
+    const float goalX = -w.arena.halfExtents.x;
+    const Vec3 from{goalX + 9.0f, 0.11f, 1.0f};
+    auto& ball = w.registry.get<CBall>(w.ball);
+    ball.mode = BallMode::Free;
+    ball.carrier = kNoEntity;
+    ball.lastToucher = kNoEntity;
+    w.registry.get<CTransform>(w.ball).pos = from;
+    w.ballPreviousPos = from;
+    if (w.physics) {
+        w.physics->setBallSimulated(ball.body, true);
+        w.physics->teleportBody(ball.body, from, Vec3{-7.0f, 0.0f, 0.0f});
+    }
+
+    EventCounter<OnGoal> goals(w);
+    for (int i = 0; i < 150 && goals.count == 0; ++i) {
+        m.run(1);
+        const auto& state = w.registry.get<CKeeper>(keeper);
+        // Reacting at all is the point: tracking, diving, or already holding it.
+        if (state.state != KeeperState::Positioning) break;
+    }
+
+    const auto& state = w.registry.get<CKeeper>(keeper);
+    CAPTURE(static_cast<int>(state.state));
+    CHECK(state.state != KeeperState::Positioning);
+    CHECK(goals.count == 0);
+}
+
+TEST_CASE("a keeper gets one roll per touch, not one per tick") {
+    // The decision is meant to be taken once when the ball is struck. It was in
+    // fact re-taken whenever the keeper's read of the flight flickered — a fresh
+    // roll each time, so a single shot was contested several times over and the
+    // keeper was far harder to beat than any number in the tuning file said. It was
+    // invisible because each individual roll used the tuned chance.
+    Match m;
+    m.run(30);
+
+    World& w = m.world();
+    const entt::entity keeper = m.keeperOf(0);
+    REQUIRE(w.registry.valid(keeper));
+
+    int decisions = 0;
+    ShotOutcome first = ShotOutcome::Miss;
+    bool sawFirst = false;
+
+    // Count how many times the recorded decision changes hands for one shot.
+    const float goalX = -w.arena.halfExtents.x;
+    const Vec3 from{goalX + 14.0f, 0.4f, 2.0f};
+    auto& ball = w.registry.get<CBall>(w.ball);
+    ball.mode = BallMode::ShotInFlight;
+    ball.carrier = kNoEntity;
+    ball.lastToucher = World::toId(m.scene.player);
+    ball.shotKind = ShotKind::Normal;
+    ball.shotCharge = 0.5f;
+    ball.trajectory = solveShot(from, Vec3{goalX, 1.0f, 0.0f}, 24.0f, 0.0f, w.tuning.ball.radius);
+    ball.trajTick = 0;
+    w.registry.get<CTransform>(w.ball).pos = from;
+    w.ballPreviousPos = from;
+    if (w.physics) w.physics->setBallSimulated(ball.body, false);
+
+    bool hadDecision = false;
+    for (int i = 0; i < 120; ++i) {
+        m.run(1);
+        const auto& state = w.registry.get<CKeeper>(keeper);
+        if (state.hasDecision && !hadDecision) {
+            ++decisions;
+            if (!sawFirst) {
+                first = state.decided;
+                sawFirst = true;
+            }
+        }
+        hadDecision = state.hasDecision;
+    }
+
+    CAPTURE(decisions);
+    CAPTURE(static_cast<int>(first));
+    CHECK(decisions <= 1);
+}
