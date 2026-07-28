@@ -21,6 +21,7 @@
 #include "footie/core/event_bus.h"
 #include "footie/core/paths.h"
 #include "footie/core/tuning.h"
+#include "footie/script/mod_host.h"
 #include "footie/sim/scenario.h"
 #include "footie/sim/simulation.h"
 
@@ -38,6 +39,10 @@ struct Tally {
     int blocked = 0;
     int superStrikes = 0;
     int superGoals = 0;
+    int shotsWeak = 0;
+    int shotsMedium = 0;
+    int shotsFull = 0;
+    int itemsSpawned = 0;
 
     int passes = 0;
     int passesCompleted = 0;
@@ -50,6 +55,12 @@ struct Tally {
     int fenceSlams = 0;
 
     int possessionChanges = 0;
+    // Turnovers proper: the ball going from one *team* to the other. Distinct
+    // from possessionChanges, which counts every change of carrier and so counts
+    // a completed pass between teammates as a loss of possession — at two hundred
+    // passes a match that metric measures how often the AI passes, not how often
+    // it is dispossessed, and the two answers point opposite ways.
+    int turnovers = 0;
     int itemsUsed = 0;
 
     int ticksInPlay = 0;
@@ -92,10 +103,22 @@ MatchStats playMatches(int matches, int aiDifficulty, TickCount halfLengthTicks,
         world.tuning = tuning.tables();
         world.aiDifficulty = aiDifficulty;
         if (halfLengthTicks > 0) world.tuning.rules.halfLengthTicks = halfLengthTicks;
+
+        // The base game's content is mods, so a match without them is not the match
+        // anybody plays: no items to pick up, no hazards, and every player carrying
+        // identical default stats rather than the roster's.
+        ModHost mods;
+        mods.attach(world);
+        ModHostOptions modOptions;
+        modOptions.modsDirectory = resolveModsDirectory(FOOTIE_MODS_DIR, ".");
+        modOptions.seed = 0x5052494b45525321ULL;
+        mods.loadAll(modOptions);
+
         spawnMatchScene(world, 0);   // nobody human: eleven AI players and a ball
 
         Tally tally;
         BallMode previousMode = BallMode::Free;
+        int teamInPossession = -1;   // -1 until somebody has actually had it
         TickCount looseSince = 0;
         float looseFromX = 0.0f;
         TickCount lastInterrupt = 0;
@@ -145,9 +168,14 @@ MatchStats playMatches(int matches, int aiDifficulty, TickCount halfLengthTicks,
                         default:                     ++tally.goalsWhileLoose; break;
                     }
                 }
-            } else if (std::get_if<OnShot>(&envelope.payload) != nullptr) {
+            } else if (const auto* shot = std::get_if<OnShot>(&envelope.payload)) {
                 ++tally.shots;
                 lastShotTick = sim.currentTick();
+                if (shot->charge < 0.34f) ++tally.shotsWeak;
+                else if (shot->charge < 0.99f) ++tally.shotsMedium;
+                else ++tally.shotsFull;
+            } else if (std::get_if<OnItemSpawn>(&envelope.payload) != nullptr) {
+                ++tally.itemsSpawned;
             } else if (const auto* resolved = std::get_if<OnShotResolved>(&envelope.payload)) {
                 (void)resolved;
                 switch (resolved->outcome) {
@@ -213,6 +241,12 @@ MatchStats playMatches(int matches, int aiDifficulty, TickCount halfLengthTicks,
                 if (world.registry.valid(carrier)) {
                     if (const auto* team = world.registry.try_get<CTeam>(carrier)) {
                         if (team->team < 2) ++tally.ticksTeamHasBall[team->team];
+                        // A loose ball in between does not end a team's spell:
+                        // winning back your own rebound is not a turnover.
+                        if (teamInPossession >= 0 && team->team != teamInPossession) {
+                            ++tally.turnovers;
+                        }
+                        teamInPossession = team->team;
                     }
                 }
             } else {
@@ -229,6 +263,10 @@ MatchStats playMatches(int matches, int aiDifficulty, TickCount halfLengthTicks,
         totals.misses += tally.misses;
         totals.blocked += tally.blocked;
         totals.superStrikes += tally.superStrikes;
+        totals.shotsWeak += tally.shotsWeak;
+        totals.shotsMedium += tally.shotsMedium;
+        totals.shotsFull += tally.shotsFull;
+        totals.itemsSpawned += tally.itemsSpawned;
         totals.passes += tally.passes;
         totals.passesCompleted += tally.passesCompleted;
         totals.passesIntercepted += tally.passesIntercepted;
@@ -238,6 +276,7 @@ MatchStats playMatches(int matches, int aiDifficulty, TickCount halfLengthTicks,
         totals.knockdowns += tally.knockdowns;
         totals.fenceSlams += tally.fenceSlams;
         totals.possessionChanges += tally.possessionChanges;
+        totals.turnovers += tally.turnovers;
         totals.itemsUsed += tally.itemsUsed;
         totals.goalsWhileShotInFlight += tally.goalsWhileShotInFlight;
         totals.goalsWhileLoose += tally.goalsWhileLoose;
@@ -260,6 +299,7 @@ MatchStats playMatches(int matches, int aiDifficulty, TickCount halfLengthTicks,
         totals.awayGoals += tally.goals[1];
         if (tally.goals[0] == tally.goals[1]) ++totals.draws;
         totals.finished += (sim.currentTick() < limit) ? 1 : 0;
+        mods.unloadAll();
     }
     return totals;
 }
@@ -298,7 +338,11 @@ void printMatchStats(const MatchStats& stats) {
     std::printf("    the run started in their own half  %d\n", stats.goalsFromOwnHalf);
     std::printf("    the beaten keeper was           %d within 3 m, %d within 8 m, %d further\n",
                 stats.goalsKeeperNearPost, stats.goalsKeeperMidRange, stats.goalsKeeperMilesAway);
+    std::printf("    shots by charge      %d weak, %d medium, %d full\n", stats.shotsWeak,
+                stats.shotsMedium, stats.shotsFull);
     std::printf("  super strikes          %.2f per match\n", per(stats.superStrikes));
+    std::printf("  items                  %.1f spawned, %.1f used per match\n",
+                per(stats.itemsSpawned), per(stats.itemsUsed));
     std::printf("  passes                 %.1f per match, %.0f%% completed, %d intercepted\n",
                 per(stats.passes), pct(stats.passesCompleted, stats.passes),
                 stats.passesIntercepted);
@@ -306,7 +350,18 @@ void printMatchStats(const MatchStats& stats) {
     std::printf("  challenges             %.1f per match, %.0f%% connected\n",
                 per(stats.tackleAttempts), pct(stats.tackleHits, stats.tackleAttempts));
     std::printf("    knockdowns %d  fence slams %d\n", stats.knockdowns, stats.fenceSlams);
-    std::printf("  possession changes     %.1f per match\n", per(stats.possessionChanges));
+    // The number that says whether this is football or pinball: how long somebody
+    // keeps the ball before it is taken off them.
+    std::printf("  turnovers              %.1f per match, average team spell %.1f s\n",
+                per(stats.turnovers),
+                stats.turnovers > 0
+                    ? static_cast<double>(stats.ticksCarried) / stats.turnovers / 60.0
+                    : 0.0);
+    std::printf("  possession changes     %.1f per match, average spell %.1f s\n",
+                per(stats.possessionChanges),
+                stats.possessionChanges > 0
+                    ? static_cast<double>(stats.ticksCarried) / stats.possessionChanges / 60.0
+                    : 0.0);
     std::printf("  items used             %.1f per match\n", per(stats.itemsUsed));
     std::printf("  ball carried           %.0f%% of ticks (loose %.0f%%)\n",
                 pct(stats.ticksCarried, stats.ticksTotal), pct(stats.ticksLoose, stats.ticksTotal));

@@ -17,6 +17,9 @@ return {
     capture_radius = 1.2,
     capture_cone_degrees = 120.0,
     trap_speed_threshold = 18.0,
+    -- Cutting out a pass. Deliberately above pass_speed: when the two were
+    -- the same number, no pass could ever be intercepted by anybody.
+    intercept_speed_threshold = 26.0,
     trapping_ticks = 6,
 
     -- How far ahead of the carrier the ball rides, and how tightly it tracks.

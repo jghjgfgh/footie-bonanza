@@ -876,3 +876,56 @@ TEST_CASE("simulation with physics and a ball stays deterministic") {
     CHECK(runOnce(0xC0FFEEULL) == runOnce(0xC0FFEEULL));
     CHECK(runOnce(1) != runOnce(2));
 }
+
+TEST_CASE("a pass can be cut out, and a Perfect Pass cannot") {
+    // Interception did not happen once in a hundred and forty AI matches, and the
+    // reason was arithmetic rather than behaviour: the "too fast to control"
+    // threshold was 18, and a pass leaves the boot at 18, so the test that
+    // rejects a trap was true for every pass anybody ever played. It was not
+    // rare, it was impossible — which quietly took the risk out of passing, and
+    // with it the reason to think about where a pass goes.
+    //
+    // The tier the passing model describes is the one asserted here: an ordinary
+    // pass can be read and cut out; a Perfect Pass is struck too hard to be.
+    // The same pass twice, struck at the two paces. A power-5 player passes at
+    // 22 m/s, and a Perfect Pass at 1.35x that is 29.7 — either side of the 26
+    // that decides whether it can be read.
+    const auto cutOut = [](float speedScale) {
+        Harness h;
+        World& w = h.world();
+        REQUIRE(h.giveBallToPlayer());
+        w.tuning.ball.perfectPassSpeedScale = speedScale;
+
+        EventCounter<OnPassIntercepted> intercepted(w);
+
+        h.setInput(Vec2{0.8f, 0.6f}, bit(Button::Pass));
+        h.run(2);
+        REQUIRE(h.ball().mode == BallMode::PassInFlight);
+        // Both runs are the same Perfect Pass; only how hard it is hit differs.
+        REQUIRE(h.ball().perfect);
+
+        // A defender steps into the lane once the ball is travelling. It has to be
+        // this way round: a passer will not thread it through somebody already
+        // standing there, so a defender parked in the lane tests the pass chooser
+        // rather than the interception.
+        const Vec3 from = h.ballTransform().pos;
+        const Vec3 ahead = from + (h.ball().trajectory.end - from) * 0.55f;
+        const entt::entity thief =
+            spawnCharacter(w, kNoHumanSlot, Vec3{ahead.x, 0.0f, ahead.z}, 1, Role::Defender);
+        const Vec3 toBall = from - w.registry.get<CTransform>(thief).pos;
+        w.registry.get<CCharController>(thief).yaw = std::atan2(toBall.x, toBall.z);
+
+        h.setInput(Vec2{});
+        for (int i = 0; i < 120 && h.ball().mode == BallMode::PassInFlight; ++i) h.run(1);
+
+        if (intercepted.count > 0) {
+            CHECK(intercepted.last.interceptor == World::toId(thief));
+            // An interception that does not change possession is just a deflection.
+            CHECK(h.ball().carrier == World::toId(thief));
+        }
+        return intercepted.count;
+    };
+
+    CHECK(cutOut(1.0f) == 1);
+    CHECK(cutOut(1.35f) == 0);
+}

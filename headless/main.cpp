@@ -37,6 +37,7 @@ struct Options {
     // hundred times by hand.
     bool matchStats = false;
     int matches = 1;
+    int difficulty = 3;   // the last level defined, which is what a player gets
 };
 
 void printUsage() {
@@ -50,6 +51,7 @@ void printUsage() {
         "  --quiet            print only the final hash\n"
         "  --match-stats      play whole 5v5 matches and report what happened\n"
         "  --matches N        how many, for --match-stats (default 1)\n"
+        "  --difficulty N     AI level index (default 3, the shipped default)\n"
         "  --dump-state       print every entity's state as raw bits, for diffing\n"
         "                     two machines against each other\n"
         "  --help\n");
@@ -84,6 +86,10 @@ bool parseArgs(int argc, char** argv, Options& opts) {
             std::uint64_t count = 0;
             if (!needValue(count)) return false;
             opts.matches = static_cast<int>(count);
+        } else if (arg == "--difficulty") {
+            std::uint64_t level = 0;
+            if (!needValue(level)) return false;
+            opts.difficulty = static_cast<int>(level);
         } else if (arg == "--dump-state") {
             opts.dumpState = true;
         } else if (arg == "--quiet") {
@@ -128,7 +134,7 @@ int main(int argc, char** argv) {
 
     if (opts.matchStats) {
         fb::setLogLevel(fb::LogLevel::Warn);
-        fb::printMatchStats(fb::playMatches(opts.matches, /*aiDifficulty=*/2,
+        fb::printMatchStats(fb::playMatches(opts.matches, opts.difficulty,
                                             /*halfLengthTicks=*/0, opts.seed));
         return 0;
     }

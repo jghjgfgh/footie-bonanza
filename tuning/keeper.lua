@@ -10,7 +10,11 @@
 -- one-timers and charged shots go in.
 
 return {
-    base_save_chance = 0.72,
+    -- Raised from 0.72 once the AI stopped being accidentally throttled. A bug
+    -- in the AI's cooldowns had been suppressing its shooting, and this number
+    -- had been chosen against that: with the throttle gone, forty shots a match
+    -- arrive and half of them were going in.
+    base_save_chance = 0.86,
     reach = 1.6,
     dive_reach = 3.6,
 
@@ -27,9 +31,13 @@ return {
     perfect_one_timer_penalty = 0.25,
 
     -- Sustained pressure tells, so parking behind a keeper does not hold a lead.
-    fatigue_per_save = 0.12,
+    -- Gentler than it was, and with a much higher floor, because at this shot
+    -- volume the old numbers pinned every keeper to the floor permanently: more
+    -- shots made a tireder keeper, which conceded more goals, which brought more
+    -- shots. Fatigue should be a tell, not a spiral.
+    fatigue_per_save = 0.06,
     fatigue_window_ticks = 300,
-    fatigue_floor = 0.45,
+    fatigue_floor = 0.70,
 
     min_save_chance = 0.02,
     max_save_chance = 0.98,

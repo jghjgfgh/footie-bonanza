@@ -58,6 +58,14 @@ struct BallTuning {
     float captureRadius = 1.2f;
     float captureConeDegrees = 120.0f;
     float trapSpeedThreshold = 18.0f;  // relative speed above which a trap fails
+    // Cutting out a pass is its own case, and it needs its own number. This was
+    // once trapSpeedThreshold, which is 18 — exactly the speed a pass leaves at,
+    // so the "too fast to control" test was true for every pass ever played and
+    // an interception was arithmetically impossible. Across a hundred and forty
+    // AI matches, OnPassIntercepted fired zero times. Harder than receiving a
+    // ball you were expecting (which gets twice the trap figure), easier than
+    // never.
+    float interceptSpeedThreshold = 26.0f;
     TickCount trappingTicks = 6;
     float dribbleDistance = 0.9f;      // how far in front of the carrier it sits
     float dribbleSpring = 18.0f;
@@ -386,6 +394,24 @@ struct AIDifficulty {
     // for "they will not take the ball off you" to be true.
     bool allowSprintSteal = true;
     TickCount tackleCooldownTicks = 75;
+    // How long after playing the ball before this player will play it again.
+    // Separate from the tackle cooldown since the fix that split them: while the
+    // two shared a field, raising one silently throttled shooting and passing
+    // too, and the AI's whole rate of play was a side effect of a defensive knob.
+    TickCount ballActionCooldownTicks = 45;
+
+    // How readily this level shoots a pass first time instead of taking it down.
+    // Reading a ball onto your boot is a skill, so a weak AI mostly does not.
+    float oneTimerChance = 0.35f;
+
+    // How readily a captain commits to a full charge, which is what opens a Super
+    // Strike. Holding the button for a full second with the ball at your feet is
+    // a read — is nobody going to reach me — and reading it is the skill. Without
+    // this the answer came out of the *opponent's* difficulty rather than the
+    // captain's: against a level that does not press, every captain charged
+    // unmolested, and a gentle difficulty answered with nineteen Super Strikes a
+    // match.
+    float fullChargeChance = 0.8f;
 
     float utilityNoise = 0.15f;   // random spread on scores: more is worse play
     float aimError = 0.6f;        // metres of pass-lead error

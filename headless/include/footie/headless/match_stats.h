@@ -23,6 +23,11 @@ struct MatchStats {
     int misses = 0;
     int blocked = 0;
     int superStrikes = 0;
+    int shotsWeak = 0;      // under a third charged
+    int shotsMedium = 0;
+    int shotsFull = 0;      // charged all the way, which is what a super needs
+    int itemsSpawned = 0;
+    int possessionTicks = 0;
     int passes = 0;
     int passesCompleted = 0;
     int passesIntercepted = 0;
@@ -32,6 +37,8 @@ struct MatchStats {
     int knockdowns = 0;
     int fenceSlams = 0;
     int possessionChanges = 0;
+    // Changes of *team*, as opposed to changes of carrier.
+    int turnovers = 0;
     int itemsUsed = 0;
 
     // How goals arrive. The distinction that matters: a shot the keeper engaged, a

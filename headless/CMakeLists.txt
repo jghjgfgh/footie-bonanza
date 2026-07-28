@@ -7,9 +7,11 @@ add_executable(footie_headless main.cpp match_stats.cpp)
 target_include_directories(footie_headless PRIVATE include)
 
 target_link_libraries(footie_headless
-    PRIVATE footie_sim footie_common_flags
+    PRIVATE footie_sim footie_script footie_common_flags
 )
 
 set_target_properties(footie_headless PROPERTIES OUTPUT_NAME footie-headless)
 
 target_compile_definitions(footie_headless PRIVATE FOOTIE_TUNING_DIR="${CMAKE_SOURCE_DIR}/tuning")
+
+target_compile_definitions(footie_headless PRIVATE FOOTIE_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")

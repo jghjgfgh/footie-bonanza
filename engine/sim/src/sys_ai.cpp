@@ -186,8 +186,15 @@ void scoreActions(World& w, entt::entity self, const CTeam& team, Vec3 pos, cons
             keeperFound ? clampf(1.0f - (toKeeper - smotherEdge) / 3.0f, 0.0f, 1.0f) : 0.0f;
         shootFit = clampf(shootFit + danger * 0.8f, 0.0f, 1.4f);
 
+        // A captain has a Super Strike in his boots and nobody else does, so he
+        // is readier to take the shot on. Without this the decision is blind to
+        // who is holding the ball, and the game's headline mechanic comes down to
+        // whether the one captain in four outfielders happened to be the man in
+        // range.
+        const float captainAppetite = w.registry.all_of<CCaptain>(self) ? 1.35f : 1.0f;
         options.push_back({AIAction::Shoot, kNoEntity,
-                           shootFit * shootFit * (0.4f + angle * 0.6f) * jitter()});
+                           shootFit * shootFit * (0.4f + angle * 0.6f) * captainAppetite *
+                               jitter()});
 
         // Pass: score every teammate on how much better off they would be.
         for (auto [other, otherTransform, otherTeam] :
@@ -353,7 +360,17 @@ void sysAI(World& w) {
 
         // Re-decide on a stagger keyed to the entity id, so the cost is spread
         // across ticks and the schedule is identical every run.
+        //
+        // Except while winding up a shot. A charge takes fifty ticks and the AI
+        // reconsiders every ten, so it abandoned the wind-up four times out of five
+        // and never got near a full charge: one shot in two hundred and sixty
+        // arrived fully charged, and a Super Strike — which needs a captain at full
+        // charge — was therefore unreachable. A player who starts winding up commits
+        // to it, and so does this.
+        const bool windingUp = brain.action == AIAction::Shoot && brain.shotHeldTicks > 0 &&
+                               w.registry.all_of<CChargeMeter>(entity);
         const bool dueToDecide =
+            !windingUp &&
             ((w.tick + selfId) % std::max<TickCount>(brain.decideIntervalTicks, 1)) == 0;
         if (brain.reactionDelay > 0) --brain.reactionDelay;
 
@@ -443,6 +460,48 @@ void sysAI(World& w) {
                                                        : AIAction::ReturnToZone;
         }
 
+        // --- shoot it first time ----------------------------------------------
+        //
+        // Deciding to strike a pass without taking it down is not one of the
+        // actions, and it cannot be: it has to be answered while the ball is in
+        // the air, by the man it is travelling to, who is meanwhile still running
+        // onto it. So it sits outside the action entirely and only asks two
+        // questions — is this coming to me, and am I somewhere worth hitting it
+        // from.
+        //
+        // The one-timer is armed by a press rather than a hold (a held shoot
+        // button must not silently commit a receiver), so holding the button from
+        // here gives exactly the one rising edge it wants, and holding it costs
+        // nothing if the shot never arms.
+        //
+        // Until this existed the mechanic was unreachable in play: a first-time
+        // shot has its own trajectory, its own keeper save penalty and its own
+        // effect on screen, and no AI had ever hit one.
+        if (ball->mode == BallMode::PassInFlight && ball->intendedReceiver == selfId &&
+            ball->oneTimerArmedBy == kNoEntity) {
+            const float goalX = attackingGoalX(w, team.team);
+            const Vec3 arrival = ball->trajectory.end;
+            const float range = std::abs(goalX - arrival.x);
+            const float wide = std::abs(arrival.z) / w.arena.halfExtents.z;
+
+            // Worth hitting from: inside shooting range and not off by the
+            // corner flag, where a first-time shot is a wasted possession.
+            if (range < w.arena.halfExtents.x * 0.55f && wide < 0.72f) {
+                // Whether this level can read a ball onto its boot. Rolled once
+                // per pass, not once per tick: keyed on trajTick — which counts
+                // *elapsed* ticks — it was a fresh roll every tick of the flight,
+                // so a 15% chance came up over a twenty-tick pass 96% of the time
+                // and the difficulty knob did nothing. The tick the pass began is
+                // the constant that identifies it.
+                const TickCount passBeganAt = w.tick - ball->trajTick;
+                Pcg32 roll(w.rng.seed() ^ (static_cast<std::uint64_t>(selfId) << 32) ^
+                           static_cast<std::uint64_t>(passBeganAt));
+                if (roll.chance(w.difficulty().oneTimerChance)) {
+                    frame.held |= bit(Button::Shoot);
+                }
+            }
+        }
+
         // --- turn the chosen action into input --------------------------------
         Vec3 moveTarget = desiredPosition(w, team, brain, ballPos);
 
@@ -462,7 +521,7 @@ void sysAI(World& w) {
                     // the tackle's own recovery keeps a presser from simply
                     // mashing challenges until one lands.
                     const AIDifficulty& diff = w.difficulty();
-                    if (diff.allowTackle && range < 1.7f && brain.actionCooldown == 0) {
+                    if (diff.allowTackle && range < 1.7f && brain.tackleCooldown == 0) {
                         // Two challenges, picked for the job. A player charging a
                         // shot has to be put on the floor, and so does one close
                         // enough that the slide's reach is wasted; otherwise slide,
@@ -471,24 +530,85 @@ void sysAI(World& w) {
                         const bool putDown =
                             (victimCharge && victimCharge->charging) || range < 1.15f;
                         frame.held |= bit(putDown ? Button::Tackle : Button::Slide);
-                        brain.actionCooldown = diff.tackleCooldownTicks;
+                        brain.tackleCooldown = diff.tackleCooldownTicks;
                     }
                 }
                 break;
             }
 
-            case AIAction::Shoot:
+            case AIAction::Shoot: {
                 // Aim, then release: the shot fires on release like a human's.
+                //
+                // How long to hold is the decision that matters, and it used to be
+                // twenty-five ticks, always. A full charge takes fifty, so the AI
+                // could not reach one — every shot it took was a half-charged one,
+                // and a Super Strike, which requires a captain at *full* charge, was
+                // unreachable by any AI player in any situation. Across a hundred
+                // and forty AI matches the headline mechanic of the game fired
+                // exactly zero times.
+                //
+                // So the hold is now a judgement: how long is there before somebody
+                // arrives. Under pressure, get it away; in space, wind up; and a
+                // captain in space winds all the way up, which is what a Super
+                // Strike is for.
+                // Decided once, when the wind-up starts, and then committed to.
+                // Judging it afresh every tick meant a player who began a shot
+                // with space and was closed down while winding up dropped
+                // straight back to the hurried hold and released whatever he had
+                // — so under real pressure no charge ever completed, and a Super
+                // Strike needs a *full* one.
+                if (brain.shotHeldTicks == 0) {
+                    const bool captain = w.registry.all_of<CCaptain>(entity);
+                    float nearestEnemy = 1e9f;
+                    for (auto [other, otherTeam, otherTransform] :
+                         w.registry.view<const CTeam, const CTransform>().each()) {
+                        if (otherTeam.team == team.team) continue;
+                        if (otherTeam.role == Role::Keeper) continue;
+                        nearestEnemy =
+                            std::min(nearestEnemy, length(otherTransform.pos - transform.pos));
+                    }
+
+                    // The thresholds are close in because the pitch is: ten
+                    // outfield players in forty metres by twenty-six means three
+                    // metres of space is a lot of space, and asking for five was
+                    // asking for a situation that does not arise.
+                    const TickCount full = w.tuning.ball.chargeFullTicks;
+                    brain.shotHoldTicks = 20;                        // someone is on me
+                    if (nearestEnemy > 1.8f) brain.shotHoldTicks = full * 3 / 4;
+                    if (nearestEnemy > 2.6f) brain.shotHoldTicks = full + 2;
+                    // A captain backs himself, and needs less room to decide to,
+                    // because a full charge is worth more in his boots.
+                    if (captain && nearestEnemy > 1.3f) brain.shotHoldTicks = full + 2;
+
+                    // Reaching full charge is not just a hard shot for a captain,
+                    // it is the Super Strike — so for him this is the read that
+                    // decides it, and reading it is the skill. It has to sit after
+                    // the rules above rather than inside the captain's own branch:
+                    // "in space, wind all the way up" already grants a full charge
+                    // on its own, so gating only the captain's clause gated
+                    // nothing, and a level set to commit four times in a hundred
+                    // still produced five Super Strikes a match.
+                    if (captain && brain.shotHoldTicks >= full) {
+                        Pcg32 read(w.rng.seed() ^ (static_cast<std::uint64_t>(selfId) << 40) ^
+                                   static_cast<std::uint64_t>(w.tick));
+                        if (!read.chance(w.difficulty().fullChargeChance)) {
+                            brain.shotHoldTicks = full * 3 / 4;
+                        }
+                    }
+                }
+                const TickCount hold = brain.shotHoldTicks;
+
                 if (brain.actionCooldown == 0) {
                     frame.held |= bit(Button::Shoot);
-                    if (brain.shotHeldTicks++ > 25) {
+                    if (brain.shotHeldTicks++ > hold) {
                         frame.held &= ~bit(Button::Shoot);
                         brain.shotHeldTicks = 0;
-                        brain.actionCooldown = 45;
+                        brain.actionCooldown = w.difficulty().ballActionCooldownTicks;
                     }
                 }
                 moveTarget = Vec3{attackingGoalX(w, team.team), 0.0f, transform.pos.z * 0.5f};
                 break;
+            }
 
             case AIAction::Pass: {
                 const entt::entity target = World::fromId(brain.actionTarget);
@@ -503,7 +623,7 @@ void sysAI(World& w) {
                                           rng.rangeFloat(-aimError, aimError)};
                     frame.move = Vec2{normalized(aim).x, -normalized(aim).z};
                     frame.held |= bit(Button::Pass);
-                    brain.actionCooldown = 30;
+                    brain.actionCooldown = w.difficulty().ballActionCooldownTicks * 2 / 3;
                 }
                 break;
             }
@@ -531,6 +651,7 @@ void sysAI(World& w) {
         }
 
         if (brain.actionCooldown > 0) --brain.actionCooldown;
+        if (brain.tackleCooldown > 0) --brain.tackleCooldown;
 
         // --- movement ----------------------------------------------------------
         // A pass already set the stick to aim; otherwise steer toward the target.
@@ -565,6 +686,34 @@ void sysAI(World& w) {
             }
         }
         if (brain.itemCooldown > 0) --brain.itemCooldown;
+
+        // --- the Super Strike meter -------------------------------------------
+        //
+        // Two timed clicks on a sweeping cursor, and the AI holds the shoot
+        // button rather than tapping it — so left alone it would arrive at the
+        // headline mechanic of the game and never press anything, time out at
+        // nought clicks and take the Fail grade every single time.
+        //
+        // This has to come after the action, because the action it is still in is
+        // Shoot, which holds the button down. Releasing between clicks is the
+        // whole point: the meter reads presses, and a held button is not one.
+        if (const auto* meter = w.registry.try_get<CSuperMeter>(entity)) {
+            frame.held &= ~bit(Button::Shoot);
+            frame.held &= ~bit(Button::LobShot);
+
+            // How close to the middle this level insists on before committing.
+            // Difficulty is decision quality, never a rule change: every level
+            // clicks the same meter, and a weaker one is simply happier with a
+            // worse moment. utilityNoise already says how sloppy a level is, so
+            // the window follows it rather than inventing a second knob that
+            // could disagree with the first.
+            const SuperTuning& st = w.tuning.super;
+            const float slop = w.difficulty().utilityNoise;
+            const float window = st.perfectWindow + (st.okWindow - st.perfectWindow) * slop;
+            if (std::abs(meter->cursor - 0.5f) <= window) {
+                frame.held |= bit(Button::Shoot);
+            }
+        }
 
         frame.deriveEdges(previousHeld);
         input.frame = frame;

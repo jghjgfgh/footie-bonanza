@@ -506,10 +506,24 @@ void tryCapture(World& w, CBall& ball, const CTransform& ballTransform, Vec3 bal
 
         // Too fast to control: a rocket cannot be casually trapped. An expected
         // pass is easier to take down than one you are lunging at.
-        const Vec3 relative = ballVelocity - controller.velocity;
-        const float threshold = isIntendedReceiver ? t.trapSpeedThreshold * 2.0f
-                                                   : t.trapSpeedThreshold;
-        if (length(relative) > threshold) continue;
+        if (ball.mode == BallMode::PassInFlight && !isIntendedReceiver) {
+            // Cutting out a pass is judged on the ball alone, not on the closing
+            // speed. Defending *is* running at the ball, and relative speed
+            // punishes exactly that: a defender sprinting into the lane added his
+            // own pace to the ball's and failed a test that the same defender
+            // standing still would have passed.
+            //
+            // Which leaves the ball's own speed as the thing that decides it, and
+            // that is the tier the passing model already describes — an ordinary
+            // pass can be read and cut out, a Perfect Pass is struck too hard to
+            // (DESIGN.md 4.5).
+            if (length(ballVelocity) > t.interceptSpeedThreshold) continue;
+        } else {
+            const Vec3 relative = ballVelocity - controller.velocity;
+            const float threshold =
+                isIntendedReceiver ? t.trapSpeedThreshold * 2.0f : t.trapSpeedThreshold;
+            if (length(relative) > threshold) continue;
+        }
 
         claimants.push_back(Candidate{entity, World::toId(entity), dist});
     }
@@ -524,8 +538,13 @@ void tryCapture(World& w, CBall& ball, const CTransform& ballTransform, Vec3 bal
     });
 
     const Candidate& winner = claimants.front();
-    const bool wasIntendedReceiver =
-        ball.mode == BallMode::PassInFlight && ball.intendedReceiver == winner.id;
+    // Both of these have to be answered before the ball changes hands, because
+    // giving it to the winner sets the mode to Carried. Reading ball.mode after
+    // that is how OnPassIntercepted came to be unreachable: the branch that emits
+    // it asked whether a pass was in flight, one line after the pass had stopped
+    // being in flight, so the answer was always no.
+    const bool wasPassInFlight = ball.mode == BallMode::PassInFlight;
+    const bool wasIntendedReceiver = wasPassInFlight && ball.intendedReceiver == winner.id;
 
     if (auto* state = w.registry.try_get<CCharState>(winner.entity)) {
         state->state = CharState::Trapping;
@@ -536,14 +555,18 @@ void tryCapture(World& w, CBall& ball, const CTransform& ballTransform, Vec3 bal
         possession->trappedFromPass = wasIntendedReceiver;
     }
 
-    const PossessionReason reason =
-        wasIntendedReceiver ? PossessionReason::Trap : PossessionReason::Loose;
+    // Taking a pass off somebody is a steal, not a loose ball landing at your
+    // feet, and the possession log should say which it was.
+    const PossessionReason reason = wasIntendedReceiver ? PossessionReason::Trap
+                                    : wasPassInFlight   ? PossessionReason::Steal
+                                                        : PossessionReason::Loose;
+    const EntityId passer = ball.lastToucher;
     giveToCarrier(w, ball, winner.id, reason);
 
     if (wasIntendedReceiver) {
-        w.bus.emit(OnPassComplete{ball.lastToucher, winner.id, false});
-    } else if (ball.mode == BallMode::PassInFlight) {
-        w.bus.emit(OnPassIntercepted{ball.lastToucher, winner.id});
+        w.bus.emit(OnPassComplete{passer, winner.id, false});
+    } else if (wasPassInFlight) {
+        w.bus.emit(OnPassIntercepted{passer, winner.id});
     }
 }
 

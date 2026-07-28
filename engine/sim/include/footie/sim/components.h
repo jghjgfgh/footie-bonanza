@@ -137,7 +137,19 @@ struct CAIBrain {
     // the schedule is identical run to run.
     TickCount decideIntervalTicks = 10;
     TickCount actionCooldown = 0;
+    // Tackling has its own clock. It used to share actionCooldown with shooting
+    // and passing, which quietly meant that raising the tackle cooldown — a
+    // difficulty knob about how often a defender lunges — also stopped that
+    // player shooting for the same three seconds. A captain who made a challenge
+    // could not then charge a Super Strike, and at the shipped difficulty
+    // captains started no charges at all.
+    TickCount tackleCooldown = 0;
     TickCount shotHeldTicks = 0;
+    // How long this wind-up was always going to be, decided when it started.
+    // Re-reading the situation every tick meant a player who began a shot in
+    // space and was then closed down abandoned it instantly, which is how the
+    // AI could never complete a charge under any real pressure.
+    TickCount shotHoldTicks = 0;
     TickCount itemCooldown = 0;   // stops an item being spammed the tick it is picked up
 
     bool makingRun = false;

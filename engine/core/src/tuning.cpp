@@ -66,6 +66,7 @@ void readBall(lua_State* L, BallTuning& t) {
     readFloat(L, "capture_radius", t.captureRadius);
     readFloat(L, "capture_cone_degrees", t.captureConeDegrees);
     readFloat(L, "trap_speed_threshold", t.trapSpeedThreshold);
+    readFloat(L, "intercept_speed_threshold", t.interceptSpeedThreshold);
     readTicks(L, "trapping_ticks", t.trappingTicks);
     readFloat(L, "dribble_distance", t.dribbleDistance);
     readFloat(L, "dribble_spring", t.dribbleSpring);
@@ -269,6 +270,9 @@ void readDifficultyLevel(lua_State* L, AIDifficulty& t) {
     readBool(L, "allow_tackle", t.allowTackle);
     readBool(L, "allow_sprint_steal", t.allowSprintSteal);
     readTicks(L, "tackle_cooldown_ticks", t.tackleCooldownTicks);
+    readTicks(L, "ball_action_cooldown_ticks", t.ballActionCooldownTicks);
+    readFloat(L, "one_timer_chance", t.oneTimerChance);
+    readFloat(L, "full_charge_chance", t.fullChargeChance);
     readFloat(L, "utility_noise", t.utilityNoise);
     readFloat(L, "aim_error", t.aimError);
     readTicks(L, "reaction_delay_ticks", t.reactionDelayTicks);
