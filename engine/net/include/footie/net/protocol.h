@@ -34,7 +34,7 @@ namespace fb {
 // Bumped whenever the meaning of any message changes. Peers that disagree here
 // cannot even parse each other's rejection, so it is the first field of the first
 // message and never moves.
-inline constexpr std::uint16_t kProtocolVersion = 4;
+inline constexpr std::uint16_t kProtocolVersion = 5;
 
 inline constexpr int kMaxInputFramesPerPacket = 8;
 inline constexpr std::size_t kMaxDisplayName = 31;
@@ -88,8 +88,10 @@ enum class ControlKind : std::uint8_t {
     ResyncRequest,
 
     // Pause is a vote that takes effect at an agreed tick, not a local freeze:
-    // there is no such thing as pausing someone else's simulation.
+    // there is no such thing as pausing someone else's simulation. A player asks
+    // with PauseVote; the arbiter answers everybody with PauseAt, naming the tick.
     PauseVote,
+    PauseAt,
 
     // A clean goodbye, so the other end can distinguish quitting from crashing.
     Bye,

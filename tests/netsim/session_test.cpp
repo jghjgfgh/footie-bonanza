@@ -513,3 +513,70 @@ TEST_CASE("a desync gets one repair attempt before the match is called off") {
     REQUIRE(session.guest.session.driver()->snapshotHash(settled, guestHash));
     CHECK(hostHash == guestHash);
 }
+
+TEST_CASE("pausing stops both machines on the same tick, and nobody gets taken over") {
+    // Online there is no such thing as pausing your own simulation: doing that while
+    // the other player carries on is just falling behind. A vote names a tick, both
+    // stop on it, and the tick sequence has no gap — so a replay of a paused match
+    // is identical to one that was never paused.
+    TwoPeerSession session(LinkQuality{/*latency=*/4, /*jitter=*/2, /*loss=*/0.0f});
+    session.bringUp();
+    session.host.startMatch();
+    session.guest.startMatch();
+
+    const auto step = [&] {
+        session.host.session.pump();
+        session.guest.session.pump();
+        session.host.play(session.host.sim->currentTick());
+        session.guest.play(session.guest.sim->currentTick());
+        session.network.advance();
+    };
+
+    for (int i = 0; i < 120; ++i) step();
+    REQUIRE(session.host.sim->currentTick() > 100);
+
+    // The guest — not the arbiter — asks for the pause, so the vote has to travel.
+    session.guest.session.votePause(true);
+    for (int i = 0; i < 60; ++i) step();
+
+    CHECK(session.host.session.isPaused());
+    CHECK(session.guest.session.isPaused());
+
+    // Stopped on the same tick, which is the whole point.
+    const Tick hostAt = session.host.sim->currentTick();
+    const Tick guestAt = session.guest.sim->currentTick();
+    CHECK(hostAt == guestAt);
+
+    // Held there, and — the part that is easy to get wrong — the player who is
+    // merely paused is not mistaken for one who has gone. The silence timer would
+    // have handed their slot to the AI twice over in this many frames.
+    for (int i = 0; i < 400; ++i) step();
+    CHECK(session.host.sim->currentTick() == hostAt);
+    CHECK(session.guest.sim->currentTick() == guestAt);
+    CHECK(session.host.session.driver()->aiTakeoverTick(1) == std::numeric_limits<Tick>::max());
+
+    bool anyAi = false;
+    for (auto [entity, human] : session.host.sim->world().registry.view<CHumanControlled>().each()) {
+        if (human.aiDriven) anyAi = true;
+    }
+    CHECK_FALSE(anyAi);
+
+    // And back to it.
+    session.host.session.votePause(false);
+    for (int i = 0; i < 200; ++i) step();
+
+    CHECK_FALSE(session.host.session.isPaused());
+    CHECK_FALSE(session.guest.session.isPaused());
+    CHECK(session.host.sim->currentTick() > hostAt + 100);
+    CHECK_FALSE(session.host.session.desync().detected);
+    CHECK_FALSE(session.guest.session.desync().detected);
+
+    // Same match on both sides afterwards.
+    const Tick settled = std::min(session.host.sim->currentTick(),
+                                  session.guest.sim->currentTick()) - 20;
+    std::uint64_t hostHash = 0;
+    std::uint64_t guestHash = 0;
+    REQUIRE(session.host.session.driver()->snapshotHash(settled, hostHash));
+    REQUIRE(session.guest.session.driver()->snapshotHash(settled, guestHash));
+    CHECK(hostHash == guestHash);
+}

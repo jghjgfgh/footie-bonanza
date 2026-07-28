@@ -527,10 +527,24 @@ int main(int argc, char** argv) {
             fb::logInfo("time scale -> x{:.2f}", renderer.cycleDebugTimeScale());
         }
 
+        // Opening the menu online is a request, not a freeze. Stopping our own
+        // simulation while the other machine plays on would just be falling behind,
+        // so the vote goes out and the match keeps running until everybody stops on
+        // the same tick — usually within a fifth of a second.
+        if (session) {
+            static bool votedPause = false;
+            if (menu.isOpen() != votedPause) {
+                votedPause = menu.isOpen();
+                session->votePause(votedPause);
+            }
+        }
+
         // Slow motion is applied here, in the outer loop, never inside the
         // simulation: it changes how much real time feeds the accumulator, so
-        // the tick sequence is untouched and a replay still holds.
-        timestep.setTimeScale(menu.isOpen() ? 0.0 : renderer.timeScale());
+        // the tick sequence is untouched and a replay still holds. Online the menu
+        // does not stop the clock by itself: the session decides when to stop, and
+        // the ticks it declines to run are what actually pauses the match.
+        timestep.setTimeScale((menu.isOpen() && !session) ? 0.0 : renderer.timeScale());
 
         const fb::FixedTimestep::Step step = timestep.advance(realDt);
         if (session) {
@@ -590,8 +604,9 @@ int main(int argc, char** argv) {
             for (const fb::SessionPeerView& peer : peers) {
                 if (peer.connected) rtt = std::max(rtt, peer.roundTripMs);
             }
-            netText = netStalling ? "waiting for the network"
-                                  : (rtt >= 0 ? std::to_string(rtt) + " ms" : "online");
+            netText = session->isPaused()  ? "paused"
+                      : netStalling          ? "waiting for the network"
+                      : (rtt >= 0 ? std::to_string(rtt) + " ms" : "online");
             if (!netStalling && session->clock().frameAdvantage > 0) {
                 netText += "  +" + std::to_string(session->clock().frameAdvantage);
             }

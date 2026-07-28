@@ -113,6 +113,16 @@ struct Session::Impl {
     // match while the repair was still in the post.
     Tick hashQuietUntil = 0;
 
+    // --- pause ---------------------------------------------------------------
+    // The tick everybody stops on, and whether we have reached it. Resuming is
+    // deliberately not tick-agreed: every peer is stopped on the same tick, so one
+    // starting a few frames of wall time before another changes nothing about the
+    // simulation — only about who sees the ball move first, and the frame-advantage
+    // pacing evens that out within a second.
+    Tick pauseAtTick = 0;
+    bool pausePending = false;
+    bool paused = false;
+
     void quietenHashChecks() {
         hashQuietUntil = driver.currentTick() + 180;   // three seconds
     }
@@ -773,8 +783,41 @@ struct Session::Impl {
                 break;
             }
             case ControlKind::PauseVote:
-                // Designed (DESIGN.md 3.7) and not built. Ignoring it is correct for
-                // now and better than half-applying it.
+                // Only the arbiter answers, so four peers voting at once produce one
+                // decision rather than four different ticks.
+                if (!isArbiter()) break;
+                if (message.flag != 0) {
+                    if (paused || pausePending) break;
+                    ControlMessage decision;
+                    decision.kind = ControlKind::PauseAt;
+                    decision.flag = 1;
+                    // Far enough ahead that every peer, including one running a few
+                    // ticks behind, can reach it before being told to stop.
+                    decision.tick = std::max(driver.currentTick(), catchUpTargetTick()) + 12;
+                    encodeControl(decision, scratch);
+                    broadcast(Channel::Control);
+                    onControl(selfIndex, decision);
+                } else {
+                    ControlMessage decision;
+                    decision.kind = ControlKind::PauseAt;
+                    decision.flag = 0;
+                    decision.tick = driver.currentTick();
+                    encodeControl(decision, scratch);
+                    broadcast(Channel::Control);
+                    onControl(selfIndex, decision);
+                }
+                break;
+
+            case ControlKind::PauseAt:
+                if (message.flag != 0) {
+                    pauseAtTick = message.tick;
+                    pausePending = true;
+                    logInfo("net: pausing at tick {}", message.tick);
+                } else {
+                    pausePending = false;
+                    paused = false;
+                    logInfo("net: resuming");
+                }
                 break;
         }
     }
@@ -1035,6 +1078,23 @@ TickOutcome Session::advance(std::span<const InputFrame> localFrames) {
     Impl& self = *impl_;
     if (self.sim == nullptr || self.state != SessionState::Playing) return TickOutcome::Stalled;
 
+    // Paused, or about to be. The simulation stops on the agreed tick and not a
+    // frame earlier — a peer that stopped as soon as it voted would simply be
+    // behind, which is the thing pause is supposed to avoid.
+    if (self.pausePending && !self.paused && self.driver.currentTick() >= self.pauseAtTick) {
+        self.paused = true;
+    }
+    if (self.paused) {
+        // Input keeps flowing while stopped, for two reasons: the silence timer that
+        // hands a slot to the AI must not fire on a player who is merely paused, and
+        // the frames for the ticks after the resume have to be in flight before the
+        // resume happens or everybody stalls on the first tick back.
+        const Tick resumeAt = self.driver.currentTick() +
+                              static_cast<Tick>(std::max(0, self.config.rollback.inputDelayTicks));
+        self.sendLocalInput(localFrames, resumeAt, true);
+        return TickOutcome::Paced;
+    }
+
     // Local input goes out first, whatever else is happening. A peer waiting for a
     // world is still holding a controller, and the rest of the session cannot
     // advance without its frames — that is a deadlock, and it is what this used to
@@ -1200,6 +1260,27 @@ TickOutcome Session::advance(std::span<const InputFrame> localFrames) {
 
     return advanced ? TickOutcome::Advanced : TickOutcome::Stalled;
 }
+
+void Session::votePause(bool wantPaused) {
+    Impl& self = *impl_;
+    if (self.transport == nullptr || self.state != SessionState::Playing) return;
+
+    ControlMessage vote;
+    vote.kind = ControlKind::PauseVote;
+    vote.flag = wantPaused ? 1 : 0;
+    vote.tick = self.driver.currentTick();
+    vote.slot = static_cast<std::uint8_t>(self.selfIndex);
+
+    // The arbiter decides, including when the arbiter is us.
+    if (self.isArbiter()) {
+        self.onControl(self.selfIndex, vote);
+        return;
+    }
+    encodeControl(vote, self.scratch);
+    self.broadcast(Channel::Control);
+}
+
+bool Session::isPaused() const { return impl_->paused; }
 
 void Session::leave() {
     Impl& self = *impl_;

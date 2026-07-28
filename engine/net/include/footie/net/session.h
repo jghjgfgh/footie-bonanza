@@ -184,6 +184,18 @@ public:
     // the previous frame again — and only show a connection indicator for Stalled.
     TickOutcome advance(std::span<const InputFrame> localFrames);
 
+    // Asks everybody to pause, or to carry on (DESIGN.md 3.7).
+    //
+    // A vote, not a command, and not a local freeze: pausing your own simulation
+    // while everyone else plays on is just falling behind. The arbiter names a tick,
+    // every peer stops on that same tick, and the tick sequence itself is untouched
+    // — so a replay of a paused match is identical to one that was never paused.
+    void votePause(bool wantPaused);
+
+    // True once the agreed tick has been reached. Between the vote and the tick, a
+    // peer is still playing.
+    bool isPaused() const;
+
     // Leaves cleanly, so the other end can tell quitting from crashing.
     void leave();
 
