@@ -80,10 +80,15 @@ add_executable(footie_netsim_tests
     netsim/protocol_test.cpp
     netsim/enet_test.cpp
     netsim/soak_test.cpp
+    netsim/chaos_rollback_test.cpp
 )
 target_link_libraries(footie_netsim_tests
-    PRIVATE footie_net footie_sim doctest::doctest footie_common_flags
+    PRIVATE footie_net footie_sim footie_script doctest::doctest footie_common_flags
 )
+# The chaos-rollback test runs the real content, so it needs to find it.
+target_compile_definitions(footie_netsim_tests PRIVATE
+    FOOTIE_TUNING_DIR="${CMAKE_SOURCE_DIR}/tuning"
+    FOOTIE_MODS_DIR="${CMAKE_SOURCE_DIR}/mods")
 add_test(NAME netsim COMMAND footie_netsim_tests)
 set_tests_properties(netsim PROPERTIES LABELS "determinism")
 

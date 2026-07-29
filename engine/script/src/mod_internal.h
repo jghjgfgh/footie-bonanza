@@ -106,6 +106,11 @@ struct Mod {
     struct ProjectileCallbacks {
         sol::protected_function onHitPlayer;
         sol::protected_function onHitGround;
+        // The tick this projectile was first noticed to be gone, or 0 while it is
+        // still alive. Entries are swept on a delay rather than dropped the moment
+        // the projectile lands, because "it landed" is a fact a rollback can undo:
+        // see sweepDeadSpawns.
+        Tick goneSince = 0;
     };
     std::map<EntityId, ProjectileCallbacks> projectileCallbacks;
 

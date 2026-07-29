@@ -249,10 +249,63 @@ struct ModHost::Impl {
                     callHandler(*mod, found->second.onHitGround, sol::object{});
                 }
 
-                // The projectile is gone by the time this lands, so its ledger entry
-                // and callbacks go with it.
-                mod->projectileCallbacks.erase(found);
-                std::erase(mod->ledger.entities, hit->hazardEntity);
+                // The entry is deliberately *not* dropped here. This is host-side
+                // state, which means it is not in the rollback snapshot — so
+                // erasing it on the hit made the hit permanent in a way the rest of
+                // the simulation is not. Re-simulating the same tick found no
+                // callbacks, silently skipped the mod's on_hit handler, and the
+                // bomb that knocked a player down on the speculative pass left him
+                // standing on the confirmed one. Twenty-two hits in a two-thousand
+                // tick chaos run took that path.
+                //
+                // sweepDeadSpawns clears it once the projectile has been gone for
+                // longer than any rollback can reach back.
+            }
+        }
+    }
+
+    // Drops the callbacks belonging to spawned entities that are well and truly
+    // gone. "Well and truly" is the whole point: a projectile that landed this tick
+    // may be airborne again in a moment, because a rollback restores the world to
+    // before it landed and re-simulates. Anything the host throws away the instant
+    // a projectile dies is therefore thrown away too early — the entity comes back
+    // and its callbacks do not.
+    //
+    // So the sweep lags, exactly as retired timer handlers do a few functions up —
+    // that path already got this right, and this one was simply never given the
+    // same treatment. kSpawnSweepGraceTicks is comfortably longer than the deepest
+    // rollback the driver will perform (8 ticks, DESIGN.md 3.7), so the entry
+    // outlives every window that could resurrect it. Entity ids carry EnTT's
+    // version bits, so a recycled slot reads as a different id and cannot inherit
+    // a stale entry in the meantime.
+    static constexpr TickCount kSpawnSweepGraceTicks = 120;
+
+    void sweepDeadSpawns() {
+        if (!world) return;
+        const Tick now = world->tick;
+
+        for (auto& mod : mods) {
+            for (auto it = mod->projectileCallbacks.begin();
+                 it != mod->projectileCallbacks.end();) {
+                if (world->valid(it->first)) {
+                    it->second.goneSince = 0;
+                    ++it;
+                    continue;
+                }
+                if (it->second.goneSince == 0 || it->second.goneSince > now) {
+                    // Either newly gone, or the clock has moved backwards under us
+                    // — which is exactly what a rollback looks like from here, and
+                    // is a reason to start the count again rather than to finish it.
+                    it->second.goneSince = now;
+                    ++it;
+                    continue;
+                }
+                if (now - it->second.goneSince < kSpawnSweepGraceTicks) {
+                    ++it;
+                    continue;
+                }
+                std::erase(mod->ledger.entities, it->first);
+                it = mod->projectileCallbacks.erase(it);
             }
         }
     }
@@ -715,6 +768,8 @@ void ModHost::tick(World& world) {
         impl_->runTimers(*mod);
         mod->vm.stepGc();
     }
+
+    impl_->sweepDeadSpawns();
 }
 
 float ModHost::itemUtility(World& world, EntityId user, ContentId item) {
