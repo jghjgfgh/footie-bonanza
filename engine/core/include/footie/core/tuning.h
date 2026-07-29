@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "footie/core/math.h"
@@ -554,6 +555,11 @@ public:
     // Hash over the loaded values. Phase 8's parity handshake compares this
     // between peers, since mismatched tuning desyncs a session.
     std::uint64_t contentHash() const;
+
+    // The same thing itemised, one entry per table, so a refused session can say
+    // which file to go and look at rather than quoting the total at somebody.
+    // contentHash is built from these, so the two cannot drift apart.
+    std::vector<std::pair<std::string, std::uint64_t>> tableHashes() const;
 
 private:
     struct WatchedFile {

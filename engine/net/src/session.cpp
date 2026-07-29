@@ -365,6 +365,8 @@ struct Session::Impl {
         hello.tuningHash = identity.tuningHash;
         hello.localPlayers = static_cast<std::uint8_t>(std::max(1, identity.localPlayers));
         hello.displayName = identity.displayName;
+        hello.content = identity.content;
+        hello.tuning = identity.tuning;
         return hello;
     }
 
@@ -389,14 +391,26 @@ struct Session::Impl {
         }
         if (hello.contentHash != identity.contentHash) {
             reject.reason = RejectReason::ContentMismatch;
-            reject.detail = "a different set of mods (" + hex(hello.contentHash) + " against " +
-                            hex(identity.contentHash) + ")";
+            // Name the mods. Two hashes tell a player that something is wrong and
+            // nothing whatsoever about what to do next, which in practice means
+            // deleting things at random until it connects.
+            reject.detail = describeContentDiff(hello.content, identity.content);
+            if (reject.detail.empty()) {
+                // Hashes disagree but the lists match: something that is hashed and
+                // not listed, such as a mod that failed to load on one side.
+                reject.detail = "the mod sets hash differently (" + hex(hello.contentHash) +
+                                " against " + hex(identity.contentHash) +
+                                ") though both list the same mods";
+            }
             return false;
         }
         if (hello.tuningHash != identity.tuningHash) {
             reject.reason = RejectReason::ContentMismatch;
-            reject.detail = "different tuning values (" + hex(hello.tuningHash) + " against " +
-                            hex(identity.tuningHash) + ")";
+            const std::string which = describeTuningDiff(hello.tuning, identity.tuning);
+            reject.detail = which.empty()
+                                ? "different tuning values (" + hex(hello.tuningHash) +
+                                      " against " + hex(identity.tuningHash) + ")"
+                                : "different tuning: " + which;
             return false;
         }
         return true;

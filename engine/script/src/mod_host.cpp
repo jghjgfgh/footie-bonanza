@@ -867,6 +867,7 @@ std::vector<ModStatus> ModHost::status() const {
         status.name = mod->manifest.name;
         status.version = mod->manifest.version;
         status.loaded = mod->vm.isOpen();
+        status.sourceHash = mod->sourceHash;
         status.disabled = mod->disabled;
         status.suspended = impl_->currentTick() < mod->suspendedUntil;
         status.strikes = mod->strikes;

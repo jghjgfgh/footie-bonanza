@@ -1,5 +1,6 @@
 #include "footie/net/protocol.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace fb {
@@ -125,6 +126,21 @@ void encodeHello(const HelloMessage& message, std::vector<std::uint8_t>& out) {
     w.u64(message.tuningHash);
     w.u8(message.localPlayers);
     w.text(message.displayName, kMaxDisplayName);
+
+    // Truncated rather than refused if a machine somehow has more mods than the
+    // wire allows: the hashes above are what actually decides parity, so a
+    // shortened list costs an unhelpful diff, not a wrong verdict.
+    const auto writeList = [&](const std::vector<ContentEntry>& list) {
+        const std::size_t count = std::min(list.size(), kMaxContentEntries);
+        w.u8(static_cast<std::uint8_t>(count));
+        for (std::size_t i = 0; i < count; ++i) {
+            w.text(list[i].id, kMaxContentId);
+            w.text(list[i].version, kMaxContentVersion);
+            w.u64(list[i].sourceHash);
+        }
+    };
+    writeList(message.content);
+    writeList(message.tuning);
 }
 
 bool decodeHello(std::span<const std::uint8_t> bytes, HelloMessage& out) {
@@ -139,6 +155,24 @@ bool decodeHello(std::span<const std::uint8_t> bytes, HelloMessage& out) {
     m.tuningHash = r.u64();
     m.localPlayers = r.u8();
     m.displayName = r.text(kMaxDisplayName);
+
+    const auto readList = [&](std::vector<ContentEntry>& into) {
+        const std::size_t count = r.u8();
+        if (r.failed || count > kMaxContentEntries) {
+            r.failed = true;
+            return;
+        }
+        into.reserve(count);
+        for (std::size_t i = 0; i < count && !r.failed; ++i) {
+            ContentEntry entry;
+            entry.id = r.text(kMaxContentId);
+            entry.version = r.text(kMaxContentVersion);
+            entry.sourceHash = r.u64();
+            into.push_back(std::move(entry));
+        }
+    };
+    readList(m.content);
+    readList(m.tuning);
     if (r.failed) return false;
     out = std::move(m);
     return true;
@@ -338,6 +372,72 @@ Platform currentPlatform() {
 #else
     return Platform::Unknown;
 #endif
+}
+
+std::string describeContentDiff(const std::vector<ContentEntry>& joiner,
+                                const std::vector<ContentEntry>& host) {
+    // Sorted by id so the sentence does not depend on load order, and so the two
+    // machines produce the same sentence about the same disagreement.
+    const auto byId = [](std::vector<ContentEntry> list) {
+        std::sort(list.begin(), list.end(),
+                  [](const ContentEntry& a, const ContentEntry& b) { return a.id < b.id; });
+        return list;
+    };
+    const std::vector<ContentEntry> mine = byId(host);
+    const std::vector<ContentEntry> yours = byId(joiner);
+
+    const auto find = [](const std::vector<ContentEntry>& list, const std::string& id) {
+        return std::find_if(list.begin(), list.end(),
+                            [&](const ContentEntry& e) { return e.id == id; });
+    };
+
+    std::vector<std::string> parts;
+    for (const ContentEntry& entry : mine) {
+        const auto found = find(yours, entry.id);
+        if (found == yours.end()) {
+            parts.push_back("the host has " + entry.id + " " + entry.version +
+                            " and the joiner does not");
+        } else if (found->sourceHash != entry.sourceHash) {
+            // Same mod, different scripts. Worth spelling out when the versions
+            // agree, because that is the case a player will otherwise swear is
+            // impossible.
+            parts.push_back(found->version == entry.version
+                                ? entry.id + " " + entry.version +
+                                      " differs (same version, edited scripts)"
+                                : entry.id + " is " + entry.version + " on the host and " +
+                                      found->version + " on the joiner");
+        }
+    }
+    for (const ContentEntry& entry : yours) {
+        if (find(mine, entry.id) == mine.end()) {
+            parts.push_back("the joiner has " + entry.id + " " + entry.version +
+                            " and the host does not");
+        }
+    }
+
+    if (parts.empty()) return {};
+
+    std::string out = parts.front();
+    for (std::size_t i = 1; i < parts.size(); ++i) out += "; " + parts[i];
+    return out;
+}
+
+std::string describeTuningDiff(const std::vector<ContentEntry>& joiner,
+                               const std::vector<ContentEntry>& host) {
+    std::vector<std::string> differing;
+    for (const ContentEntry& mine : host) {
+        const auto found = std::find_if(joiner.begin(), joiner.end(),
+                                        [&](const ContentEntry& e) { return e.id == mine.id; });
+        if (found != joiner.end() && found->sourceHash != mine.sourceHash) {
+            differing.push_back(mine.id);
+        }
+    }
+    std::sort(differing.begin(), differing.end());
+    if (differing.empty()) return {};
+
+    std::string out = differing.front();
+    for (std::size_t i = 1; i < differing.size(); ++i) out += ", " + differing[i];
+    return out + (differing.size() == 1 ? " differs" : " differ");
 }
 
 std::string describeReject(const RejectMessage& message) {

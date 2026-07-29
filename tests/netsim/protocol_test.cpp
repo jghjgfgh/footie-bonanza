@@ -35,6 +35,9 @@ TEST_CASE("every message round trips exactly") {
         sent.tuningHash = 0xDEADBEEF12345678ULL;
         sent.localPlayers = 2;
         sent.displayName = "a player with a fairly long name";
+        sent.content = {{"base-items", "1.0.0", 0x1111222233334444ULL},
+                        {"base-roster", "2.1.3", 0x5555666677778888ULL}};
+        sent.tuning = {{"ball.lua", {}, 0x99990000ULL}, {"keeper.lua", {}, 0xAAAA1111ULL}};
         encodeHello(sent, bytes);
 
         HelloMessage got;
@@ -47,6 +50,18 @@ TEST_CASE("every message round trips exactly") {
         CHECK(got.localPlayers == sent.localPlayers);
         // Truncated to the limit rather than refused: a long name is not an attack.
         CHECK(got.displayName == sent.displayName.substr(0, kMaxDisplayName));
+
+        REQUIRE(got.content.size() == sent.content.size());
+        for (std::size_t i = 0; i < got.content.size(); ++i) {
+            CHECK(got.content[i].id == sent.content[i].id);
+            CHECK(got.content[i].version == sent.content[i].version);
+            CHECK(got.content[i].sourceHash == sent.content[i].sourceHash);
+        }
+        REQUIRE(got.tuning.size() == sent.tuning.size());
+        for (std::size_t i = 0; i < got.tuning.size(); ++i) {
+            CHECK(got.tuning[i].id == sent.tuning[i].id);
+            CHECK(got.tuning[i].sourceHash == sent.tuning[i].sourceHash);
+        }
     }
 
     SUBCASE("welcome") {
@@ -220,4 +235,119 @@ TEST_CASE("random bytes never decode as anything") {
         (void)decodeControl(junk, control);
     }
     CHECK(true);
+}
+
+TEST_CASE("a mod list arriving from a stranger is bounded") {
+    // The list is attacker-controlled in both its length and its strings, so it
+    // gets the same treatment as every other count on the wire: refused when it
+    // claims more than it carries, and never trusted about its own size.
+    HelloMessage hello;
+    hello.buildId = 0x1234;
+    hello.displayName = "someone";
+    for (int i = 0; i < 4; ++i) {
+        hello.content.push_back({"mod-" + std::to_string(i), "1.0.0",
+                                 static_cast<std::uint64_t>(i)});
+    }
+
+    std::vector<std::uint8_t> bytes;
+    encodeHello(hello, bytes);
+
+    HelloMessage whole;
+    REQUIRE(decodeHello(bytes, whole));
+    CHECK(whole.content.size() == 4);
+
+    // Every truncation of a message carrying a list must be refused rather than
+    // survived — the case where a decoder allocates from a count and then reads.
+    for (std::size_t length = 0; length < bytes.size(); ++length) {
+        std::vector<std::uint8_t> cut(bytes.begin(),
+                                      bytes.begin() + static_cast<std::ptrdiff_t>(length));
+        HelloMessage got;
+        CAPTURE(length);
+        CHECK_FALSE(decodeHello(cut, got));
+    }
+
+    // More entries than the wire allows are truncated on the way out rather than
+    // refused on the way in: the hashes decide parity, so a shortened list costs a
+    // vaguer diff and nothing else.
+    HelloMessage huge;
+    huge.displayName = "someone";
+    for (std::size_t i = 0; i < kMaxContentEntries + 20; ++i) {
+        huge.content.push_back({"mod", "1.0.0", i});
+    }
+    std::vector<std::uint8_t> hugeBytes;
+    encodeHello(huge, hugeBytes);
+    HelloMessage gotHuge;
+    REQUIRE(decodeHello(hugeBytes, gotHuge));
+    CHECK(gotHuge.content.size() == kMaxContentEntries);
+}
+
+TEST_CASE("a content mismatch is described in terms of mods, not hashes") {
+    const std::vector<ContentEntry> ours = {
+        {"base-items", "1.0.0", 0xAAAA},
+        {"base-roster", "1.0.0", 0xBBBB},
+        {"base-hazards", "1.0.0", 0xCCCC},
+    };
+
+    SUBCASE("identical sets have nothing to say") {
+        CHECK(describeContentDiff(ours, ours).empty());
+    }
+
+    SUBCASE("a mod the joiner does not have") {
+        std::vector<ContentEntry> theirs = ours;
+        theirs.erase(theirs.begin() + 2);   // no base-hazards
+        const std::string diff = describeContentDiff(theirs, ours);
+        CHECK(diff.find("the host has base-hazards 1.0.0 and the joiner does not") !=
+              std::string::npos);
+    }
+
+    SUBCASE("a mod the host does not have") {
+        std::vector<ContentEntry> theirs = ours;
+        theirs.push_back({"crazy-bombs", "1.2.0", 0xDDDD});
+        const std::string diff = describeContentDiff(theirs, ours);
+        CHECK(diff.find("the joiner has crazy-bombs 1.2.0 and the host does not") !=
+              std::string::npos);
+    }
+
+    SUBCASE("different versions of the same mod") {
+        std::vector<ContentEntry> theirs = ours;
+        theirs[0] = {"base-items", "1.1.0", 0xEEEE};
+        const std::string diff = describeContentDiff(theirs, ours);
+        CHECK(diff.find("base-items is 1.0.0 on the host and 1.1.0 on the joiner") !=
+              std::string::npos);
+    }
+
+    SUBCASE("same version, edited scripts") {
+        // The case a version comparison calls a match, and the one a player will
+        // insist is impossible until it is spelled out.
+        std::vector<ContentEntry> theirs = ours;
+        theirs[1].sourceHash = 0x9999;
+        const std::string diff = describeContentDiff(theirs, ours);
+        CHECK(diff.find("base-roster 1.0.0 differs (same version, edited scripts)") !=
+              std::string::npos);
+    }
+
+    SUBCASE("both machines describe the same disagreement identically") {
+        // Load order must not change the sentence, or two players comparing notes
+        // are reading different reports of one problem.
+        std::vector<ContentEntry> shuffled = {ours[2], ours[0], ours[1]};
+        shuffled.erase(shuffled.begin());   // drop base-hazards
+        std::vector<ContentEntry> alsoShuffled = {ours[1], ours[0]};
+        CHECK(describeContentDiff(shuffled, ours) == describeContentDiff(alsoShuffled, ours));
+    }
+}
+
+TEST_CASE("a tuning mismatch names the files, not the total") {
+    const std::vector<ContentEntry> host = {
+        {"ball.lua", {}, 0x1111}, {"keeper.lua", {}, 0x2222}, {"combat.lua", {}, 0x3333}};
+
+    CHECK(describeTuningDiff(host, host).empty());
+
+    std::vector<ContentEntry> joiner = host;
+    joiner[1].sourceHash = 0x9999;
+    CHECK(describeTuningDiff(joiner, host) == "keeper.lua differs");
+
+    joiner[0].sourceHash = 0x8888;
+    // Sorted, and plural when it should be: two machines reporting the same
+    // disagreement have to produce the same sentence.
+    CHECK(describeTuningDiff(joiner, host) == "ball.lua, keeper.lua differ");
 }

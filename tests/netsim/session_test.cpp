@@ -41,6 +41,8 @@ SessionIdentity identityFor(const char* name) {
     identity.tuningHash = 0x7115U;
     identity.displayName = name;
     identity.localPlayers = 1;
+    identity.content = {{"base-items", "1.0.0", 0xA11ULL},
+                        {"base-roster", "1.0.0", 0xB22ULL}};
     return identity;
 }
 
@@ -139,6 +141,7 @@ TEST_CASE("a peer with different mods is refused, and told why") {
 
     SessionIdentity theirs = identityFor("guest");
     theirs.contentHash ^= 0xBADC0DEULL;   // one different mod is enough
+    theirs.content.push_back({"crazy-bombs", "1.2.0", 0xC33ULL});
 
     REQUIRE(host.session.host(*host.transport, 7777, identityFor("host"), matchSettings(),
                               configFor()));
@@ -153,8 +156,41 @@ TEST_CASE("a peer with different mods is refused, and told why") {
 
     CHECK(guest.session.state() == SessionState::Failed);
     // Refusing is easy; refusing legibly is the part worth testing. A player who
-    // sees "desynced" learns nothing they can act on.
-    CHECK(guest.session.failureText().find("mods") != std::string::npos);
+    // sees "desynced" learns nothing they can act on — and neither does one who is
+    // handed two 64-bit hashes. The refusal has to name the mod.
+    const std::string why = guest.session.failureText();
+    CAPTURE(why);
+    CHECK(why.find("crazy-bombs") != std::string::npos);
+}
+
+TEST_CASE("a missing mod is named as missing, not merely as a mismatch") {
+    // The other direction, which is the common one in practice: the host is running
+    // something the joiner never downloaded.
+    LoopbackNetwork network;
+    Machine host;
+    Machine guest;
+    host.transport = &network.addEndpoint();
+    guest.transport = &network.addEndpoint();
+
+    SessionIdentity hostIdentity = identityFor("host");
+    hostIdentity.content.push_back({"base-hazards", "1.0.0", 0xD44ULL});
+    hostIdentity.contentHash ^= 0xFEEDULL;
+
+    REQUIRE(host.session.host(*host.transport, 7777, hostIdentity, matchSettings(), configFor()));
+    REQUIRE(guest.session.join(*guest.transport, "127.0.0.1", 7777, identityFor("guest"),
+                               configFor()));
+    network.connect(0, 1);
+
+    for (int i = 0; i < 60 && guest.session.state() != SessionState::Failed; ++i) {
+        host.session.pump();
+        guest.session.pump();
+        network.advance();
+    }
+
+    REQUIRE(guest.session.state() == SessionState::Failed);
+    const std::string why = guest.session.failureText();
+    CAPTURE(why);
+    CHECK(why.find("base-hazards") != std::string::npos);
 }
 
 TEST_CASE("two peers play a minute of football over a bad link") {

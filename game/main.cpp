@@ -231,6 +231,16 @@ int main(int argc, char** argv) {
         identity.buildId = fb::hashBytes(identity.buildLabel.data(), identity.buildLabel.size());
         identity.contentHash = mods.contentHash();
         identity.tuningHash = tuning.contentHash();
+        // The list as well as the hash, so a refused join can name the mod that
+        // differs instead of quoting two hex numbers at somebody who just
+        // downloaded the game.
+        for (const fb::ModStatus& mod : mods.status()) {
+            if (mod.disabled) continue;
+            identity.content.push_back(fb::ContentEntry{mod.id, mod.version, mod.sourceHash});
+        }
+        for (const auto& [file, hash] : tuning.tableHashes()) {
+            identity.tuning.push_back(fb::ContentEntry{file, {}, hash});
+        }
         identity.displayName = "player";
         identity.localPlayers = std::max(1, localPlayers);
         return identity;

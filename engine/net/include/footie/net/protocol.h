@@ -99,6 +99,18 @@ enum class ControlKind : std::uint8_t {
 
 // --- messages ---------------------------------------------------------------------
 
+// One loaded mod, as the other end needs to see it.
+//
+// The hash is of the script source as it was actually run, not the version string:
+// two players can both have "crazy-bombs 1.2.0" and one of them can have edited it,
+// and a diff that only compared versions would call that a match and let it become
+// a desync in the second half.
+struct ContentEntry {
+    std::string id;
+    std::string version;
+    std::uint64_t sourceHash = 0;
+};
+
 // Sent by a joiner the moment the socket comes up. Everything needed to decide
 // whether these two machines can play the same match.
 struct HelloMessage {
@@ -114,9 +126,25 @@ struct HelloMessage {
     std::uint64_t tuningHash = 0;     // every tuning table
     std::uint8_t localPlayers = 1;    // couch co-op joining as one peer
     std::string displayName;
+
+    // The mods themselves, not just their hash. contentHash alone can say "these
+    // differ" and nothing more, which leaves a player holding two 64-bit numbers
+    // and no idea which mod to go and fix — the same reason buildLabel travels
+    // beside buildId above. This is also exactly what the lobby needs in order to
+    // show both sides' mod lists.
+    std::vector<ContentEntry> content;
+
+    // The tuning tables, one entry per file, version unused — both machines always
+    // have all of them, so the only question is which ones disagree. Same reason as
+    // above: "different tuning values" is not something a player can act on, and
+    // "keeper.lua differs" is.
+    std::vector<ContentEntry> tuning;
 };
 
 inline constexpr std::size_t kMaxBuildLabel = 63;
+inline constexpr std::size_t kMaxContentEntries = 64;
+inline constexpr std::size_t kMaxContentId = 63;
+inline constexpr std::size_t kMaxContentVersion = 31;
 
 // The host's answer: who you are in this session, and what match you are joining.
 struct WelcomeMessage {
@@ -215,5 +243,21 @@ Platform currentPlatform();
 
 // A readable explanation of a refusal, for the UI and the log.
 std::string describeReject(const RejectMessage& message);
+
+// Why two content sets differ, in words a player can act on: which mods one side
+// is missing, and which they both have but do not agree about.
+//
+// The sides are named rather than referred to as "them" and "us", because this
+// sentence is composed by the host, sent to the joiner and printed in both their
+// logs — so any pronoun in it is read from two opposite directions and is wrong
+// from one of them. Ordered by mod id, so both machines describe one disagreement
+// with one sentence.
+std::string describeContentDiff(const std::vector<ContentEntry>& joiner,
+                                const std::vector<ContentEntry>& host);
+
+// Which tuning files the two machines disagree about. Unlike mods, both sides have
+// every table, so this only ever names the ones whose values differ.
+std::string describeTuningDiff(const std::vector<ContentEntry>& joiner,
+                               const std::vector<ContentEntry>& host);
 
 }  // namespace fb

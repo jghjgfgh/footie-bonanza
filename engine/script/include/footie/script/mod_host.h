@@ -43,6 +43,10 @@ struct ModStatus {
     std::string name;
     std::string version;
     bool loaded = false;
+    // The scripts as they were actually run, not the version string. Two players
+    // can both have "crazy-bombs 1.2.0" and one of them can have edited it, which
+    // is a difference the online parity diff has to be able to name.
+    std::uint64_t sourceHash = 0;
     bool disabled = false;      // stopped until someone re-enables it
     bool suspended = false;     // sitting out an overrun
     int strikes = 0;

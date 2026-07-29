@@ -465,17 +465,36 @@ bool TuningStore::pollForChanges() {
     return reloaded;
 }
 
+std::vector<std::pair<std::string, std::uint64_t>> TuningStore::tableHashes() const {
+    // Named for the file each table is loaded from, since the name is there to be
+    // read by somebody deciding what to re-download.
+    const auto one = [](const char* name, const void* bytes, std::size_t size) {
+        StateHasher h;
+        h.bytes(bytes, size);
+        return std::make_pair(std::string(name), h.digest());
+    };
+    return {
+        one("movement.lua", &tables_.movement, sizeof(tables_.movement)),
+        one("juice.lua", &tables_.juice, sizeof(tables_.juice)),
+        one("ball.lua", &tables_.ball, sizeof(tables_.ball)),
+        one("combat.lua", &tables_.combat, sizeof(tables_.combat)),
+        one("rules.lua", &tables_.rules, sizeof(tables_.rules)),
+        one("keeper.lua", &tables_.keeper, sizeof(tables_.keeper)),
+        one("camera.lua", &tables_.camera, sizeof(tables_.camera)),
+        one("super.lua", &tables_.super, sizeof(tables_.super)),
+        one("difficulty.lua", &tables_.difficulty, sizeof(tables_.difficulty)),
+    };
+}
+
 std::uint64_t TuningStore::contentHash() const {
+    // Built from the itemised list rather than beside it, so a table added to one
+    // and forgotten in the other cannot leave the handshake comparing a hash that
+    // covers it against a diff that does not.
     StateHasher h;
-    h.bytes(&tables_.movement, sizeof(tables_.movement));
-    h.bytes(&tables_.juice, sizeof(tables_.juice));
-    h.bytes(&tables_.ball, sizeof(tables_.ball));
-    h.bytes(&tables_.combat, sizeof(tables_.combat));
-    h.bytes(&tables_.rules, sizeof(tables_.rules));
-    h.bytes(&tables_.keeper, sizeof(tables_.keeper));
-    h.bytes(&tables_.camera, sizeof(tables_.camera));
-    h.bytes(&tables_.super, sizeof(tables_.super));
-    h.bytes(&tables_.difficulty, sizeof(tables_.difficulty));
+    for (const auto& [name, hash] : tableHashes()) {
+        h.bytes(name.data(), name.size());
+        h.value(hash);
+    }
     return h.digest();
 }
 

@@ -61,6 +61,11 @@ struct SessionIdentity {
     std::string buildLabel;           // what to call it when refusing a session
     std::uint64_t contentHash = 0;    // enabled mods: ids, versions, script sources
     std::uint64_t tuningHash = 0;
+    // The same mods, itemised. The hash decides whether to refuse; this decides
+    // whether the refusal tells anybody anything.
+    std::vector<ContentEntry> content;
+    // One entry per tuning file, so a mismatch can name the file.
+    std::vector<ContentEntry> tuning;
     std::string displayName;
     int localPlayers = 1;             // couch co-op joining as a single peer
 };
