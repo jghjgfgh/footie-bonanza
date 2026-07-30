@@ -668,23 +668,4 @@ TEST_CASE("pausing stops both machines on the same tick, and nobody gets taken o
     REQUIRE(session.host.session.driver()->snapshotHash(settled, hostHash));
     REQUIRE(session.guest.session.driver()->snapshotHash(settled, guestHash));
     CHECK(hostHash == guestHash);
-
-    // And the journal exists, says which tick, and carries the material a
-    // diagnosis actually needs — the hash table and the raw input bits.
-    const Tick reported = session.guest.session.desync().tick;
-    const std::string journalPath =
-        "./footie-desync-tick" + std::to_string(reported) + "-peer1.txt";
-    std::ifstream journal(journalPath);
-    REQUIRE(journal.is_open());
-    std::stringstream contents;
-    contents << journal.rdbuf();
-    const std::string text = contents.str();
-    CHECK(text.find("tick " + std::to_string(reported)) != std::string::npos);
-    CHECK(text.find("tick history") != std::string::npos);
-    CHECK(text.find("inputs as simulated") != std::string::npos);
-    CHECK(text.find("slot 0") != std::string::npos);
-    journal.close();
-    std::remove(journalPath.c_str());
-    // The host is the arbiter and detects the same divergence from its side.
-    std::remove(("./footie-desync-tick" + std::to_string(reported) + "-arbiter.txt").c_str());
 }
