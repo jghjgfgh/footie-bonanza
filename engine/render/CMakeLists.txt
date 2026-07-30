@@ -10,6 +10,7 @@ add_library(footie_render STATIC
     src/menu.cpp
     src/particles.cpp
     src/setup_screen.cpp
+    src/lobby_screen.cpp
     src/input_devices.cpp
     src/gc_adapter.cpp
 )
@@ -23,8 +24,12 @@ if(UNIX AND NOT APPLE)
     target_link_libraries(footie_render PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
+# footie_net appears here for the lobby, which draws what the session knows about
+# its peers. The dependency points the safe way — net knows nothing about render —
+# and the lobby takes the session's plain view structs rather than the session, so
+# it stays testable without a transport.
 target_link_libraries(footie_render
-    PUBLIC  footie_sim footie_anim raylib
+    PUBLIC  footie_sim footie_anim footie_net raylib
     PRIVATE footie_common_flags
 )
 

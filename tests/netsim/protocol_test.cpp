@@ -76,6 +76,8 @@ TEST_CASE("every message round trips exactly") {
         sent.squads[1] = 0x2222;
         sent.arena = 0x3333;
         sent.startTick = 90;
+        sent.buildLabel = "c1fc1f9";
+        sent.content = {{"base-items", "1.0.0", 0xAAAAULL}};
         encodeWelcome(sent, bytes);
 
         WelcomeMessage got;
@@ -88,6 +90,10 @@ TEST_CASE("every message round trips exactly") {
         CHECK(got.squads[1] == sent.squads[1]);
         CHECK(got.arena == sent.arena);
         CHECK(got.startTick == sent.startTick);
+        CHECK(got.buildLabel == sent.buildLabel);
+        REQUIRE(got.content.size() == 1);
+        CHECK(got.content[0].id == sent.content[0].id);
+        CHECK(got.content[0].sourceHash == sent.content[0].sourceHash);
     }
 
     SUBCASE("inputs") {

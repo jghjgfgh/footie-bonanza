@@ -157,6 +157,13 @@ struct WelcomeMessage {
     std::uint64_t squads[2] = {0, 0};
     std::uint64_t arena = 0;
     std::uint32_t startTick = 0;      // the tick the match begins on
+
+    // What the host is running. The joiner already sent its own list in the Hello;
+    // this is the other half, so both ends can show the same lobby rather than each
+    // knowing only about itself. Parity has already passed by the time a Welcome is
+    // sent, so this is for reading, not for deciding.
+    std::string buildLabel;
+    std::vector<ContentEntry> content;
 };
 
 struct RejectMessage {

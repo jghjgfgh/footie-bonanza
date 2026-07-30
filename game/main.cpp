@@ -23,6 +23,7 @@
 #include "footie/core/tuning.h"
 #include "footie/render/input_devices.h"
 #include "footie/audio/audio.h"
+#include "footie/render/lobby_screen.h"
 #include "footie/render/menu.h"
 #include "footie/net/enet_transport.h"
 #include "footie/net/session.h"
@@ -246,6 +247,12 @@ int main(int argc, char** argv) {
         return identity;
     };
 
+    // What this machine told the session it was running, kept for the lobby: the
+    // screen shows the identity that actually went over the wire, not a fresh one
+    // that could have drifted from it.
+    fb::SessionIdentity onlineIdentity;
+    fb::LobbyScreen lobby;
+
     // Opens a session and waits for the other side. The match is not spawned here:
     // a joiner does not know what it is joining until the Welcome arrives, and the
     // host does not know how many humans are in the match until someone joins.
@@ -258,6 +265,7 @@ int main(int argc, char** argv) {
         config.rollback.maxRollbackTicks = 8;
         config.rollback.historyTicks = 24;
 
+        onlineIdentity = identityFor(chosen.humanSlots);
         if (chosen.network == fb::NetworkRole::Host) {
             fb::SessionMatch settings;
             settings.seed = 0x5052494b45525321ULL;
@@ -266,8 +274,7 @@ int main(int argc, char** argv) {
             settings.squads[0] = chosen.squads[0];
             settings.squads[1] = chosen.squads[1];
             settings.arena = chosen.arena;
-            if (!session->host(*transport, chosen.port, identityFor(chosen.humanSlots), settings,
-                               config)) {
+            if (!session->host(*transport, chosen.port, onlineIdentity, settings, config)) {
                 netText = session->failureText();
                 session.reset();
                 transport.reset();
@@ -276,8 +283,8 @@ int main(int argc, char** argv) {
             netText = "waiting for a player on port " + std::to_string(chosen.port);
             awaitingSession = true;
         } else {
-            if (!session->join(*transport, chosen.address, chosen.port,
-                               identityFor(chosen.humanSlots), config)) {
+            if (!session->join(*transport, chosen.address, chosen.port, onlineIdentity,
+                               config)) {
                 netText = session->failureText();
                 session.reset();
                 transport.reset();
@@ -363,6 +370,22 @@ int main(int argc, char** argv) {
         if (session && awaitingSession) {
             session->pump();
 
+            // A lobby you cannot leave is a bug by another name: a host waiting on
+            // a port had no way back to the menu short of quitting the game.
+            bool cancelled = IsKeyPressed(KEY_ESCAPE);
+            for (int pad = 0; pad < 8 && !cancelled; ++pad) {
+                cancelled = IsGamepadAvailable(pad) &&
+                            IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT);
+            }
+            if (cancelled) {
+                session.reset();
+                transport.reset();
+                awaitingSession = false;
+                netText.clear();
+                setup.open(devices, sim.world());
+                continue;
+            }
+
             if (session->state() == fb::SessionState::Failed) {
                 netText = "connection failed: " + session->failureText();
                 fb::logError("{}", netText);
@@ -413,14 +436,8 @@ int main(int argc, char** argv) {
                 netText.clear();
             } else {
                 BeginDrawing();
-                ClearBackground(Color{12, 16, 24, 255});
-                const float size = 28.0f * static_cast<float>(GetScreenHeight()) / 720.0f;
-                const Vector2 extent = renderer.type().measure(fb::TypeFace::Ui, netText.c_str(),
-                                                               size);
-                renderer.type().draw(fb::TypeFace::Ui, netText.c_str(),
-                                     Vector2{(static_cast<float>(GetScreenWidth()) - extent.x) * 0.5f,
-                                             static_cast<float>(GetScreenHeight()) * 0.45f},
-                                     size, Color{200, 215, 235, 255});
+                lobby.draw(renderer.type(), fb::lobbySides(onlineIdentity, session->peers()),
+                           netText);
                 EndDrawing();
                 ++frame;
                 if (opts.exitAfterFrames > 0 && frame >= opts.exitAfterFrames) break;

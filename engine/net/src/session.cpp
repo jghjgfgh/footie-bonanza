@@ -32,6 +32,11 @@ struct Session::Impl {
         int firstSlot = 0;
         int localPlayers = 0;
         std::string name;
+        // What they are running, kept from the handshake so the lobby can show it.
+        // Parity has already been decided by the time any of this is stored — this
+        // is for a player to read, not for the code to judge.
+        std::string buildLabel;
+        std::vector<ContentEntry> content;
         bool connected = false;
         bool ready = false;
         Tick lastHeardTick = 0;      // the tick they said they were on
@@ -525,6 +530,8 @@ struct Session::Impl {
         peer.localPlayers = wanted;
         peer.name = hello.displayName;
         peer.ready = true;
+        peer.buildLabel = hello.buildLabel;
+        peer.content = hello.content;
         nextSlot += wanted;
 
         WelcomeMessage welcome;
@@ -538,6 +545,8 @@ struct Session::Impl {
         welcome.squads[1] = match.squads[1];
         welcome.arena = match.arena;
         welcome.startTick = 0;
+        welcome.buildLabel = identity.buildLabel;
+        welcome.content = identity.content;
         encodeWelcome(welcome, scratch);
         send(peer.handle, Channel::Control);
 
@@ -549,6 +558,8 @@ struct Session::Impl {
 
         selfIndex = welcome.peerIndex;
         selfFirstSlot = welcome.firstSlot;
+        peer.buildLabel = welcome.buildLabel;
+        peer.content = welcome.content;
         identity.localPlayers = std::max(1, static_cast<int>(welcome.localPlayers));
 
         match.seed = welcome.seed;
@@ -1337,6 +1348,8 @@ std::vector<SessionPeerView> Session::peers() const {
         view.ready = peer.ready;
         view.roundTripMs =
             impl_->transport != nullptr ? impl_->transport->roundTripMs(peer.handle) : -1;
+        view.buildLabel = peer.buildLabel;
+        view.content = peer.content;
         out.push_back(std::move(view));
     }
     return out;

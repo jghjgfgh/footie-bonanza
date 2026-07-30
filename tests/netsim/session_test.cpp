@@ -37,6 +37,7 @@ InputFrame scriptedInput(int slot, Tick tick) {
 SessionIdentity identityFor(const char* name) {
     SessionIdentity identity;
     identity.buildId = 0xB011DULL;
+    identity.buildLabel = "sess-test";
     identity.contentHash = 0xC0117E27ULL;
     identity.tuningHash = 0x7115U;
     identity.displayName = name;
@@ -130,6 +131,30 @@ TEST_CASE("a joiner is told who it is and what match it is joining") {
     // on both machines.
     CHECK(session.host.session.isArbiter());
     CHECK_FALSE(session.guest.session.isArbiter());
+}
+
+TEST_CASE("each side can see what the other is running") {
+    // The lobby draws this, so it has to actually arrive: the joiner's list crosses
+    // in the Hello, the host's comes back in the Welcome. Before the Welcome
+    // carried it, each machine knew only about itself, and the lobby would have
+    // shown the joiner an empty card for the host it had just agreed with.
+    TwoPeerSession session;
+    session.bringUp();
+
+    const SessionIdentity reference = identityFor("either");
+
+    const std::vector<SessionPeerView> hostSees = session.host.session.peers();
+    REQUIRE(hostSees.size() == 1);
+    REQUIRE(hostSees[0].content.size() == reference.content.size());
+    CHECK(hostSees[0].content[0].id == reference.content[0].id);
+    CHECK(hostSees[0].content[0].sourceHash == reference.content[0].sourceHash);
+
+    const std::vector<SessionPeerView> guestSees = session.guest.session.peers();
+    REQUIRE(guestSees.size() == 1);
+    CHECK(guestSees[0].buildLabel == "sess-test");
+    REQUIRE(guestSees[0].content.size() == reference.content.size());
+    CHECK(guestSees[0].content[1].id == reference.content[1].id);
+    CHECK(guestSees[0].content[1].version == reference.content[1].version);
 }
 
 TEST_CASE("a peer with different mods is refused, and told why") {

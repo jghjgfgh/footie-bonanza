@@ -124,6 +124,13 @@ struct SessionPeerView {
     bool connected = false;
     bool ready = false;      // handshake complete
     int roundTripMs = -1;
+
+    // What they are running, for the lobby to show. A session that got this far
+    // agrees about all of it — the handshake refuses anything else — so this is
+    // here to be read rather than compared: "we are both on these four mods" is
+    // worth seeing before kickoff, and is the only place a player can check.
+    std::string buildLabel;
+    std::vector<ContentEntry> content;
 };
 
 // What a desync looks like when it happens. Kept rather than logged and discarded,

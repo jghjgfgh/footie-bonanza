@@ -103,6 +103,38 @@ struct Reader {
     }
 };
 
+// A list of named hashes, used for both the mod set and the tuning tables. Shared
+// rather than written twice because the bound checks are the interesting part and
+// two copies of a bound check is one copy of a bound check.
+void writeContentList(Writer& w, const std::vector<ContentEntry>& list) {
+    // Truncated rather than refused if a machine somehow has more than the wire
+    // allows: the hashes decide parity, so a shortened list costs an unhelpful
+    // diff, not a wrong verdict.
+    const std::size_t count = std::min(list.size(), kMaxContentEntries);
+    w.u8(static_cast<std::uint8_t>(count));
+    for (std::size_t i = 0; i < count; ++i) {
+        w.text(list[i].id, kMaxContentId);
+        w.text(list[i].version, kMaxContentVersion);
+        w.u64(list[i].sourceHash);
+    }
+}
+
+void readContentList(Reader& r, std::vector<ContentEntry>& into) {
+    const std::size_t count = r.u8();
+    if (r.failed || count > kMaxContentEntries) {
+        r.failed = true;
+        return;
+    }
+    into.reserve(count);
+    for (std::size_t i = 0; i < count && !r.failed; ++i) {
+        ContentEntry entry;
+        entry.id = r.text(kMaxContentId);
+        entry.version = r.text(kMaxContentVersion);
+        entry.sourceHash = r.u64();
+        into.push_back(std::move(entry));
+    }
+}
+
 void begin(std::vector<std::uint8_t>& out, MessageType type) {
     out.clear();
     out.push_back(static_cast<std::uint8_t>(type));
@@ -130,17 +162,8 @@ void encodeHello(const HelloMessage& message, std::vector<std::uint8_t>& out) {
     // Truncated rather than refused if a machine somehow has more mods than the
     // wire allows: the hashes above are what actually decides parity, so a
     // shortened list costs an unhelpful diff, not a wrong verdict.
-    const auto writeList = [&](const std::vector<ContentEntry>& list) {
-        const std::size_t count = std::min(list.size(), kMaxContentEntries);
-        w.u8(static_cast<std::uint8_t>(count));
-        for (std::size_t i = 0; i < count; ++i) {
-            w.text(list[i].id, kMaxContentId);
-            w.text(list[i].version, kMaxContentVersion);
-            w.u64(list[i].sourceHash);
-        }
-    };
-    writeList(message.content);
-    writeList(message.tuning);
+    writeContentList(w, message.content);
+    writeContentList(w, message.tuning);
 }
 
 bool decodeHello(std::span<const std::uint8_t> bytes, HelloMessage& out) {
@@ -156,23 +179,8 @@ bool decodeHello(std::span<const std::uint8_t> bytes, HelloMessage& out) {
     m.localPlayers = r.u8();
     m.displayName = r.text(kMaxDisplayName);
 
-    const auto readList = [&](std::vector<ContentEntry>& into) {
-        const std::size_t count = r.u8();
-        if (r.failed || count > kMaxContentEntries) {
-            r.failed = true;
-            return;
-        }
-        into.reserve(count);
-        for (std::size_t i = 0; i < count && !r.failed; ++i) {
-            ContentEntry entry;
-            entry.id = r.text(kMaxContentId);
-            entry.version = r.text(kMaxContentVersion);
-            entry.sourceHash = r.u64();
-            into.push_back(std::move(entry));
-        }
-    };
-    readList(m.content);
-    readList(m.tuning);
+    readContentList(r, m.content);
+    readContentList(r, m.tuning);
     if (r.failed) return false;
     out = std::move(m);
     return true;
@@ -191,6 +199,8 @@ void encodeWelcome(const WelcomeMessage& message, std::vector<std::uint8_t>& out
     w.u64(message.squads[1]);
     w.u64(message.arena);
     w.u32(message.startTick);
+    w.text(message.buildLabel, kMaxBuildLabel);
+    writeContentList(w, message.content);
 }
 
 bool decodeWelcome(std::span<const std::uint8_t> bytes, WelcomeMessage& out) {
@@ -207,8 +217,10 @@ bool decodeWelcome(std::span<const std::uint8_t> bytes, WelcomeMessage& out) {
     m.squads[1] = r.u64();
     m.arena = r.u64();
     m.startTick = r.u32();
+    m.buildLabel = r.text(kMaxBuildLabel);
+    readContentList(r, m.content);
     if (r.failed) return false;
-    out = m;
+    out = std::move(m);
     return true;
 }
 
