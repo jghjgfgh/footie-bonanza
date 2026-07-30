@@ -104,6 +104,13 @@ add_test(NAME no_libm COMMAND ${CMAKE_COMMAND}
     -P "${CMAKE_SOURCE_DIR}/tools/check-no-libm.cmake")
 set_tests_properties(no_libm PROPERTIES LABELS "determinism")
 
+# Shipped mods must live inside the sandbox (DESIGN.md 6.8, the vertical slice's
+# "zero private hooks"). The VM refuses these at runtime; this refuses them at CI
+# time, where the failure belongs.
+add_test(NAME mod_purity COMMAND ${CMAKE_COMMAND}
+    "-DMODS_DIR=${CMAKE_SOURCE_DIR}/mods"
+    -P "${CMAKE_SOURCE_DIR}/tools/check-mod-purity.cmake")
+
 add_test(NAME unit         COMMAND footie_tests)
 add_test(NAME determinism  COMMAND footie_determinism_tests)
 
