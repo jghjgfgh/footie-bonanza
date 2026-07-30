@@ -86,6 +86,17 @@ public:
     constexpr std::uint64_t state() const { return state_; }
     constexpr std::uint64_t increment() const { return inc_; }
 
+    // Rebuilds a generator from a previously observed state() and increment().
+    // For snapshots: the seeding constructor scrambles its arguments, so a
+    // generator "restored" through it would be a different generator — this puts
+    // back the exact machine that was saved, next draw and all.
+    static constexpr Pcg32 fromRaw(std::uint64_t state, std::uint64_t increment) {
+        Pcg32 rng;
+        rng.state_ = state;
+        rng.inc_ = increment;
+        return rng;
+    }
+
     constexpr bool operator==(const Pcg32&) const = default;
 
 private:

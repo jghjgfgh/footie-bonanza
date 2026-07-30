@@ -462,6 +462,44 @@ TEST_CASE("the same seed gives the same numbers, a different seed does not") {
     CHECK(drawWithSeed(1234) != drawWithSeed(5678));
 }
 
+TEST_CASE("a rolled-back tick draws the same random numbers again") {
+    // The stream is host-side state, which means it is not implicitly in the
+    // snapshot — and it was not in the blob either, for the same historical
+    // reason the projectile ledger was not: nothing shipped drew from it, so
+    // nothing failed. But a draw on a speculative tick advances the stream, and a
+    // rollback that does not put the stream back hands the re-simulated tick
+    // different numbers than the tick it is re-simulating. That is a desync
+    // manufactured by the engine, in content that did everything right.
+    TempMods mods;
+    mods.add("storm", R"LUA(
+        strikers.state.draws = ""
+        strikers.timer.every(3, function()
+            strikers.state.draws = strikers.state.draws .. strikers.rng.range(0, 999) .. ","
+        end)
+    )LUA");
+
+    ModdedWorld world;
+    REQUIRE(world.load(mods) == 1);
+    world.run(10);
+
+    // What the rollback driver does: remember the world, play on, come back.
+    SimSnapshotState snapshot;
+    saveSimState(world.world(), snapshot);
+
+    world.run(15);
+    std::vector<std::uint8_t> firstBlob;
+    world.host.saveModState(firstBlob);
+
+    REQUIRE(restoreSimState(world.world(), snapshot));
+    world.run(15);
+    std::vector<std::uint8_t> secondBlob;
+    world.host.saveModState(secondBlob);
+
+    // Same ticks, same draws, byte for byte — the draw history lives in
+    // strikers.state, so identical blobs mean identical numbers in order.
+    CHECK(firstBlob == secondBlob);
+}
+
 // --- strikers.state ---------------------------------------------------------------
 
 TEST_CASE("the state store refuses anything that could not be snapshotted") {

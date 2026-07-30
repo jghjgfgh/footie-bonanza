@@ -1099,6 +1099,14 @@ void ModHost::saveModState(std::vector<std::uint8_t>& out) const {
             w.u32(static_cast<std::uint32_t>(t.interval));
         }
 
+        // The rng is simulation state for the same reason the timers are: a draw
+        // made on a speculative tick advances the stream, and a rollback that did
+        // not put the stream back would hand the re-simulated tick different
+        // numbers. Nothing shipped drew from it when this blob was designed, which
+        // is the only reason it took until the first random hazard to matter.
+        w.u64(mod->rng.state());
+        w.u64(mod->rng.increment());
+
         if (!mod->vm.isOpen()) {
             w.u32(0);
             w.u32(0);
@@ -1154,6 +1162,8 @@ bool ModHost::restoreModState(std::span<const std::uint8_t> bytes) {
             saved.interval = static_cast<TickCount>(r.u32());
             savedTimers.push_back(saved);
         }
+        const std::uint64_t rngState = r.u64();
+        const std::uint64_t rngIncrement = r.u64();
         if (r.failed) return false;
 
         // Found by id rather than by position. A snapshot restored after a hot
@@ -1180,6 +1190,8 @@ bool ModHost::restoreModState(std::span<const std::uint8_t> bytes) {
 
         // Rebuild the schedule from the ids, taking each handler from the registry
         // that has been holding it for exactly this.
+        target->rng = Pcg32::fromRaw(rngState, rngIncrement);
+
         target->ledger.timers.clear();
         for (const SavedTimer& saved : savedTimers) {
             const auto retained = target->ledger.timerHandlers.find(saved.id);
