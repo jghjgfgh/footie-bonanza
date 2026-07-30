@@ -539,3 +539,145 @@ TEST_CASE("a projectile's callbacks survive the tick being re-simulated") {
     // rather than pass quietly.
     CHECK(replayed == 1);
 }
+
+// The rejoin half of the same story.
+//
+// A rejoining peer receives the world — including a bomb in mid-air — but builds
+// its ModHost fresh. With callbacks keyed by entity, the arriving peer had a
+// projectile and no idea what it meant: the hit ran the mod's handler on every
+// machine except the one that just came back, and the stun the handler applies
+// made the difference visible to the tripwire within seconds. Content-keyed
+// callbacks are re-registered by the mod's own init when it loads, before the
+// world arrives, so a projectile the rejoiner never saw thrown still lands with
+// its meaning attached.
+//
+// This is deliberately not staged through a Session. A bomb is airborne for
+// about fifty ticks, and a real drop-takeover-rejoin-transfer dance takes four
+// times that, so a session-level version can only catch the window by luck — a
+// first attempt at one ran twenty-four thousand steps and caught it zero times.
+// The soak already proves the session machinery; what needs proving here is the
+// transfer itself, so the test performs exactly what the transfer does — save on
+// one machine, load into a fresh simulation with a freshly loaded ModHost — at
+// the one moment that matters, with the bomb just off the boot.
+TEST_CASE("a rejoiner inherits the projectiles already in flight") {
+    TuningStore tuning;
+    tuning.loadAll(resolveTuningDirectory(FOOTIE_TUNING_DIR, "."));
+    const std::string modsDirectory = resolveModsDirectory(FOOTIE_MODS_DIR, ".");
+    constexpr std::uint64_t kSeed = 0xB0071E6ULL;
+
+    const auto setUp = [&](Simulation& sim, ModHost& mods) {
+        World& world = sim.world();
+        world.tuning = tuning.tables();
+        mods.attach(world);
+        ModHostOptions options;
+        options.modsDirectory = modsDirectory;
+        options.seed = kSeed;
+        REQUIRE(mods.loadAll(options) >= 1);
+        // Nobody human: the throwers have to be AI-driven, because the AI is what
+        // decides to press the item button, and a human slot with no human behind
+        // it presses nothing forever.
+        spawnMatchScene(world, 0);
+    };
+
+    // Everyone is handed a bomb every tick. A component write, which sticks —
+    // unlike a transform write on a character, whose kinematic controller is the
+    // authority on where it stands and quietly puts it back. An earlier draft of
+    // this test "pinned" a wall of victims in front of a thrower that way, and the
+    // wall never existed: the bomb it followed flew from the far corner of the
+    // pitch, hit the grass, and proved nothing.
+    const auto step = [](Simulation& sim, ContentId bomb) {
+        for (auto [entity, holder] : sim.world().registry.view<CItemHolder>().each()) {
+            if (holder.item == kNoContent) holder.item = bomb;
+        }
+        sim.tick();
+        sim.world().bus.clearFrameEvents();
+    };
+
+    // Where a bomb lands is the AI's business, not this test's — so instead of
+    // arranging a hit, a probe run finds one. The simulation is deterministic:
+    // the same seed and the same inputs make the probe's future everyone else's
+    // future, so "a bomb spawned at step S will strike a player at step H" is a
+    // fact the real run can bank on.
+    struct Probe {
+        int spawnStep = -1;
+        int hitStep = -1;
+        EntityId bomb = kNoEntity;
+    } probe;
+    {
+        Simulation scout(kSeed);
+        ModHost scoutMods;
+        setUp(scout, scoutMods);
+        REQUIRE(scout.world().itemTable.count > 0);
+        const ContentId bombId = scout.world().itemTable.ids[0];
+
+        std::map<EntityId, int> spawnedAt;
+        int now = 0;
+        scout.world().bus.subscribeSim<OnHazardHit>([&](const OnHazardHit& e) {
+            if (probe.bomb != kNoEntity || e.victim == kNoEntity) return;
+            const auto found = spawnedAt.find(e.hazardEntity);
+            if (found != spawnedAt.end()) {
+                probe = Probe{found->second, now, e.hazardEntity};
+            }
+        });
+
+        for (now = 0; now < 8000 && probe.bomb == kNoEntity; ++now) {
+            step(scout, bombId);
+            for (auto [entity, projectile] :
+                 scout.world().registry.view<const CModProjectile>().each()) {
+                spawnedAt.emplace(World::toId(entity), now);
+            }
+        }
+    }
+    REQUIRE(probe.bomb != kNoEntity);
+    REQUIRE(probe.hitStep > probe.spawnStep);
+
+    // The original machine replays to the moment that bomb is in the air.
+    Simulation original(kSeed);
+    ModHost originalMods;
+    setUp(original, originalMods);
+    World& worldA = original.world();
+    const ContentId bombId = worldA.itemTable.ids[0];
+    for (int i = 0; i <= probe.spawnStep; ++i) step(original, bombId);
+    REQUIRE(worldA.registry.valid(World::fromId(probe.bomb)));
+
+    SimSnapshotState transfer;
+    saveSimState(worldA, transfer);
+
+    // The rejoiner: a fresh process in all but name. Its mod registers the bomb's
+    // behaviour during loadAll, before the world arrives — that ordering is the
+    // whole fix.
+    Simulation rejoiner(kSeed);
+    ModHost rejoinerMods;
+    setUp(rejoiner, rejoinerMods);
+    REQUIRE(restoreSimState(rejoiner.world(), transfer));
+    REQUIRE(rejoiner.world().registry.valid(World::fromId(probe.bomb)));
+
+    // Only the inherited bomb counts. Bombs thrown after the transfer are spawned
+    // by both machines' own mods and work on each side's own ledger — they cannot
+    // tell an inherited ledger from a fresh one.
+    int hitsOnOriginal = 0;
+    int hitsOnRejoiner = 0;
+    worldA.bus.subscribeSim<OnHazardHit>([&](const OnHazardHit& e) {
+        if (e.victim != kNoEntity && e.hazardEntity == probe.bomb) ++hitsOnOriginal;
+    });
+    rejoiner.world().bus.subscribeSim<OnHazardHit>([&](const OnHazardHit& e) {
+        if (e.victim != kNoEntity && e.hazardEntity == probe.bomb) ++hitsOnRejoiner;
+    });
+
+    // Lockstep from the transferred tick: same worlds, same inputs, and therefore
+    // — if the rejoiner really inherited everything — the same match, tick for
+    // tick, through the bomb striking its victim and well past the knockdown.
+    const int lockstep = (probe.hitStep - probe.spawnStep) + 120;
+    for (int i = 0; i < lockstep; ++i) {
+        step(original, bombId);
+        step(rejoiner, bombId);
+        CAPTURE(i);
+        REQUIRE(worldA.stateHash() == rejoiner.world().stateHash());
+    }
+
+    // And the inherited bomb did land on somebody, on both machines — the probe
+    // promised it would, and without it the lockstep could be two uneventful
+    // matches agreeing about nothing.
+    REQUIRE(hitsOnOriginal == 1);
+    CHECK(hitsOnRejoiner == 1);
+}

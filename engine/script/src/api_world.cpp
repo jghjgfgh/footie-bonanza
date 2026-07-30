@@ -360,11 +360,25 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         sol::optional<sol::table> velocity = spec["vel"];
         if (!position || !velocity) throw sol::error("spawn.projectile needs pos and vel");
 
+        // What this projectile *is* comes from a registered kind rather than from
+        // callbacks passed in here. A per-spawn closure was host-side state keyed
+        // by entity, and that could survive neither a rollback nor a rejoin; a
+        // registered kind is content, which survives both by construction.
+        const std::string kind = spec.get_or("kind", std::string{});
+        if (kind.empty()) {
+            throw sol::error("spawn.projectile needs a kind (register_projectile first)");
+        }
+        const ContentId kindId = ModHost::internContent(self->manifest.id + "/" + kind);
+        if (self->projectileKinds.find(kindId) == self->projectileKinds.end()) {
+            throw sol::error("spawn.projectile: '" + kind +
+                             "' is not a registered projectile of this mod");
+        }
+
         CModProjectile projectile;
         projectile.velocity = readVec3(*velocity);
         projectile.radius = spec.get_or("radius", 0.4f);
         projectile.gravity = spec.get_or("gravity", true);
-        projectile.source = ModHost::internContent(spec.get_or("source", std::string{}));
+        projectile.source = kindId;
 
         sol::optional<PlayerHandle> owner = spec["owner"];
         if (owner) {
@@ -390,14 +404,6 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
 
         const EntityId handle = World::toId(entity);
         self->ledger.entities.push_back(handle);
-
-        // The hit callbacks live host-side keyed by entity: they are Lua functions,
-        // and the simulation must never hold one.
-        sol::protected_function onHitPlayer = spec["on_hit_player"];
-        sol::protected_function onHitGround = spec["on_hit_ground"];
-        if (onHitPlayer.valid() || onHitGround.valid()) {
-            self->projectileCallbacks[handle] = {onHitPlayer, onHitGround};
-        }
         return sol::make_object(lua, handle);
     });
 
@@ -415,7 +421,6 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         const entt::entity target = World::fromId(handle);
         if (w->registry.valid(target)) w->registry.destroy(target);
         self->ledger.entities.erase(found);
-        self->projectileCallbacks.erase(handle);
         return true;
     });
 
@@ -442,6 +447,19 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         self->items[contentId] = std::move(item);
         self->ledger.content.push_back(contentId);
         if (w) w->itemTable.add(contentId, self->items[contentId].spawnWeight);
+        return fullId;
+    });
+    content.set_function("register_projectile", [self](sol::table definition) {
+        sol::optional<std::string> id = definition["id"];
+        if (!id || id->empty()) throw sol::error("register_projectile needs an id");
+        const std::string fullId = self->manifest.id + "/" + *id;
+        const ContentId contentId = ModHost::internContent(fullId);
+
+        Mod::ProjectileKind kind;
+        kind.onHitPlayer = definition["on_hit_player"];
+        kind.onHitGround = definition["on_hit_ground"];
+        self->projectileKinds[contentId] = std::move(kind);
+        self->ledger.content.push_back(contentId);
         return fullId;
     });
     content.set_function("register_status", [self](sol::table definition) {

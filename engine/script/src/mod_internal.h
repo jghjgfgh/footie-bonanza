@@ -103,16 +103,23 @@ struct Mod {
     // held host-side because the simulation must never hold a Lua function.
     std::map<ContentId, ModItem> items;
 
-    struct ProjectileCallbacks {
+    // Projectile behaviour, keyed by *content* rather than by spawned entity.
+    // It was entity-keyed once, and that shape could not survive either kind of
+    // time travel this engine does: a rollback re-simulating a hit found the entry
+    // already erased, and a peer rejoining mid-match received the world's
+    // projectiles but not the host-side map, so a bomb in flight arrived with no
+    // meaning attached. Content is registered at load and never erased, which
+    // makes it safe under both for free — the same reason items already were.
+    struct ProjectileKind {
         sol::protected_function onHitPlayer;
         sol::protected_function onHitGround;
-        // The tick this projectile was first noticed to be gone, or 0 while it is
-        // still alive. Entries are swept on a delay rather than dropped the moment
-        // the projectile lands, because "it landed" is a fact a rollback can undo:
-        // see sweepDeadSpawns.
-        Tick goneSince = 0;
     };
-    std::map<EntityId, ProjectileCallbacks> projectileCallbacks;
+    std::map<ContentId, ProjectileKind> projectileKinds;
+
+    // When each spawned entity was first seen dead, for the delayed ledger sweep:
+    // "it despawned" is a fact a rollback can undo, so the ledger entry outlives
+    // the entity by more than the deepest rollback before it is dropped.
+    std::map<EntityId, Tick> spawnGoneSince;
 
     // Script mtimes, for hot reload.
     std::map<std::string, std::int64_t> scriptTimes;

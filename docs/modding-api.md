@@ -135,15 +135,30 @@ stacking a second copy.
 local h = strikers.spawn.item_pickup("my-mod/bomb", pos)
 
 strikers.spawn.projectile{
-    source = "my-mod/bomb",  -- reported back on hit
-    owner  = user_handle,    -- never hits its own thrower's team
+    kind = "bomb",           -- a projectile this mod registered (see Content)
+    owner = user_handle,     -- never hits its own thrower's team
     pos = ..., vel = ..., radius = 0.45, gravity = true, lifetime_ticks = 240,
-    on_hit_player = function(victim) ... end,
-    on_hit_ground = function() ... end,
 }
 
 strikers.entity.despawn(h)   -- only entities this mod spawned
 ```
+
+What a projectile *does* is registered once, as content, not passed per spawn:
+
+```lua
+strikers.content.register_projectile{
+    id = "bomb",             -- becomes "my-mod/bomb"
+    on_hit_player = function(victim, hit) ... end,
+    on_hit_ground = function(hit) ... end,
+}
+```
+
+`hit` carries `pos`, `vel` and `owner` — everything a per-spawn closure used to
+capture. It has to be this way round: callbacks in a closure were host state the
+engine could not snapshot, so a rollback re-simulating a hit, or a peer rejoining
+with a bomb mid-air, found a projectile with no meaning attached. A registered
+kind is content, re-created whenever the mod loads, so both cases work without
+the mod doing anything.
 
 The simulation owns projectile motion and collision, because those decide matches;
 the mod owns what contact *means*. Everything a mod spawns is tagged with its id

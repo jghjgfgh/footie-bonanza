@@ -264,6 +264,13 @@ struct OnHazardHit {
     EntityId hazardEntity = kNoEntity;
     EntityId victim = kNoEntity;
     ContentId hazardDefId = kNoContent;
+    // Where and how fast, at the moment of contact. Carried in the event because
+    // the handler that reads them is content-keyed and shared by every projectile
+    // of that kind: what used to be captured in a per-spawn closure ("which way
+    // was this one thrown") has to arrive with the hit instead.
+    EntityId owner = kNoEntity;
+    Vec3 at{};
+    Vec3 velocity{};
 };
 
 struct OnStatusApplied {

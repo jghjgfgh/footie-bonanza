@@ -273,6 +273,10 @@ sol::table eventToTable(sol::state_view lua, const Event& event) {
                 setHandle(t, "entity", e.hazardEntity);
                 setHandle(t, "victim", e.victim);
                 setContent(t, "hazard_id", e.hazardDefId);
+                setHandle(t, "owner", e.owner);
+                t["pos"] = lua.create_table_with("x", e.at.x, "y", e.at.y, "z", e.at.z);
+                t["vel"] = lua.create_table_with("x", e.velocity.x, "y", e.velocity.y, "z",
+                                                 e.velocity.z);
             } else if constexpr (std::is_same_v<T, OnStatusApplied> ||
                                  std::is_same_v<T, OnStatusExpired>) {
                 setHandle(t, "target", e.target);

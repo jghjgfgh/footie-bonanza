@@ -202,11 +202,13 @@ struct ModHost::Impl {
         }
     }
 
-    void callHandler(Mod& mod, const sol::protected_function& handler, const sol::object& arg) {
+    void callHandler(Mod& mod, const sol::protected_function& handler, const sol::object& arg,
+                     const sol::object& extra = sol::object{}) {
         if (!mod.runnable(currentTick()) || !handler.valid()) return;
 
-        const sol::protected_function_result result =
-            arg.valid() ? handler(arg) : handler();
+        const sol::protected_function_result result = extra.valid() ? handler(arg, extra)
+                                                      : arg.valid() ? handler(arg)
+                                                                    : handler();
         if (result.valid()) return;
 
         // sol2 has already caught the error; ask the VM which kind it was so the
@@ -236,48 +238,45 @@ struct ModHost::Impl {
         }
 
         if (const auto* hit = std::get_if<OnHazardHit>(&envelope.payload)) {
+            // Routed by what the projectile is, not which entity it was. The kind
+            // is registered at load and never erased, so this lookup succeeds on a
+            // re-simulated tick (the entity-keyed version had already erased the
+            // entry) and on a peer that just rejoined (whose freshly loaded mod
+            // registered the kind before the world arrived).
             for (auto& mod : mods) {
                 if (!mod->runnable(currentTick())) continue;
-                const auto found = mod->projectileCallbacks.find(hit->hazardEntity);
-                if (found == mod->projectileCallbacks.end()) continue;
+                const auto found = mod->projectileKinds.find(hit->hazardDefId);
+                if (found == mod->projectileKinds.end()) continue;
 
                 sol::state_view lua(mod->vm.state());
+                sol::table info = lua.create_table();
+                info["owner"] = static_cast<std::uint32_t>(hit->owner);
+                sol::table at = lua.create_table();
+                at["x"] = hit->at.x; at["y"] = hit->at.y; at["z"] = hit->at.z;
+                info["pos"] = at;
+                sol::table vel = lua.create_table();
+                vel["x"] = hit->velocity.x; vel["y"] = hit->velocity.y;
+                vel["z"] = hit->velocity.z;
+                info["vel"] = vel;
+
                 if (hit->victim != kNoEntity && found->second.onHitPlayer.valid()) {
                     callHandler(*mod, found->second.onHitPlayer,
-                                sol::make_object(lua, static_cast<std::uint32_t>(hit->victim)));
+                                sol::make_object(lua, static_cast<std::uint32_t>(hit->victim)),
+                                info);
                 } else if (hit->victim == kNoEntity && found->second.onHitGround.valid()) {
-                    callHandler(*mod, found->second.onHitGround, sol::object{});
+                    callHandler(*mod, found->second.onHitGround, info);
                 }
-
-                // The entry is deliberately *not* dropped here. This is host-side
-                // state, which means it is not in the rollback snapshot — so
-                // erasing it on the hit made the hit permanent in a way the rest of
-                // the simulation is not. Re-simulating the same tick found no
-                // callbacks, silently skipped the mod's on_hit handler, and the
-                // bomb that knocked a player down on the speculative pass left him
-                // standing on the confirmed one. Twenty-two hits in a two-thousand
-                // tick chaos run took that path.
-                //
-                // sweepDeadSpawns clears it once the projectile has been gone for
-                // longer than any rollback can reach back.
             }
         }
     }
 
-    // Drops the callbacks belonging to spawned entities that are well and truly
-    // gone. "Well and truly" is the whole point: a projectile that landed this tick
-    // may be airborne again in a moment, because a rollback restores the world to
-    // before it landed and re-simulates. Anything the host throws away the instant
-    // a projectile dies is therefore thrown away too early — the entity comes back
-    // and its callbacks do not.
-    //
-    // So the sweep lags, exactly as retired timer handlers do a few functions up —
-    // that path already got this right, and this one was simply never given the
-    // same treatment. kSpawnSweepGraceTicks is comfortably longer than the deepest
-    // rollback the driver will perform (8 ticks, DESIGN.md 3.7), so the entry
-    // outlives every window that could resurrect it. Entity ids carry EnTT's
-    // version bits, so a recycled slot reads as a different id and cannot inherit
-    // a stale entry in the meantime.
+    // Drops ledger entries for spawned entities that are well and truly gone.
+    // "Well and truly" is the point: an entity that despawned this tick may exist
+    // again in a moment, because a rollback restores the world to before it died.
+    // So the sweep lags by comfortably more than the deepest rollback (8 ticks,
+    // DESIGN.md 3.7) — the same treatment retired timer handlers get above.
+    // Entity ids carry EnTT's version bits, so a recycled slot reads as a
+    // different id and cannot inherit a stale entry while one waits.
     static constexpr TickCount kSpawnSweepGraceTicks = 120;
 
     void sweepDeadSpawns() {
@@ -285,27 +284,28 @@ struct ModHost::Impl {
         const Tick now = world->tick;
 
         for (auto& mod : mods) {
-            for (auto it = mod->projectileCallbacks.begin();
-                 it != mod->projectileCallbacks.end();) {
-                if (world->valid(it->first)) {
-                    it->second.goneSince = 0;
+            for (auto it = mod->ledger.entities.begin(); it != mod->ledger.entities.end();) {
+                const EntityId id = *it;
+                if (world->valid(id)) {
+                    mod->spawnGoneSince.erase(id);
                     ++it;
                     continue;
                 }
-                if (it->second.goneSince == 0 || it->second.goneSince > now) {
-                    // Either newly gone, or the clock has moved backwards under us
-                    // — which is exactly what a rollback looks like from here, and
-                    // is a reason to start the count again rather than to finish it.
-                    it->second.goneSince = now;
+                const auto gone = mod->spawnGoneSince.find(id);
+                if (gone == mod->spawnGoneSince.end() || gone->second > now) {
+                    // Newly gone — or the clock moved backwards under us, which is
+                    // what a rollback looks like from here, and a reason to start
+                    // the count again rather than finish it.
+                    mod->spawnGoneSince[id] = now;
                     ++it;
                     continue;
                 }
-                if (now - it->second.goneSince < kSpawnSweepGraceTicks) {
+                if (now - gone->second < kSpawnSweepGraceTicks) {
                     ++it;
                     continue;
                 }
-                std::erase(mod->ledger.entities, it->first);
-                it = mod->projectileCallbacks.erase(it);
+                mod->spawnGoneSince.erase(gone);
+                it = mod->ledger.entities.erase(it);
             }
         }
     }
@@ -665,7 +665,8 @@ void ModHost::Impl::unloadMod(Mod& mod) {
     }
     // Handlers hold references into the VM, so they have to go before it closes.
     mod.items.clear();
-    mod.projectileCallbacks.clear();
+    mod.projectileKinds.clear();
+    mod.spawnGoneSince.clear();
     mod.ledger.clear();
     mod.vm.close();
 }

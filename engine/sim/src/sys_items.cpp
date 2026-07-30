@@ -134,7 +134,8 @@ void sysItemsHazards(World& w) {
         if (transform.pos.y <= projectile.radius || outOfBounds) {
             transform.pos.y = projectile.radius;
             projectile.hitGround = true;
-            w.bus.emit(OnHazardHit{World::toId(entity), kNoEntity, projectile.source});
+            w.bus.emit(OnHazardHit{World::toId(entity), kNoEntity, projectile.source,
+                                   projectile.owner, transform.pos, projectile.velocity});
             expired.push_back(entity);
             continue;
         }
@@ -164,7 +165,8 @@ void sysItemsHazards(World& w) {
         if (hits.empty()) continue;
         std::sort(hits.begin(), hits.end());
 
-        w.bus.emit(OnHazardHit{World::toId(entity), hits.front().first, projectile.source});
+        w.bus.emit(OnHazardHit{World::toId(entity), hits.front().first, projectile.source,
+                               projectile.owner, transform.pos, projectile.velocity});
         expired.push_back(entity);
     }
     for (const entt::entity entity : expired) {

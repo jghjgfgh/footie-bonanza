@@ -6,6 +6,34 @@
 local BOMB_SPEED = 18.0
 local BOMB_LIFT = 6.0
 
+-- The projectile is content, registered once, like the item that throws it. It
+-- used to be described per spawn, with its callbacks in a closure — and a closure
+-- capturing spawn-time locals is state the engine cannot snapshot, which meant a
+-- rollback or a rejoin could leave a bomb in the air with no meaning attached.
+-- Everything the old closure captured (which way was this one thrown) now arrives
+-- with the hit itself.
+strikers.content.register_projectile{
+    id = "bomb",
+
+    on_hit_player = function(victim, hit)
+        strikers.player.stun(victim, "knockdown", 90)
+        local at = strikers.player.info(victim)
+        if at then
+            -- Knocked the way the bomb was travelling, read from the bomb: the
+            -- callback is shared by every bomb in flight, so "which way" cannot
+            -- be remembered from the throw.
+            local forward = hit.vel.x >= 0 and 1.0 or -1.0
+            strikers.player.apply_knockback(victim, { x = forward, y = 0, z = 0 }, 0.9)
+            strikers.fx.play("fx/explosion", at.pos)
+        end
+        strikers.audio.play("sfx/boom")
+    end,
+
+    on_hit_ground = function()
+        strikers.audio.play("sfx/fizzle")
+    end,
+}
+
 strikers.content.register_item{
     id = "bomb",
     name = "Cartoon Bomb",
@@ -21,27 +49,13 @@ strikers.content.register_item{
         local from = { x = info.pos.x + forward * 0.9, y = info.pos.y + 1.0, z = info.pos.z }
 
         strikers.spawn.projectile{
-            source = "base-items/bomb",
+            kind = "bomb",
             owner = user,
             pos = from,
             vel = { x = forward * BOMB_SPEED, y = BOMB_LIFT, z = 0.0 },
             radius = 0.45,
             gravity = true,
             lifetime_ticks = 240,
-
-            on_hit_player = function(victim)
-                strikers.player.stun(victim, "knockdown", 90)
-                local at = strikers.player.info(victim)
-                if at then
-                    strikers.player.apply_knockback(victim, { x = forward, y = 0, z = 0 }, 0.9)
-                    strikers.fx.play("fx/explosion", at.pos)
-                end
-                strikers.audio.play("sfx/boom")
-            end,
-
-            on_hit_ground = function()
-                strikers.audio.play("sfx/fizzle")
-            end,
         }
     end,
 
