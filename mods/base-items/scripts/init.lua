@@ -92,4 +92,202 @@ strikers.content.register_item{
     end,
 }
 
-strikers.log.info("base items registered: bomb, boots")
+-- --- stasis orb -------------------------------------------------------------
+-- The second projectile, and deliberately the bomb's opposite: no knockdown, no
+-- knockback, just a player rooted to the spot while play flows around them.
+-- Freezing is a status the engine applies, not a state the mod invents.
+
+strikers.content.register_status{
+    id = "frozen",
+    name = "Frozen",
+}
+
+strikers.content.register_projectile{
+    id = "orb",
+
+    on_hit_player = function(victim, hit)
+        strikers.player.apply_status(victim, "base-items/frozen", {
+            ticks = 150,
+            speed_scale = 0.0,
+            prevents_action = true,
+        })
+        local at = strikers.player.info(victim)
+        if at then strikers.fx.play("fx/freeze", at.pos) end
+        strikers.audio.play("sfx/zap")
+    end,
+
+    on_hit_ground = function()
+        strikers.audio.play("sfx/fizzle")
+    end,
+}
+
+strikers.content.register_item{
+    id = "orb",
+    name = "Stasis Orb",
+    spawn_weight = 8,
+
+    on_use = function(user)
+        local info = strikers.player.info(user)
+        if not info then return end
+        local forward = info.team == 0 and 1.0 or -1.0
+        strikers.spawn.projectile{
+            kind = "orb",
+            owner = user,
+            -- Flatter and quicker than the bomb: an orb you can jog away from is
+            -- an orb nobody fears.
+            pos = { x = info.pos.x + forward * 0.9, y = info.pos.y + 1.2, z = info.pos.z },
+            vel = { x = forward * 24.0, y = 2.0, z = 0.0 },
+            radius = 0.4,
+            gravity = true,
+            lifetime_ticks = 180,
+        }
+    end,
+
+    ai_utility = function(user, ctx)
+        if ctx and ctx.enemy_carrier_dist and ctx.enemy_carrier_dist < 12.0 then
+            return 0.8
+        end
+        return 0.1
+    end,
+}
+
+-- --- banana trap ------------------------------------------------------------
+-- Placed, not thrown: the trap sits where it was dropped until an opponent steps
+-- on it. There is no entity — the trap is two numbers and a team in
+-- strikers.state, checked by a timer, which is exactly the shape the rollback
+-- contract wants: everything the trap *is* lives where the snapshot can see it.
+
+strikers.state.traps = {}
+
+strikers.content.register_item{
+    id = "banana",
+    name = "Banana Trap",
+    spawn_weight = 10,
+
+    on_use = function(user)
+        local info = strikers.player.info(user)
+        if not info then return end
+        table.insert(strikers.state.traps, {
+            x = info.pos.x,
+            z = info.pos.z,
+            team = info.team,
+            until_tick = strikers.time.tick() + 1800,   -- thirty seconds, then compost
+        })
+        strikers.fx.play("fx/trap", info.pos)
+    end,
+
+    ai_utility = function()
+        -- A trap is never urgent and never worthless: drop it when nothing better
+        -- is happening, which is what a middling constant means.
+        return 0.4
+    end,
+}
+
+strikers.timer.every(3, function()
+    local traps = strikers.state.traps
+    if #traps == 0 then return end
+
+    local now = strikers.time.tick()
+    -- Walked backwards so removal cannot skip a neighbour.
+    for i = #traps, 1, -1 do
+        local trap = traps[i]
+        if now >= trap.until_tick then
+            table.remove(traps, i)
+        else
+            local nearby = strikers.query.players_in_radius(
+                { x = trap.x, y = 0.0, z = trap.z }, 0.9)
+            for _, handle in ipairs(nearby) do
+                local victim = strikers.player.info(handle)
+                if victim and victim.team ~= trap.team and not victim.stunned then
+                    strikers.player.stun(handle, "knockdown", 80)
+                    strikers.fx.play("fx/trap", victim.pos)
+                    strikers.audio.play("sfx/thud")
+                    table.remove(traps, i)
+                    break
+                end
+            end
+        end
+    end
+end)
+
+-- --- shockwave --------------------------------------------------------------
+-- Everyone near the user is thrown outward. The mod computes nothing but the
+-- direction; how far a body flies for a given strength is the engine's, so this
+-- cannot hit harder than the game has a reaction for.
+
+strikers.content.register_item{
+    id = "shockwave",
+    name = "Shockwave",
+    spawn_weight = 8,
+
+    on_use = function(user)
+        local info = strikers.player.info(user)
+        if not info then return end
+
+        local caught = strikers.query.players_in_radius(info.pos, 4.5)
+        for _, handle in ipairs(caught) do
+            if handle ~= user then
+                local victim = strikers.player.info(handle)
+                if victim and victim.team ~= info.team then
+                    local dx = victim.pos.x - info.pos.x
+                    local dz = victim.pos.z - info.pos.z
+                    local length = math.sqrt(dx * dx + dz * dz)
+                    if length < 0.01 then dx, dz, length = 1.0, 0.0, 1.0 end
+                    strikers.player.apply_knockback(handle,
+                        { x = dx / length, y = 0.0, z = dz / length }, 0.7)
+                    strikers.player.stun(handle, "soft", 40)
+                end
+            end
+        end
+        strikers.fx.play("fx/explosion", info.pos)
+        strikers.audio.play("sfx/boom")
+    end,
+
+    ai_utility = function(user, ctx)
+        -- Worth most when being swarmed, which is what a nearby enemy carrier
+        -- usually means for the player holding an item.
+        if ctx and ctx.enemy_carrier_dist and ctx.enemy_carrier_dist < 4.0 then
+            return 0.9
+        end
+        return 0.2
+    end,
+}
+
+-- --- keeper's wall ----------------------------------------------------------
+-- The team buff: the user's own keeper saves better for ten seconds. Finding the
+-- keeper is a query and a role check — the roster decides who keeps, the item
+-- takes whoever that is.
+
+strikers.content.register_status{
+    id = "walled",
+    name = "Keeper's Wall",
+}
+
+strikers.content.register_item{
+    id = "wall",
+    name = "Keeper's Wall",
+    spawn_weight = 6,
+
+    on_use = function(user)
+        local info = strikers.player.info(user)
+        if not info then return end
+        for _, handle in ipairs(strikers.match.players(info.team)) do
+            local mate = strikers.player.info(handle)
+            if mate and mate.role == "keeper" then
+                strikers.player.apply_status(handle, "base-items/walled", {
+                    ticks = 600,
+                    save_chance_scale = 1.6,
+                })
+                strikers.fx.play("fx/boost", mate.pos)
+                break
+            end
+        end
+        strikers.audio.play("sfx/whistle")
+    end,
+
+    ai_utility = function()
+        return 0.35
+    end,
+}
+
+strikers.log.info("base items registered: bomb, boots, orb, banana, shockwave, wall")

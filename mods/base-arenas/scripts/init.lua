@@ -26,7 +26,8 @@ strikers.content.register_arena{
     goal_half_width = 3.8,
     goal_height = 3.0,
     fence_restitution = 0.75,
-    hazards = { "base-hazards/shocked" },
+    hazards = { "base-hazards/shocked", "base-hazards/trapdoor",
+                "base-hazards/lightning", "base-hazards/debris" },
 }
 
 strikers.log.info("arenas: training yard, thunder dome")

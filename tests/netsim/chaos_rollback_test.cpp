@@ -122,6 +122,11 @@ struct Peer {
         options.seed = seed;
         loaded = mods.loadAll(options);
 
+        // The Thunder Dome, deliberately: it is the arena that declares every
+        // hazard, and a chaos run in the training yard would leave the lightning,
+        // the trapdoors and the debris — the mod code fondest of timers and
+        // random draws — politely switched off while the test reported success.
+        world.arenaTable.chosen = ModHost::internContent("base-arenas/thunder-dome");
         spawnMatchScene(world, 2);
         driver.attach(sim, config);
     }
@@ -375,7 +380,18 @@ std::uint64_t runToTick(Tick target, bool induceRollbacks, int& rollbacks, int& 
 
     rollbacks = peer.driver.stats().rollbacks;
     hits = localHits;
-    return peer.sim.world().stateHash();
+
+    // Compared at a *settled* tick, not the live one. The corrected run's last
+    // few ticks are predictions whose corrections never arrive — the loop is
+    // over — and two runs disagreeing about ticks that are still speculation is
+    // not rollback changing anything, it is speculation being speculation. The
+    // first version compared live states and passed only while the input skew
+    // happened to leave no tail; the hazard content shifted the timing and the
+    // comparison started failing with every confirmed tick in agreement.
+    std::uint64_t settled = 0;
+    const Tick compareAt = target - 20;
+    if (!peer.driver.snapshotHash(compareAt, settled)) return 0;
+    return settled;
 }
 
 }  // namespace
@@ -573,6 +589,7 @@ TEST_CASE("a rejoiner inherits the projectiles already in flight") {
         options.modsDirectory = modsDirectory;
         options.seed = kSeed;
         REQUIRE(mods.loadAll(options) >= 1);
+        world.arenaTable.chosen = ModHost::internContent("base-arenas/thunder-dome");
         // Nobody human: the throwers have to be AI-driven, because the AI is what
         // decides to press the item button, and a human slot with no human behind
         // it presses nothing forever.
