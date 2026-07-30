@@ -485,7 +485,11 @@ TEST_CASE("a projectile's callbacks survive the tick being re-simulated") {
         return entt::entity{entt::null};
     };
 
-    const ContentId bomb = world.itemTable.ids[0];
+    // By name, never by index: ids[0] is whichever mod registered first, and
+    // the example mod — loading at a higher priority than the base content —
+    // once turned this into a test that armed everyone with beachballs and
+    // waited for an AI to throw a joke it never found funny enough.
+    const ContentId bomb = ModHost::internContent("base-items/bomb");
 
     const auto pin = [&]() {
         // Everybody always has a bomb. The AI throws them at its own cadence, which
@@ -625,7 +629,7 @@ TEST_CASE("a rejoiner inherits the projectiles already in flight") {
         ModHost scoutMods;
         setUp(scout, scoutMods);
         REQUIRE(scout.world().itemTable.count > 0);
-        const ContentId bombId = scout.world().itemTable.ids[0];
+        const ContentId bombId = ModHost::internContent("base-items/bomb");
 
         std::map<EntityId, int> spawnedAt;
         int now = 0;
@@ -653,7 +657,7 @@ TEST_CASE("a rejoiner inherits the projectiles already in flight") {
     ModHost originalMods;
     setUp(original, originalMods);
     World& worldA = original.world();
-    const ContentId bombId = worldA.itemTable.ids[0];
+    const ContentId bombId = ModHost::internContent("base-items/bomb");
     for (int i = 0; i <= probe.spawnStep; ++i) step(original, bombId);
     REQUIRE(worldA.registry.valid(World::fromId(probe.bomb)));
 
