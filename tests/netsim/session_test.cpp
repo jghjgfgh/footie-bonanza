@@ -8,6 +8,10 @@
 
 #include <doctest/doctest.h>
 
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+
 #include <array>
 #include <cmath>
 #include <memory>
@@ -88,6 +92,8 @@ struct Machine {
 
 // Brings a two-peer session all the way up: connect, handshake, agree, spawn.
 struct TwoPeerSession {
+    // Set before bringUp to change what both peers are configured with.
+    SessionConfig config = configFor();
     LoopbackNetwork network;
     Machine host;
     Machine guest;
@@ -100,9 +106,9 @@ struct TwoPeerSession {
 
     void bringUp() {
         REQUIRE(host.session.host(*host.transport, 7777, identityFor("host"), matchSettings(),
-                                  configFor()));
+                                  config));
         REQUIRE(guest.session.join(*guest.transport, "127.0.0.1", 7777, identityFor("guest"),
-                                   configFor()));
+                                   config));
         network.connect(0, 1);
 
         // The handshake is two reliable messages over a laggy link, so it takes a
@@ -536,6 +542,9 @@ TEST_CASE("a desync gets one repair attempt before the match is called off") {
     // arbiter for its world and adopts it. Copying state fixes a one-off divergence
     // and cannot fix a systematic one, which is why the second time ends the match.
     TwoPeerSession session(LinkQuality{/*latency=*/3, /*jitter=*/1, /*loss=*/0.0f});
+    // The detection this test forces should also leave something a person can
+    // read: each peer dumps a journal of what it still holds around the tick.
+    session.config.journalDirectory = ".";
     session.bringUp();
     session.host.startMatch();
     session.guest.startMatch();
@@ -573,6 +582,25 @@ TEST_CASE("a desync gets one repair attempt before the match is called off") {
     REQUIRE(session.host.session.driver()->snapshotHash(settled, hostHash));
     REQUIRE(session.guest.session.driver()->snapshotHash(settled, guestHash));
     CHECK(hostHash == guestHash);
+
+    // And the journal exists, says which tick, and carries the material a
+    // diagnosis actually needs — the hash table and the raw input bits.
+    const Tick reported = session.guest.session.desync().tick;
+    const std::string journalPath =
+        "./footie-desync-tick" + std::to_string(reported) + "-peer1.txt";
+    std::ifstream journal(journalPath);
+    REQUIRE(journal.is_open());
+    std::stringstream contents;
+    contents << journal.rdbuf();
+    const std::string text = contents.str();
+    CHECK(text.find("tick " + std::to_string(reported)) != std::string::npos);
+    CHECK(text.find("tick history") != std::string::npos);
+    CHECK(text.find("inputs as simulated") != std::string::npos);
+    CHECK(text.find("slot 0") != std::string::npos);
+    journal.close();
+    std::remove(journalPath.c_str());
+    // The host is the arbiter and detects the same divergence from its side.
+    std::remove(("./footie-desync-tick" + std::to_string(reported) + "-arbiter.txt").c_str());
 }
 
 TEST_CASE("pausing stops both machines on the same tick, and nobody gets taken over") {
@@ -640,4 +668,23 @@ TEST_CASE("pausing stops both machines on the same tick, and nobody gets taken o
     REQUIRE(session.host.session.driver()->snapshotHash(settled, hostHash));
     REQUIRE(session.guest.session.driver()->snapshotHash(settled, guestHash));
     CHECK(hostHash == guestHash);
+
+    // And the journal exists, says which tick, and carries the material a
+    // diagnosis actually needs — the hash table and the raw input bits.
+    const Tick reported = session.guest.session.desync().tick;
+    const std::string journalPath =
+        "./footie-desync-tick" + std::to_string(reported) + "-peer1.txt";
+    std::ifstream journal(journalPath);
+    REQUIRE(journal.is_open());
+    std::stringstream contents;
+    contents << journal.rdbuf();
+    const std::string text = contents.str();
+    CHECK(text.find("tick " + std::to_string(reported)) != std::string::npos);
+    CHECK(text.find("tick history") != std::string::npos);
+    CHECK(text.find("inputs as simulated") != std::string::npos);
+    CHECK(text.find("slot 0") != std::string::npos);
+    journal.close();
+    std::remove(journalPath.c_str());
+    // The host is the arbiter and detects the same divergence from its side.
+    std::remove(("./footie-desync-tick" + std::to_string(reported) + "-arbiter.txt").c_str());
 }

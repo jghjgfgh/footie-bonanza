@@ -82,6 +82,15 @@ struct SessionMatch {
 struct SessionConfig {
     RollbackConfig rollback;
 
+    // Where to write the desync journal, or empty for nowhere. On detection each
+    // peer dumps what it still holds — recent state and input hashes, and the
+    // frames each tick was actually simulated with — so two players can exchange
+    // files instead of reading hex off a screenshot. The two journals diff into a
+    // diagnosis: the first tick where the state hashes differ under identical
+    // input hashes is a determinism bug, differing input hashes mean a frame was
+    // delivered wrong.
+    std::string journalDirectory;
+
     // How often peers exchange a state hash, and how far back the hash refers to.
     // The lag has to clear the rollback window (so the tick is settled) and stay
     // inside the snapshot ring (so the receiver still has it to compare against).

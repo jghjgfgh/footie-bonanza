@@ -1,6 +1,9 @@
 #include "footie/net/session.h"
 
 #include <algorithm>
+#include <bit>
+#include <cinttypes>
+#include <cstdio>
 #include <limits>
 
 #include "footie/core/log.h"
@@ -332,6 +335,83 @@ struct Session::Impl {
         return nullptr;
     }
 
+    // One file per detection, capped so a pathological session cannot paper the
+    // disk. Written with what this machine still holds around the tick — the other
+    // machine writes its own, and the diagnosis is the diff of the two.
+    int journalsWritten = 0;
+
+    void writeDesyncJournal() {
+        if (config.journalDirectory.empty() || journalsWritten >= 4) return;
+        ++journalsWritten;
+
+        const std::string path = config.journalDirectory + "/footie-desync-tick" +
+                                 std::to_string(desyncReport.tick) + "-" +
+                                 (isArbiter() ? "arbiter" : "peer" + std::to_string(selfIndex)) +
+                                 ".txt";
+        std::FILE* out = std::fopen(path.c_str(), "w");
+        if (out == nullptr) {
+            logWarn("net: could not write the desync journal to {}", path);
+            return;
+        }
+
+        std::fprintf(out, "FOOTIE BONANZA desync journal\nbuild:        %s\n",
+                     identity.buildLabel.c_str());
+        std::fprintf(out, "role:         %s (peer %d)\n", isArbiter() ? "arbiter" : "joiner",
+                     selfIndex);
+        std::fprintf(out, "detected at:  tick %u\n", desyncReport.tick);
+        std::fprintf(out, "local hash:   %016" PRIx64 "\n", desyncReport.localHash);
+        std::fprintf(out, "their hash:   %016" PRIx64 "  (peer %d)\n", desyncReport.remoteHash,
+                     desyncReport.peerIndex);
+        std::fprintf(out, "resyncs:      %d before this\n", desyncReport.resyncAttempts);
+        std::fprintf(out, "match seed:   %016" PRIx64 "\n", match.seed);
+        std::fprintf(out, "content hash: %016" PRIx64 "   tuning hash: %016" PRIx64 "\n",
+                     identity.contentHash, identity.tuningHash);
+        std::fprintf(out, "rollback:     %d rollbacks, deepest %d, %d stalls, %d predicted\n\n",
+                     driver.stats().rollbacks, driver.stats().deepestRollback,
+                     driver.stats().stalls, driver.stats().predictedTicks);
+
+        std::fprintf(out,
+                     "Exchange both machines' journals and diff them. The first tick where\n"
+                     "the state hashes differ under identical input hashes is a determinism\n"
+                     "bug; differing input hashes mean a frame was delivered wrong.\n\n");
+
+        // The window this machine can still speak for. The ring holds roughly
+        // config.rollback.historyTicks; anything that has aged out is skipped
+        // rather than invented.
+        const Tick centre = desyncReport.tick;
+        const Tick from = centre > 40 ? centre - 40 : 0;
+        const Tick to = centre + 12;
+
+        std::fprintf(out, "tick history (what this machine still holds):\n");
+        for (Tick t = from; t <= to; ++t) {
+            std::uint64_t stateHash = 0;
+            std::uint64_t inputHash = 0;
+            if (!driver.snapshotHash(t, stateHash)) continue;
+            driver.snapshotInputHash(t, inputHash);
+            std::fprintf(out, "  tick %6u  state %016" PRIx64 "  inputs %016" PRIx64 "%s\n", t,
+                         stateHash, inputHash, t == centre ? "   <-- reported" : "");
+        }
+
+        std::fprintf(out, "\ninputs as simulated (move as float and as raw bits):\n");
+        for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
+            for (Tick t = from; t <= to; ++t) {
+                InputFrame frame;
+                bool known = false;
+                if (!driver.journalInput(slot, t, frame, known)) break;
+                std::fprintf(out,
+                             "  slot %d tick %6u held %08x move %+.6f (%08x) %+.6f (%08x) %s\n",
+                             slot, t, frame.held, static_cast<double>(frame.move.x),
+                             std::bit_cast<std::uint32_t>(frame.move.x),
+                             static_cast<double>(frame.move.y),
+                             std::bit_cast<std::uint32_t>(frame.move.y),
+                             known ? "known" : "predicted");
+            }
+        }
+
+        std::fclose(out);
+        logInfo("net: wrote a desync journal to {}", path);
+    }
+
     void fail(std::string text) {
         state = SessionState::Failed;
         failure = std::move(text);
@@ -627,6 +707,7 @@ struct Session::Impl {
         desyncReport.localHash = startHash;
         desyncReport.remoteHash = theirs;
         desyncReport.peerIndex = peerIndex;
+        writeDesyncJournal();
         fail("the two machines did not start from the same match (" + hex(startHash) +
              " against " + hex(theirs) +
              ") — same protocol and content, so this is a difference the handshake "
@@ -663,6 +744,11 @@ struct Session::Impl {
         desyncReport.localHash = local;
         desyncReport.remoteHash = message.hash;
         desyncReport.peerIndex = peer.index;
+
+        // Written before the repair is attempted, not after it fails: a resync
+        // that works destroys the very state someone would need to work out why
+        // it was necessary.
+        writeDesyncJournal();
 
         // One repair attempt, by taking the arbiter's world (DESIGN.md 3.7). The
         // arbiter does not ask anybody — it is the one being copied — and a second

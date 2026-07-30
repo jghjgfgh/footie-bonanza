@@ -264,6 +264,9 @@ int main(int argc, char** argv) {
         config.rollback.inputDelayTicks = 2;
         config.rollback.maxRollbackTicks = 8;
         config.rollback.historyTicks = 24;
+        // A desync writes a journal beside the game, so "it desynced" comes with
+        // a file to send instead of a screenshot of hex.
+        config.journalDirectory = ".";
 
         onlineIdentity = identityFor(chosen.humanSlots);
         if (chosen.network == fb::NetworkRole::Host) {

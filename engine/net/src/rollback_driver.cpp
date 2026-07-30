@@ -188,6 +188,14 @@ void RollbackDriver::submitRemote(int slot, Tick tick, const InputFrame& frame) 
     }
 }
 
+bool RollbackDriver::journalInput(int slot, Tick tick, InputFrame& out, bool& known) const {
+    if (slot < 0 || slot >= kMaxHumanSlots) return false;
+    if ((config_.activeSlotMask & (1u << static_cast<unsigned>(slot))) == 0) return false;
+    out = inputs_[static_cast<std::size_t>(slot)].at(tick);
+    known = inputs_[static_cast<std::size_t>(slot)].isKnown(tick);
+    return true;
+}
+
 Tick RollbackDriver::confirmedTick() const {
     // Only the slots in play. An unused slot never receives anything, so including
     // it would peg the confirmed tick at zero for the whole match.

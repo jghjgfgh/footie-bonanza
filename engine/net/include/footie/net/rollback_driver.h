@@ -159,6 +159,12 @@ public:
     const RollbackStats& stats() const { return stats_; }
     void resetStats() { stats_ = RollbackStats{}; }
 
+    // For the desync journal: the frame this slot's simulation actually used at
+    // `tick`, and whether it was a known frame or still a prediction. Diagnostic
+    // only — the journal wants what happened, including the guesses.
+    bool journalInput(int slot, Tick tick, InputFrame& out, bool& known) const;
+    const RollbackConfig& config() const { return config_; }
+
 private:
     struct Snapshot {
         SimSnapshotState state;
