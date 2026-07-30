@@ -9,12 +9,14 @@
 #include "footie/net/protocol.h"
 
 namespace fb {
-namespace {
 
 // ENet wants global init/teardown exactly once per process. Refcounted rather than
 // done at startup, because the headless runner and every test binary link this
-// library and most of them never open a socket.
+// library and most of them never open a socket. Shared with discovery, which runs
+// its own sockets and must not tear ENet down under a live transport.
+namespace {
 int gRefCount = 0;
+}  // namespace
 
 bool acquireEnet() {
     if (gRefCount++ > 0) return true;
@@ -31,6 +33,8 @@ void releaseEnet() {
     gRefCount = 0;
     enet_deinitialize();
 }
+
+namespace {
 
 constexpr std::size_t kChannelCount = 2;
 

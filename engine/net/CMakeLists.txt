@@ -4,7 +4,8 @@
 # runner does: the netcode is exercised by an in-process harness with no window, no
 # GL and no real sockets, and the moment it needs a renderer that stops being true.
 #
-# ENet reaches exactly one translation unit, enet_transport.cpp, and is linked
+# ENet reaches exactly two translation units — enet_transport.cpp and
+# discovery.cpp, which share one init refcount (enet_shared.h) — and is linked
 # PRIVATE so nothing above the transport interface can accidentally start including
 # <enet/enet.h>. Rollback was built and tested against a virtual clock long before a
 # packet existed, which is why a desync found now is a transport bug rather than a
@@ -17,6 +18,7 @@ add_library(footie_net STATIC
     src/loopback_transport.cpp
     src/session.cpp
     src/enet_transport.cpp
+    src/discovery.cpp
 )
 
 target_include_directories(footie_net PUBLIC include)

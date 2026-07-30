@@ -23,6 +23,7 @@
 #include "footie/core/tuning.h"
 #include "footie/render/input_devices.h"
 #include "footie/audio/audio.h"
+#include "footie/net/discovery.h"
 #include "footie/render/lobby_screen.h"
 #include "footie/render/menu.h"
 #include "footie/net/enet_transport.h"
@@ -253,6 +254,13 @@ int main(int argc, char** argv) {
     fb::SessionIdentity onlineIdentity;
     fb::LobbyScreen lobby;
 
+    // LAN discovery: the browser runs while the setup screen is open, so hosts on
+    // the network appear in the address row; the responder runs while this
+    // machine is hosting and waiting, so it appears in theirs.
+    fb::DiscoveryBrowser lanBrowser;
+    fb::DiscoveryResponder lanResponder;
+    double nextLanProbe = 0.0;
+
     // Opens a session and waits for the other side. The match is not spawned here:
     // a joiner does not know what it is joining until the Welcome arrives, and the
     // host does not know how many humans are in the match until someone joins.
@@ -285,6 +293,13 @@ int main(int argc, char** argv) {
             }
             netText = "waiting for a player on port " + std::to_string(chosen.port);
             awaitingSession = true;
+
+            fb::DiscoveryInfo advert;
+            advert.gamePort = chosen.port;
+            advert.name = onlineIdentity.displayName;
+            advert.buildLabel = onlineIdentity.buildLabel;
+            advert.contentHash = onlineIdentity.contentHash;
+            lanResponder.open(advert);
         } else {
             if (!session->join(*transport, chosen.address, chosen.port, onlineIdentity,
                                config)) {
@@ -336,10 +351,21 @@ int main(int argc, char** argv) {
         // opens it is not also delivered to the pitch.
         // Setup owns the frame while it is up: no ticks, no pause menu, no HUD.
         if (setup.isOpen()) {
+            // Browse the LAN while the screen is up. One datagram a second; the
+            // list feeds the address row, which only shows in Join mode anyway.
+            if (!lanBrowser.isOpen()) lanBrowser.open();
+            if (now >= nextLanProbe) {
+                lanBrowser.probe();
+                nextLanProbe = now + 1.0;
+            }
+            lanBrowser.poll();
+            setup.setDiscovered(lanBrowser.hosts());
+
             const fb::SetupScreen::Result result =
                 setup.update(devices, sim.world(), matchSetup);
             if (result == fb::SetupScreen::Result::Quit) break;
             if (result == fb::SetupScreen::Result::Start) {
+                lanBrowser.close();
                 if (matchSetup.network == fb::NetworkRole::Local) {
                     startMatch(matchSetup, 0x5052494b45525321ULL);
                 } else {
@@ -381,6 +407,7 @@ int main(int argc, char** argv) {
                             IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT);
             }
             if (cancelled) {
+                lanResponder.close();
                 session.reset();
                 transport.reset();
                 awaitingSession = false;
@@ -389,9 +416,12 @@ int main(int argc, char** argv) {
                 continue;
             }
 
+            lanResponder.poll();
+
             if (session->state() == fb::SessionState::Failed) {
                 netText = "connection failed: " + session->failureText();
                 fb::logError("{}", netText);
+                lanResponder.close();
                 session.reset();
                 transport.reset();
                 awaitingSession = false;
@@ -437,6 +467,9 @@ int main(int argc, char** argv) {
                 session->beginMatch(sim);
                 awaitingSession = false;
                 netText.clear();
+                // Stop advertising: a join attempt now would be refused as
+                // already started, so appearing in browse lists is only bait.
+                lanResponder.close();
             } else {
                 BeginDrawing();
                 lobby.draw(renderer.type(), fb::lobbySides(onlineIdentity, session->peers()),

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "footie/core/tuning.h"
+#include "footie/net/discovery.h"
 #include "footie/render/input_devices.h"
 #include "footie/render/typography.h"
 #include "footie/sim/input.h"
@@ -97,6 +98,14 @@ private:
 
     void refreshSlots(const InputDevices& devices);
 
+public:
+    // The current LAN browse results. The screen only reads them; the browser —
+    // its socket, its cadence — belongs to the app, which knows when the screen
+    // is open and what the machine is doing.
+    void setDiscovered(std::vector<DiscoveredHost> hosts);
+
+private:
+
     bool open_ = false;
     std::array<SlotView, kMaxHumanSlots> slots_{};
 
@@ -111,6 +120,11 @@ private:
     int network_ = 0;              // NetworkRole
     std::string address_ = "127.0.0.1";
     bool editingAddress_ = false;
+
+    // Hosts found on the local network, fed in by whoever runs the browser. On
+    // the address row, left and right step through these instead of nothing —
+    // typing an address stays possible and stays the fallback.
+    std::vector<DiscoveredHost> discovered_;
     bool addressUntouched_ = false;   // first keystroke replaces rather than appends
     std::string addressBefore_;       // restored if the edit is cancelled
     float repeatCooldown_ = 0.0f;

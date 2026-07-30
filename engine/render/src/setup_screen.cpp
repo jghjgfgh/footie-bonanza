@@ -127,6 +127,10 @@ std::vector<SetupScreen::Row> SetupScreen::rows(const World& world) const {
     return out;
 }
 
+void SetupScreen::setDiscovered(std::vector<DiscoveredHost> hosts) {
+    discovered_ = std::move(hosts);
+}
+
 SetupScreen::Result SetupScreen::update(InputDevices& devices, const World& world,
                                         MatchSetup& setup) {
     const DifficultyTuning& levels = world.tuning.difficulty;
@@ -239,7 +243,26 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, const World& worl
                 case Row::AwaySquad: squad_[1] = (squad_[1] + step + presets) % presets; break;
                 case Row::Arena: arena_ = (arena_ + step + arenaCount) % arenaCount; break;
                 case Row::Network: network_ = (network_ + step + 3) % 3; break;
-                case Row::Address: break;   // typed, not stepped
+                case Row::Address: {
+                    // Stepping cycles the hosts found on the network; typing is
+                    // still there for the address nobody broadcast.
+                    if (!discovered_.empty()) {
+                        const int count = static_cast<int>(discovered_.size());
+                        int at = -1;
+                        for (int i = 0; i < count; ++i) {
+                            if (discovered_[static_cast<std::size_t>(i)].address == address_) {
+                                at = i;
+                                break;
+                            }
+                        }
+                        at = (at + step + count + 1) % (count + 1) - 1;
+                        // One notch past the end is "type it yourself" again.
+                        if (at >= 0) {
+                            address_ = discovered_[static_cast<std::size_t>(at)].address;
+                        }
+                    }
+                    break;
+                }
             }
         }
     }
@@ -258,6 +281,14 @@ SetupScreen::Result SetupScreen::update(InputDevices& devices, const World& worl
     if (in.start && !editingAddress_) {
         setup.network = static_cast<NetworkRole>(network_);
         setup.address = address_;
+        // A host picked from the browse list carries its own port; a typed
+        // address keeps whatever the port already was.
+        for (const DiscoveredHost& host : discovered_) {
+            if (host.address == address_) {
+                setup.port = host.gamePort;
+                break;
+            }
+        }
         setup.humanSlots = joined;
         for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
             const SlotView& view = slots_[static_cast<std::size_t>(slot)];
@@ -402,11 +433,27 @@ void SetupScreen::draw(const Typography& type, const World& world) const {
                                          : network_ == 1 ? "host online"
                                                          : "join online"});
                 break;
-            case Row::Address:
+            case Row::Address: {
                 // The caret is the only signal that typing goes here rather than to
-                // the row list, so it is not decoration.
-                rows.push_back({"Address", editingAddress_ ? address_ + "_" : address_});
+                // the row list, so it is not decoration. A host found on the
+                // network is shown by name beside its address — a name is what a
+                // person recognises; the address is what the socket needs.
+                std::string shown = editingAddress_ ? address_ + "_" : address_;
+                if (!editingAddress_) {
+                    for (const DiscoveredHost& host : discovered_) {
+                        if (host.address == address_) {
+                            shown += "  (" + host.name + ")";
+                            break;
+                        }
+                    }
+                    if (!discovered_.empty()) {
+                        shown += "   < " + std::to_string(discovered_.size()) +
+                                 " found on this network >";
+                    }
+                }
+                rows.push_back({"Address", shown});
                 break;
+            }
         }
     }
 
