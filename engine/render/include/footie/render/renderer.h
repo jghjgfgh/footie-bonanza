@@ -74,6 +74,24 @@ struct RenderStats {
     // an indicator reads as the game having frozen (DESIGN.md 3.7).
     std::string netText;
     bool netStalling = false;
+
+    // The online numbers for the debug overlay (DESIGN.md 3.7: connection
+    // quality and a rollback meter in debug builds). Filled only when a session
+    // is live; `online` gates the whole block so a couch match draws none of it.
+    struct NetDebug {
+        bool online = false;
+        int roundTripMs = -1;
+        int frameAdvantage = 0;
+        int ticksGivenBack = 0;
+        // The meter proper: how many ticks of re-simulation the last second cost.
+        // The cumulative totals say a session was rough; the rate says it is rough
+        // *now*, which is the thing worth glancing at mid-match.
+        int rolledBackPerSecond = 0;
+        int deepestRollback = 0;
+        int stalls = 0;
+        Tick confirmedBehind = 0;   // how far the sim runs ahead of certainty
+    };
+    NetDebug net;
 };
 
 class Renderer {

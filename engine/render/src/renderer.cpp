@@ -778,6 +778,18 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
     line(TextFormat("state hash %016llx",
                     static_cast<unsigned long long>(world.stateHash())));
 
+    if (stats.net.online) {
+        line(TextFormat("net ping %d ms   advantage %+d   given back %d",
+                        stats.net.roundTripMs, stats.net.frameAdvantage,
+                        stats.net.ticksGivenBack));
+        // Amber once rollback is eating real time: thirty re-simulated ticks a
+        // second is half the frame budget spent repeating itself.
+        line(TextFormat("net rollback %d ticks/s   deepest %d   stalls %d   ahead %u",
+                        stats.net.rolledBackPerSecond, stats.net.deepestRollback,
+                        stats.net.stalls, stats.net.confirmedBehind),
+             stats.net.rolledBackPerSecond > 30 ? Color{235, 180, 90, 255} : RAYWHITE);
+    }
+
     if (world.registry.valid(world.ball)) {
         const auto& ball = world.registry.get<CBall>(world.ball);
         line(TextFormat("ball %s%s  carrier %s  traj %u/%u",

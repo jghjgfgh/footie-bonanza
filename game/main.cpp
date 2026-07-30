@@ -698,6 +698,34 @@ int main(int argc, char** argv) {
         fb::RenderStats stats;
         stats.alpha = step.alpha;
         stats.simTicksThisFrame = step.ticks;
+        if (session && session->state() == fb::SessionState::Playing) {
+            stats.net.online = true;
+            int rtt = -1;
+            for (const fb::SessionPeerView& peer : session->peers()) {
+                if (peer.connected) rtt = std::max(rtt, peer.roundTripMs);
+            }
+            stats.net.roundTripMs = rtt;
+            stats.net.frameAdvantage = session->clock().frameAdvantage;
+            stats.net.ticksGivenBack = session->clock().ticksGivenBack;
+            if (const fb::RollbackDriver* d = session->driver()) {
+                // The meter is a rate, sampled once a second: the totals only ever
+                // grow, and "how bad has it ever been" is the log's job.
+                static double nextRollbackSample = 0.0;
+                static int lastRolledBackTicks = 0;
+                static int rolledBackPerSecond = 0;
+                if (now >= nextRollbackSample) {
+                    rolledBackPerSecond = d->stats().rolledBackTicks - lastRolledBackTicks;
+                    lastRolledBackTicks = d->stats().rolledBackTicks;
+                    nextRollbackSample = now + 1.0;
+                }
+                stats.net.rolledBackPerSecond = rolledBackPerSecond;
+                stats.net.deepestRollback = d->stats().deepestRollback;
+                stats.net.stalls = d->stats().stalls;
+                stats.net.confirmedBehind = d->currentTick() > d->confirmedTick()
+                                                ? d->currentTick() - d->confirmedTick()
+                                                : 0;
+            }
+        }
         stats.clamped = step.clamped;
         stats.tuningReloads = tuning.reloadCount();
         stats.netText = session ? netText : std::string();

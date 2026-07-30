@@ -73,8 +73,15 @@ One person hosts, the other joins.
 
   1. Press Enter (or A on a pad) to join a player slot.
   2. Arrow down to "Match" and press Right to pick "host online" or "join online".
-  3. Joining: arrow down to "Address", press Enter, type the host's IP, Enter.
+  3. Joining: arrow down to "Address". A host on the same network shows up there
+     by itself — Left/Right steps through everyone found. Otherwise press Enter,
+     type the host's IP, Enter.
   4. F1 to kick off. The host should do this once the joiner has connected.
+
+While you wait, the lobby shows both machines side by side — name, build, ping,
+and the mods each is running — and says whether the content matches. Escape backs
+out. If a match desyncs, each machine writes footie-desync-*.txt beside the game:
+send both files with any report, they are most of the diagnosis.
 
 Arrow keys drive the settings; A and D swap your team.
 
@@ -83,9 +90,9 @@ Or from the command line, which skips the menus:
     ./footie --host                        # machine A
     ./footie --join 192.168.1.23           # machine B, the host's address
 
-The port is 7777 UDP unless --port says otherwise. On the same LAN that usually
-just works; across the internet the host needs UDP 7777 forwarded, because there
-is no relay or NAT punchthrough yet.
+The port is 7777 UDP unless --port says otherwise, and LAN discovery listens on
+7776 UDP. On the same LAN it usually just works; across the internet the host
+needs UDP 7777 forwarded, because there is no relay or NAT punchthrough yet.
 
 Both machines must be running the *same build* with the *same* tuning/ and mods/
 folders. The handshake checks that and refuses the session with a readable
