@@ -461,6 +461,10 @@ void sysCharState(World& w) {
         if ((slidePressed || heavyPressed) && !carrying && !receiving) {
             input.buffer.consume(Button::Slide);
             input.buffer.consume(Button::Tackle);
+            // And the dodge, because on the GameCube pad the deke and the big hit
+            // share Y: off the ball this press was the challenge, and the paired
+            // dodge must not fire after it.
+            input.buffer.consume(Button::Dodge);
             const CombatTuning& ct = tuning.combat;
             // Both at once resolves to the slide: it is the one with a windup
             // short enough that the press was probably meant for it.
@@ -488,6 +492,13 @@ void sysCharState(World& w) {
 
         if (input.buffer.hasBufferedPress(Button::Dodge) && !isCharging) {
             input.buffer.consume(Button::Dodge);
+            // The other half of the shared-Y reconciliation: with the ball this
+            // press was the deke, and the challenge buffered beside it must not
+            // fire the moment the ball is lost.
+            if (carrying) {
+                input.buffer.consume(Button::Tackle);
+                input.buffer.consume(Button::Slide);
+            }
             const Vec3 dir = moving ? normalized(stickToWorld(stick))
                                     : Vec3{detSin(controller.yaw), 0.0f, detCos(controller.yaw)};
             controller.velocity = dir * tuning.movement.dodgeSpeed;

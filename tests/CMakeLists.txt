@@ -17,6 +17,7 @@ add_executable(footie_tests
     unit/snapshot_test.cpp
     unit/input_test.cpp
     unit/item_inventory_test.cpp
+    unit/shared_button_test.cpp
     unit/tuning_test.cpp
     unit/trajectory_test.cpp
     unit/ball_control_test.cpp
@@ -65,6 +66,7 @@ if(FOOTIE_BUILD_CLIENT)
         client/audio_test.cpp
         client/gc_adapter_test.cpp
         client/lobby_screen_test.cpp
+        client/gc_frame_test.cpp
     )
     target_link_libraries(footie_client_tests
         PRIVATE footie_audio footie_render footie_sim doctest::doctest footie_common_flags

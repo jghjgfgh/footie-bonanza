@@ -187,6 +187,17 @@ void sysPlayerSwitching(World& w) {
         auto* input = w.registry.try_get<CPlayerInput>(current);
         if (!input || !input->buffer.hasBufferedPress(Button::Switch)) continue;
 
+        // The carrier never switches away from themselves. Eaten rather than left
+        // buffered: on a pad where pass and switch share a button (the GameCube
+        // layout, per the Strikers manual), the press that meant "pass" must not
+        // linger and switch the moment the pass leaves.
+        if (const auto* ball = w.registry.valid(w.ball) ? w.registry.try_get<CBall>(w.ball)
+                                                        : nullptr;
+            ball && ball->mode == BallMode::Carried && ball->carrier == World::toId(current)) {
+            input->buffer.consume(Button::Switch);
+            continue;
+        }
+
         // Unlike auto-switch, manual switching waits for a committed action to
         // finish; the buffered press survives until then.
         if (const auto* state = w.registry.try_get<CCharState>(current)) {

@@ -1,0 +1,122 @@
+// The GameCube layout, as the Strikers manual writes it (controls.png, manual
+// page 8).
+//
+// The mapping is not a table, it is a grammar: most buttons mean two things
+// depending on possession (the sim sorts that out), L is a modifier that turns
+// the pass into a lob and the shot into a lob shot, R is turbo, and a C-stick
+// flick is the deke. heldFromGcPad is that grammar as a pure function, tested
+// here against pads built by hand — the same treatment the adapter's wire
+// decode gets, and for the same reason: this is the part that would be wrong
+// quietly.
+
+#include <doctest/doctest.h>
+
+#include "footie/render/input_devices.h"
+
+using namespace fb;
+
+namespace {
+
+GcPadState pad() { return GcPadState{}; }
+
+bool has(std::uint32_t held, Button button) { return (held & bit(button)) != 0u; }
+
+}  // namespace
+
+TEST_CASE("the face buttons carry both of their meanings") {
+    const Bindings bindings;
+
+    // A is the pass — and, off the ball, the character switch. Which applies is
+    // the sim's decision; the pad reports both.
+    GcPadState a = pad();
+    a.a = true;
+    const std::uint32_t heldA = heldFromGcPad(a, bindings);
+    CHECK(has(heldA, Button::Pass));
+    CHECK(has(heldA, Button::Switch));
+    CHECK_FALSE(has(heldA, Button::Shoot));
+
+    // B is the shot and the slide tackle.
+    GcPadState b = pad();
+    b.b = true;
+    const std::uint32_t heldB = heldFromGcPad(b, bindings);
+    CHECK(has(heldB, Button::Shoot));
+    CHECK(has(heldB, Button::Slide));
+    CHECK_FALSE(has(heldB, Button::Pass));
+
+    // Y is the deke and the big hit.
+    GcPadState y = pad();
+    y.y = true;
+    const std::uint32_t heldY = heldFromGcPad(y, bindings);
+    CHECK(has(heldY, Button::Dodge));
+    CHECK(has(heldY, Button::Tackle));
+
+    // X uses the power-up, Z switches to the next one.
+    GcPadState x = pad();
+    x.x = true;
+    CHECK(has(heldFromGcPad(x, bindings), Button::UseItem));
+    GcPadState z = pad();
+    z.z = true;
+    CHECK(has(heldFromGcPad(z, bindings), Button::SwitchItem));
+}
+
+TEST_CASE("L is the lob modifier: L+A lob pass, L+B lob shot") {
+    const Bindings bindings;
+
+    GcPadState la = pad();
+    la.a = true;
+    la.triggerL = 0.6f;
+    const std::uint32_t heldLA = heldFromGcPad(la, bindings);
+    CHECK(has(heldLA, Button::Lob));
+    CHECK_FALSE(has(heldLA, Button::Pass));
+
+    GcPadState lb = pad();
+    lb.b = true;
+    lb.triggerL = 0.6f;
+    const std::uint32_t heldLB = heldFromGcPad(lb, bindings);
+    CHECK(has(heldLB, Button::LobShot));
+    CHECK_FALSE(has(heldLB, Button::Shoot));
+    // The slide is B's off-ball meaning and off the ball a lob is nothing, so
+    // the modifier leaves it alone: a defender resting a finger on L still
+    // slides.
+    CHECK(has(heldLB, Button::Slide));
+
+    // The click at the bottom of the trigger is the same modifier as the
+    // squeeze — a chord should not depend on how hard it was held.
+    GcPadState click = pad();
+    click.a = true;
+    click.l = true;
+    CHECK(has(heldFromGcPad(click, bindings), Button::Lob));
+
+    // And without L, no lob from anywhere.
+    GcPadState plain = pad();
+    plain.a = true;
+    plain.b = true;
+    const std::uint32_t heldPlain = heldFromGcPad(plain, bindings);
+    CHECK_FALSE(has(heldPlain, Button::Lob));
+    CHECK_FALSE(has(heldPlain, Button::LobShot));
+}
+
+TEST_CASE("R is turbo and the C stick is the deke") {
+    const Bindings bindings;
+
+    GcPadState r = pad();
+    r.triggerR = 0.6f;
+    CHECK(has(heldFromGcPad(r, bindings), Button::Sprint));
+    GcPadState rClick = pad();
+    rClick.r = true;
+    CHECK(has(heldFromGcPad(rClick, bindings), Button::Sprint));
+
+    GcPadState flick = pad();
+    flick.cStickX = 0.8f;
+    CHECK(has(heldFromGcPad(flick, bindings), Button::Dodge));
+
+    // Inside the flick threshold the C stick is nothing at all: a resting stick
+    // that dodged would be a pad defect promoted to a game mechanic.
+    GcPadState resting = pad();
+    resting.cStickX = 0.3f;
+    resting.cStickY = 0.3f;
+    CHECK_FALSE(has(heldFromGcPad(resting, bindings), Button::Dodge));
+
+    // A quiet pad reports nothing whatsoever.
+    CHECK(heldFromGcPad(pad(), bindings) == 0u);
+}

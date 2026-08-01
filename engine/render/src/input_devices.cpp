@@ -34,29 +34,35 @@ constexpr GamepadBinding kGamepadBindings[] = {
     {Button::CallKeeper, GAMEPAD_BUTTON_MIDDLE_RIGHT},
 };
 
-// The GameCube layout, chosen for the pad rather than translated from another one.
+// The GameCube layout, transcribed from the Super Mario Strikers manual (page 8)
+// rather than guessed. An earlier version of this table put the shot on A "because
+// that is what Strikers used it for" — the manual says otherwise: A passes, B
+// shoots, and most buttons mean two things depending on whether you have the ball.
+// The sim already decides by context (a tackle refuses to fire while carrying, a
+// shot means nothing without the ball), so a button meaning two actions is two
+// entries naming the same button, and the sim keeps whichever applies.
 //
-// A is the big button under the thumb and gets the shot, because that is what it is
-// for and what Strikers used it for. B sits beside it for the heavy challenge, X
-// and Y wrap around them for the passes. Both triggers are analog with a click at
-// the bottom: the click is sprint on the right and the slide on the left, so a
-// player can hold a trigger part-way without either firing. Z is the item.
+// The chords are not in this table because they are grammar, not bindings: the L
+// trigger turns the pass into a lob and the shot into a lob shot, R is turbo, and
+// a C-stick flick is the deke. That lives in heldFromGcPad, keyed to the actions
+// rather than the physical buttons, so it survives rebinding.
 struct GcBinding {
     Button action;
     GcButton button;
 };
 
 constexpr GcBinding kGcBindings[] = {
-    {Button::Shoot,      GcButton::A},
-    {Button::Tackle,     GcButton::B},       // heavy challenge
-    {Button::Pass,       GcButton::X},
-    {Button::Lob,        GcButton::Y},
-    {Button::UseItem,    GcButton::Z},
-    {Button::Switch,     GcButton::DpadDown},
-    {Button::Dodge,      GcButton::DpadLeft},
+    {Button::Pass,       GcButton::A},       // and, off the ball, the switch
+    {Button::Switch,     GcButton::A},
+    {Button::Shoot,      GcButton::B},       // and, off the ball, the slide tackle
+    {Button::Slide,      GcButton::B},
+    {Button::Dodge,      GcButton::Y},       // the deke; off the ball, the big hit
+    {Button::Tackle,     GcButton::Y},
+    {Button::UseItem,    GcButton::X},
+    {Button::SwitchItem, GcButton::Z},
     {Button::CallKeeper, GcButton::DpadUp},
-    {Button::LobShot,    GcButton::DpadRight},
-    // Start is the pause button and is deliberately not an action.
+    // Start is the pause button and is deliberately not an action. Lob, LobShot
+    // and Sprint have no rows: they are the L and R chords in heldFromGcPad.
 };
 
 struct KeyBinding {
@@ -192,6 +198,47 @@ bool Bindings::load(const std::string& path, float& masterVolume, bool& audioEna
         }
     }
     return true;
+}
+
+std::uint32_t heldFromGcPad(const GcPadState& pad, const Bindings& bindings) {
+    const bool pressed[static_cast<std::size_t>(GcButton::Count)] = {
+        pad.a, pad.b, pad.x, pad.y, pad.z, pad.l, pad.r,
+        pad.start, pad.dpadUp, pad.dpadDown, pad.dpadLeft, pad.dpadRight,
+    };
+    std::uint32_t held = 0;
+    for (int i = 0; i < kButtonCount; ++i) {
+        const int button = bindings.gcPads[static_cast<std::size_t>(i)];
+        if (button < 0 || button >= static_cast<int>(GcButton::Count)) continue;
+        if (pressed[static_cast<std::size_t>(button)]) held |= 1u << i;
+    }
+
+    // R is turbo, squeeze or click — the manual's (R + stick) with the stick's
+    // half left to the stick.
+    if (pad.triggerR > 0.35f || pad.r) held |= bit(Button::Sprint);
+
+    // L is the lob modifier: the pass becomes the lob pass, the shot becomes the
+    // lob shot. Keyed to the actions rather than to the A and B buttons, so a
+    // rebound pass still lobs under L. The slide and the switch riding the same
+    // physical buttons are left alone — they are off-ball meanings, and off the
+    // ball a lob is nothing anyway.
+    if (pad.triggerL > 0.35f || pad.l) {
+        if ((held & bit(Button::Pass)) != 0u) {
+            held &= ~bit(Button::Pass);
+            held |= bit(Button::Lob);
+        }
+        if ((held & bit(Button::Shoot)) != 0u) {
+            held &= ~bit(Button::Shoot);
+            held |= bit(Button::LobShot);
+        }
+    }
+
+    // A C-stick flick is the deke. The flick is the trigger, not the direction:
+    // the dodge bursts the way the control stick is pointing, which is where the
+    // player is already going.
+    if (pad.cStickX * pad.cStickX + pad.cStickY * pad.cStickY > 0.6f * 0.6f) {
+        held |= bit(Button::Dodge);
+    }
+    return held;
 }
 
 const char* actionName(Button button) {
@@ -409,27 +456,7 @@ InputFrame InputDevices::readDevice(int deviceId) const {
         // removed, and how that becomes movement is a tuning decision that should
         // not depend on which controller is in your hands.
         frame.move = processStick(Vec2{pad.stickX, pad.stickY});
-
-        const bool pressed[static_cast<std::size_t>(GcButton::Count)] = {
-            pad.a, pad.b, pad.x, pad.y, pad.z, pad.l, pad.r,
-            pad.start, pad.dpadUp, pad.dpadDown, pad.dpadLeft, pad.dpadRight,
-        };
-        for (int i = 0; i < kButtonCount; ++i) {
-            const int button = bindings_.gcPads[static_cast<std::size_t>(i)];
-            if (button < 0 || button >= static_cast<int>(GcButton::Count)) continue;
-            if (pressed[static_cast<std::size_t>(button)]) frame.held |= 1u << i;
-        }
-
-        // The analog half of the triggers. A GameCube trigger travels a long way
-        // before it clicks, and this game has two challenges that want telling
-        // apart: squeezing the left trigger slides, and clicking it through commits
-        // to the heavy one. Nothing else on the pad can express that.
-        if (pad.triggerL > 0.35f) frame.held |= bit(Button::Slide);
-        if (pad.l) {
-            frame.held |= bit(Button::Tackle);
-            frame.held &= ~bit(Button::Slide);
-        }
-        if (pad.triggerR > 0.35f) frame.held |= bit(Button::Sprint);
+        frame.held = heldFromGcPad(pad, bindings_);
         return frame;
     }
 

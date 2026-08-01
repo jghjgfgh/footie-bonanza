@@ -151,9 +151,19 @@ log rather than pretending the adapter is broken.
 Note that Dolphin and this game cannot both hold the adapter at once — whichever
 claims it first keeps it.
 
-The layout: A shoots, B is the heavy challenge, X passes, Y lobs, Z uses an item.
-The triggers are analog — squeeze the left one to slide in, click it through for
-the heavy tackle, and hold the right one to sprint.
+The layout is the Super Mario Strikers manual's, and most buttons mean two
+things depending on whether you have the ball:
+
+    A        pass                  -- without the ball: switch player
+    B        shoot                 -- without the ball: slide tackle
+    Y        deke                  -- without the ball: the big hit
+    X        use the power-up      Z  switch to the next one
+    L (hold) turns A into the lob pass and B into the lob shot
+    R (hold) turbo run
+    C stick  flick to deke
+    D-pad up call the keeper       Start  pause
+
+The triggers are analog: a squeeze is enough, the click also counts.
 
 Useful keys
 -----------

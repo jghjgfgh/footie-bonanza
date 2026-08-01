@@ -55,6 +55,17 @@ struct DeviceAssignment {
 // The bindings, as data rather than a constant table, because they are about to
 // become something a player edits. One entry per button per device kind; the
 // defaults are the tables the game shipped with.
+// The GameCube pad's held-button mask, as a pure function of the pad and the
+// bindings — split from the device plumbing so the manual's chords can be tested
+// against packets built by hand, the same treatment the adapter's wire decode
+// gets. The stick is not here: dead zones are tuning, and this is not.
+//
+// Beyond the plain table lookup this is where the Strikers manual's grammar
+// lives: the L trigger is the lob modifier (a pass becomes a lob, a shot becomes
+// a lob shot), the R trigger is turbo, and a C-stick flick is the deke.
+struct Bindings;
+std::uint32_t heldFromGcPad(const GcPadState& pad, const Bindings& bindings);
+
 struct Bindings {
     std::array<int, kButtonCount> keys{};      // raylib KeyboardKey
     std::array<int, kButtonCount> pads{};      // raylib GamepadButton
