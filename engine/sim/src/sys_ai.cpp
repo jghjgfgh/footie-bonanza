@@ -305,7 +305,7 @@ void scoreActions(World& w, entt::entity self, const CTeam& team, Vec3 pos, cons
         // powerup is what a losing team does, and the nearest chaser has already
         // committed anyway (its chase score is far higher than this).
         const auto* holder = w.registry.try_get<CItemHolder>(self);
-        if (holder && holder->item == kNoContent) {
+        if (holder && holder->count == 0) {
             EntityId nearestPickup = kNoEntity;
             float nearestDistance = 0.0f;
             for (auto [pickupEntity, pickup, pickupTransform] :
@@ -670,8 +670,8 @@ void sysAI(World& w) {
         // is the item's own opinion (its ai_utility hook), with an engine fallback
         // for items that do not care to have one.
         if (const auto* held = w.registry.try_get<CItemHolder>(entity);
-            held && held->item != kNoContent && brain.itemCooldown == 0) {
-            float utility = w.mods ? w.mods->itemUtility(w, selfId, held->item) : -1.0f;
+            held && held->count > 0 && brain.itemCooldown == 0) {
+            float utility = w.mods ? w.mods->itemUtility(w, selfId, held->activeItem()) : -1.0f;
             if (utility < 0.0f) {
                 // No opinion: use it when there is something to use it on, which is
                 // the least surprising default.

@@ -17,6 +17,8 @@ extern "C" {
 namespace fb {
 namespace {
 
+void readInt(lua_State* L, const char* key, int& out);
+
 namespace fs = std::filesystem;
 
 // Reads `key` from the table on top of the stack. Missing keys leave the
@@ -152,6 +154,7 @@ void readCombat(lua_State* L, CombatTuning& t) {
 
 void readRules(lua_State* L, RulesTuning& t) {
     readTicks(L, "item_spawn_cooldown_ticks", t.itemSpawnCooldownTicks);
+    readInt(L, "max_held_items", t.maxHeldItems);
     readTicks(L, "half_length_ticks", t.halfLengthTicks);
     readTicks(L, "kickoff_countdown_ticks", t.kickoffCountdownTicks);
     readTicks(L, "goal_celebration_ticks", t.goalCelebrationTicks);

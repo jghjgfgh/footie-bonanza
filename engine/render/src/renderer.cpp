@@ -816,15 +816,15 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
                  Color{255, 170, 120, 255});
         }
         if (const auto* holder = world.registry.try_get<CItemHolder>(entity)) {
-            if (holder->item != kNoContent) {
-                line(TextFormat("item %s   (E uses it)", world.contentName(holder->item)),
-                     Color{255, 230, 150, 255});
-            }
-        }
-
-        if (const auto* holder = world.registry.try_get<CItemHolder>(entity)) {
-            if (holder->item != kNoContent) {
-                line(TextFormat("item %s   (E uses it)", world.contentName(holder->item)),
+            if (holder->count > 0) {
+                // The active item leads, the rest of the pocket trails in order.
+                std::string pocket = world.contentName(holder->activeItem());
+                for (int i = 1; i < holder->count; ++i) {
+                    const int slot = (holder->active + i) % holder->count;
+                    pocket += "  |  ";
+                    pocket += world.contentName(holder->items[static_cast<std::size_t>(slot)]);
+                }
+                line(TextFormat("item %s   (E uses, T switches)", pocket.c_str()),
                      Color{255, 230, 150, 255});
             }
         }

@@ -211,6 +211,9 @@ struct RulesTuning {
     // Cadence is a match property, not an item property: it has to stay owned by
     // the engine so that installing an item mod cannot change item pacing.
     TickCount itemSpawnCooldownTicks = 300;
+    // How many power-ups one player can carry. The component holds up to four;
+    // this is the number a match allows.
+    int maxHeldItems = 2;
 
     // Two halves and golden-goal overtime (DESIGN.md assumption 3).
     TickCount halfLengthTicks = 60 * 180;   // 3:00

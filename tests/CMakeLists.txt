@@ -16,6 +16,7 @@ add_executable(footie_tests
     unit/event_bus_test.cpp
     unit/snapshot_test.cpp
     unit/input_test.cpp
+    unit/item_inventory_test.cpp
     unit/tuning_test.cpp
     unit/trajectory_test.cpp
     unit/ball_control_test.cpp

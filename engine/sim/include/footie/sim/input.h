@@ -40,9 +40,13 @@ enum class Button : std::uint32_t {
     // player — so which you get cannot depend on whether you happened to be
     // sprinting.
     Slide      = 1u << 10,
+    // Cycles which held power-up is active. Separate from UseItem for the same
+    // reason the two tackles are separate buttons: choosing and committing are
+    // different decisions.
+    SwitchItem = 1u << 11,
 };
 
-inline constexpr int kButtonCount = 11;
+inline constexpr int kButtonCount = 12;
 
 constexpr std::uint32_t bit(Button b) { return static_cast<std::uint32_t>(b); }
 

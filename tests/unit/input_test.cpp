@@ -140,7 +140,7 @@ TEST_CASE("buttons are indexed distinctly") {
     constexpr Button all[] = {Button::Sprint, Button::Pass, Button::Lob,
                               Button::Shoot, Button::Tackle, Button::Dodge,
                               Button::UseItem, Button::Switch, Button::CallKeeper,
-                              Button::LobShot, Button::Slide};
+                              Button::LobShot, Button::Slide, Button::SwitchItem};
     static_assert(std::size(all) == static_cast<std::size_t>(kButtonCount),
                   "every button needs an index, or its buffer slot defaults to "
                   "'pressed this tick'");

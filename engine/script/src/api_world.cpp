@@ -121,8 +121,8 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         out["is_keeper"] = w->registry.all_of<CKeeper>(entity);
 
         const auto* holder = w->registry.try_get<CItemHolder>(entity);
-        out["held_item"] = holder && holder->item != kNoContent
-                               ? sol::make_object(lua, ModHost::contentName(holder->item))
+        out["held_item"] = holder && holder->activeItem() != kNoContent
+                               ? sol::make_object(lua, ModHost::contentName(holder->activeItem()))
                                : sol::object(sol::lua_nil);
 
         const auto* ball = w->registry.valid(w->ball) ? w->registry.try_get<CBall>(w->ball)

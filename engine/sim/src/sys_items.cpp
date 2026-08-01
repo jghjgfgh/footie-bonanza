@@ -86,10 +86,13 @@ void sysItemsHazards(World& w) {
             continue;
         }
 
+        // Full pockets walk past: the pickup stays on the pitch for whoever
+        // still has room, rather than vanishing into a hand that cannot hold it.
+        const int allowed = std::clamp(rules.maxHeldItems, 1, CItemHolder::kCapacity);
         collectors.clear();
         for (auto [player, playerTransform, holder, team] :
              w.registry.view<CTransform, CItemHolder, CTeam>().each()) {
-            if (holder.item != kNoContent) continue;  // one slot, and it is full
+            if (holder.count >= allowed) continue;
             if (w.registry.all_of<CStun>(player)) continue;
             if (distance(playerTransform.pos, transform.pos) > 1.2f) continue;
             collectors.emplace_back(World::toId(player), player);
@@ -98,24 +101,30 @@ void sysItemsHazards(World& w) {
         std::sort(collectors.begin(), collectors.end());
 
         const entt::entity taker = collectors.front().second;
-        w.registry.get<CItemHolder>(taker).item = pickup.item;
+        w.registry.get<CItemHolder>(taker).add(pickup.item);
         w.bus.emit(OnItemPickup{World::toId(taker), pickup.item});
         w.registry.destroy(entity);
         break;  // one collection per tick keeps the view iteration valid
     }
 
-    // --- using an item ---------------------------------------------------------
-    // The engine says only that an item was used; what it does is the mod's,
-    // reached by the host subscribing to OnItemUse.
+    // --- choosing and using an item --------------------------------------------
+    // Switching is its own action rather than a side effect of using: choosing
+    // and committing are different decisions, which is the same reasoning that
+    // put the two tackles on two buttons. The engine says only that an item was
+    // used; what it does is the mod's, reached by the host subscribing to
+    // OnItemUse.
     for (auto [entity, holder, input] : w.registry.view<CItemHolder, CPlayerInput>().each()) {
-        if (holder.item == kNoContent) continue;
+        if (input.buffer.hasBufferedPress(Button::SwitchItem)) {
+            input.buffer.consume(Button::SwitchItem);
+            holder.cycle();
+        }
+
+        if (holder.count == 0) continue;
         if (!input.buffer.hasBufferedPress(Button::UseItem)) continue;
         if (w.registry.all_of<CStun>(entity) || w.registry.all_of<CHitstop>(entity)) continue;
 
         input.buffer.consume(Button::UseItem);
-        const ContentId used = holder.item;
-        holder.item = kNoContent;
-        w.bus.emit(OnItemUse{World::toId(entity), used});
+        w.bus.emit(OnItemUse{World::toId(entity), holder.useActive()});
     }
 
     // --- projectiles ------------------------------------------------------------

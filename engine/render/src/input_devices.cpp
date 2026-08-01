@@ -29,6 +29,7 @@ constexpr GamepadBinding kGamepadBindings[] = {
     {Button::Slide,      GAMEPAD_BUTTON_LEFT_FACE_UP},      // d-pad up — light slide
     {Button::Dodge,      GAMEPAD_BUTTON_LEFT_TRIGGER_1},
     {Button::UseItem,    GAMEPAD_BUTTON_LEFT_FACE_DOWN},
+    {Button::SwitchItem, GAMEPAD_BUTTON_LEFT_FACE_RIGHT},   // d-pad right, beside use
     {Button::Switch,     GAMEPAD_BUTTON_LEFT_TRIGGER_2},
     {Button::CallKeeper, GAMEPAD_BUTTON_MIDDLE_RIGHT},
 };
@@ -73,6 +74,7 @@ constexpr KeyBinding kKeyBindings[] = {
     {Button::Slide,      KEY_O},       // light slide
     {Button::Dodge,      KEY_LEFT_CONTROL},
     {Button::UseItem,    KEY_E},
+    {Button::SwitchItem, KEY_T},   // beside E: choose with T, commit with E
     {Button::Switch,     KEY_Q},
     {Button::CallKeeper, KEY_R},
 };
@@ -203,6 +205,7 @@ const char* actionName(Button button) {
         case Button::Slide:      return "slide_tackle";
         case Button::Dodge:      return "dodge";
         case Button::UseItem:    return "use_item";
+        case Button::SwitchItem: return "switch_item";
         case Button::Switch:     return "switch_player";
         case Button::CallKeeper: return "call_keeper";
     }

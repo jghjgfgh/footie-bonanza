@@ -148,7 +148,7 @@ void sysSnapshot(World& w) {
         }
         if (w.registry.all_of<CCaptain>(entity)) e.set(SnapshotFlag::Captain);
         if (const auto* holder = w.registry.try_get<CItemHolder>(entity)) {
-            if (holder->item != kNoContent) e.set(SnapshotFlag::HoldingItem);
+            if (holder->count > 0) e.set(SnapshotFlag::HoldingItem);
         }
         out.entities.push_back(e);
     }
