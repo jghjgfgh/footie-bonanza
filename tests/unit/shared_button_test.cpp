@@ -139,3 +139,28 @@ TEST_CASE("the carrier's switch press is eaten, not deferred") {
     h.run(4);
     CHECK(World::toId(h.controlled()) == World::toId(before));
 }
+
+TEST_CASE("sprint is the carrier's tool and does nothing off the ball") {
+    Harness h;
+
+    // Off the ball: turbo held, legs ordinary.
+    h.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
+    h.run(30);
+    {
+        const entt::entity who = h.controlled();
+        REQUIRE(h.world().registry.valid(who));
+        CHECK(h.world().registry.get<CCharState>(who).state == CharState::Run);
+    }
+
+    // With it: the same held button is the turbo run.
+    h.setInput(Vec2{});
+    REQUIRE(h.giveBallToPlayer());
+    h.run(20);
+    h.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
+    h.run(30);
+    {
+        const entt::entity who = h.controlled();
+        REQUIRE(h.world().registry.valid(who));
+        CHECK(h.world().registry.get<CCharState>(who).state == CharState::Sprint);
+    }
+}

@@ -8,6 +8,7 @@
 
 #include "footie/sim/scenario.h"
 #include "footie/sim/simulation.h"
+#include "footie/sim/systems.h"
 
 using namespace fb;
 
@@ -264,4 +265,101 @@ TEST_CASE("switching keeps the simulation deterministic") {
     };
 
     CHECK(runOnce(0xD00DULL) == runOnce(0xD00DULL));
+}
+
+// --- the keeper, who can never be yours -------------------------------------------
+//
+// Driven by synthetic pass events and a direct system call rather than real
+// passes: aiming a real pass at the keeper through the pass-target chooser is a
+// fight with the AI, and the unit under test is the switching, not the choosing.
+
+namespace {
+
+struct KeeperPitch {
+    Simulation sim{0x60A11EULL};
+    entt::entity keeper = entt::null;
+
+    KeeperPitch() {
+        spawnMatchScene(sim.world(), 1);
+        for (auto [entity, team] : sim.world().registry.view<CTeam>().each()) {
+            if (team.team == 0 && team.role == Role::Keeper) keeper = entity;
+        }
+    }
+
+    World& world() { return sim.world(); }
+
+    entt::entity controlled() {
+        for (auto [entity, human] : world().registry.view<CHumanControlled>().each()) {
+            if (human.slot == 0) return entity;
+        }
+        return entt::null;
+    }
+
+    // Emits a pass event as this tick's and runs exactly the switching system.
+    void passEvent(EntityId passer, EntityId target) {
+        world().bus.setCurrentTick(world().tick);
+        world().bus.emit(OnPass{passer, target, PassKind::Ground, Vec3{}, false});
+        // The switching system reads the *dispatched* frame list, as it does in
+        // the real tick order — an emitted-but-undelivered event is invisible
+        // to it, the same lesson the item tests learned.
+        world().bus.dispatchSim();
+        sysPlayerSwitching(world());
+        world().bus.clearFrameEvents();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a pass to your own keeper moves control to a field player, not nowhere") {
+    KeeperPitch pitch;
+    REQUIRE(pitch.world().registry.valid(pitch.keeper));
+    const entt::entity passer = pitch.controlled();
+    REQUIRE(pitch.world().registry.valid(passer));
+
+    // The contract: control lands on the field player nearest the keeper —
+    // whoever that is. If the passer happens to be nearest, staying put is the
+    // correct answer, not a strand; the strand this guards against is control
+    // being nobody's business at all while the keeper holds the ball.
+    // Nearest with the same tie-break the system uses — distance, then lower
+    // id — because the two defenders stand symmetric about the keeper and
+    // "nearest" alone is a coin flip the registry's iteration order would call.
+    const Vec3 keeperAt = pitch.world().registry.get<CTransform>(pitch.keeper).pos;
+    entt::entity nearest = entt::null;
+    float nearestDistance = 0.0f;
+    for (auto [entity, transform, team] :
+         pitch.world().registry.view<CTransform, CTeam>().each()) {
+        if (team.team != 0 || team.role == Role::Keeper) continue;
+        const float d = distance(keeperAt, transform.pos);
+        if (nearest == entt::null || d < nearestDistance ||
+            (d == nearestDistance && World::toId(entity) < World::toId(nearest))) {
+            nearest = entity;
+            nearestDistance = d;
+        }
+    }
+
+    pitch.passEvent(World::toId(passer), World::toId(pitch.keeper));
+
+    const entt::entity now = pitch.controlled();
+    REQUIRE(pitch.world().registry.valid(now));
+    CHECK(World::toId(now) != World::toId(pitch.keeper));
+    CHECK(World::toId(now) == World::toId(nearest));
+}
+
+TEST_CASE("the keeper's distribution hands control to the receiver") {
+    KeeperPitch pitch;
+    REQUIRE(pitch.world().registry.valid(pitch.keeper));
+
+    // The keeper (an AI, always) plays it out to a field player. Control had
+    // been sitting wherever the last handover left it; the outlet pass is the
+    // moment it rejoins the game.
+    entt::entity receiver = entt::null;
+    for (auto [entity, team] : pitch.world().registry.view<CTeam>().each()) {
+        if (team.team == 0 && team.role == Role::Striker) receiver = entity;
+    }
+    REQUIRE(pitch.world().registry.valid(receiver));
+    REQUIRE(World::toId(pitch.controlled()) != World::toId(receiver));
+
+    pitch.passEvent(World::toId(pitch.keeper), World::toId(receiver));
+
+    CHECK(World::toId(pitch.controlled()) == World::toId(receiver));
 }

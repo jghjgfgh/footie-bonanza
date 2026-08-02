@@ -21,13 +21,6 @@
 namespace fb {
 namespace {
 
-// Human-controlled *and* actually being played by a human: a slot handed to the AI
-// after a disconnect should be treated as any other AI character.
-bool isPlayerControlled(const World& w, entt::entity entity) {
-    const auto* human = w.registry.try_get<CHumanControlled>(entity);
-    return human != nullptr && !human->aiDriven;
-}
-
 
 Vec3 facingOf(const CCharController& controller) {
     return Vec3{detSin(controller.yaw), 0.0f, detCos(controller.yaw)};
@@ -255,6 +248,18 @@ void sysCombat(World& w) {
         if (victimCarrying) {
             // A slide takes the ball; a lunge knocks it into the scramble.
             dispossess(w, hit.tackler, /*steal=*/hit.slide);
+
+            // Winning the ball rewrites the slide's own recovery: the long
+            // floor time is the price of missing, and charging it on success
+            // meant taking the ball cleanly and then lying on it. The tackle
+            // component is still live here — the hit lands inside the active
+            // window — so the state machine reads the shortened figure when the
+            // window closes.
+            if (hit.slide) {
+                if (auto* tackle = w.registry.try_get<CTackle>(hit.tackler)) {
+                    tackle->recover = w.tuning.combat.slideRecoverHitTicks;
+                }
+            }
         } else if (t.awardItemOnOffBallTackle) {
             // Hitting someone who was not carrying funds the opposition. This is
             // the whole reason "no fouls" is playable: the challenge is legal and
@@ -284,70 +289,6 @@ void sysCombat(World& w) {
         hitstopEvent.count = 2;
         hitstopEvent.ticks = hitstop;
         w.bus.emit(hitstopEvent);
-    }
-
-    // --- sprint steals -------------------------------------------------------
-    // Running into a carrier at speed takes the ball, no tackle needed. Cheaper
-    // than a challenge, so deliberately weaker: possession changes hands and the
-    // victim staggers, but nobody is knocked down and no item is awarded, because
-    // this only ever happens against the carrier.
-    if (t.sprintStealEnabled && ball && ball->mode == BallMode::Carried) {
-        const entt::entity carrier = World::fromId(ball->carrier);
-        const auto* carrierTeam =
-            w.registry.valid(carrier) ? w.registry.try_get<CTeam>(carrier) : nullptr;
-
-        if (carrierTeam && !w.registry.all_of<CIFrames>(carrier)) {
-            const Vec3 carrierPos = w.registry.get<CTransform>(carrier).pos;
-
-            // Collected and sorted, so two players arriving on the same tick
-            // resolve in a fixed order rather than by iteration order.
-            std::vector<std::pair<EntityId, entt::entity>> stealers;
-            for (auto [entity, transform, controller, input, team] :
-                 w.registry.view<CTransform, CCharController, CPlayerInput, CTeam>().each()) {
-                if (entity == carrier || team.team == carrierTeam->team) continue;
-                // AI difficulty gates this the same way it gates tackling: the
-                // lowest level must not take the ball off you by *either* route,
-                // or a Super Strike still cannot be rehearsed. Humans are never
-                // gated — difficulty describes opponents, not the controls.
-                if (!w.difficulty().allowSprintSteal &&
-                    !isPlayerControlled(w, entity)) {
-                    continue;
-                }
-                if (w.registry.all_of<CStun>(entity) || w.registry.all_of<CHitstop>(entity)) continue;
-                if (!input.frame.isHeld(Button::Sprint)) continue;
-                if (length(controller.velocity) < t.sprintStealMinSpeed) continue;
-                if (distance(transform.pos, carrierPos) > t.sprintStealRadius) continue;
-                stealers.emplace_back(World::toId(entity), entity);
-            }
-            std::sort(stealers.begin(), stealers.end());
-
-            if (!stealers.empty()) {
-                const entt::entity stealer = stealers.front().second;
-                const EntityId previous = ball->carrier;
-
-                applyStun(w, carrier, StunKind::Soft, t.sprintStealStaggerTicks);
-                applyHitstop(w, carrier, t.hitstopSoftTicks);
-                applyHitstop(w, stealer, t.hitstopSoftTicks);
-
-                ball->carrier = World::toId(stealer);
-                ball->intendedReceiver = kNoEntity;
-                ball->oneTimerArmedBy = kNoEntity;
-                ball->trajTick = 0;
-                ball->perfect = false;
-                ball->lastToucher = World::toId(stealer);
-                if (const auto* stealerTeam = w.registry.try_get<CTeam>(stealer)) {
-                    ball->lastTouchTeam = stealerTeam->team;
-                }
-                ball->captureCooldown = t.sprintStealCooldownTicks;
-                if (w.physics && ball->body != kNoBody) {
-                    w.physics->setBallSimulated(ball->body, false);
-                }
-
-                w.bus.emit(OnBallTouch{World::toId(stealer), previous, BallMode::Carried});
-                w.bus.emit(OnPossessionChange{World::toId(stealer), previous,
-                                              PossessionReason::Steal});
-            }
-        }
     }
 
     // --- fence slams ---------------------------------------------------------

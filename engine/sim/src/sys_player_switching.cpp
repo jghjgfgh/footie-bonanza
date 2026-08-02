@@ -82,6 +82,35 @@ void giveControl(World& w, int slot, entt::entity target) {
 }
 
 // Nearest switchable, unclaimed teammate to the ball — the manual switch target.
+// The switchable teammate nearest to `near` — the handover for a pass whose
+// receiver can never be controlled (the keeper): control goes to whoever is
+// best placed for the ball that is about to come back out.
+entt::entity nearestSwitchable(const World& w, int slot, entt::entity near) {
+    const entt::entity current = controlledBy(w, slot);
+    const auto* currentTeam =
+        w.registry.valid(current) ? w.registry.try_get<CTeam>(current) : nullptr;
+    const auto* nearTransform =
+        w.registry.valid(near) ? w.registry.try_get<CTransform>(near) : nullptr;
+    if (!currentTeam || !nearTransform) return entt::null;
+
+    entt::entity best = entt::null;
+    EntityId bestId = kNoEntity;
+    float bestDistance = 0.0f;
+    for (auto [entity, transform, team] : w.registry.view<CTransform, CTeam>().each()) {
+        if (team.team != currentTeam->team) continue;
+        if (!isSwitchable(w, entity) || isClaimedByAnother(w, entity, slot)) continue;
+        const float d = distance(nearTransform->pos, transform.pos);
+        const EntityId id = World::toId(entity);
+        if (best == entt::null || d < bestDistance ||
+            (d == bestDistance && id < bestId)) {
+            best = entity;
+            bestId = id;
+            bestDistance = d;
+        }
+    }
+    return best;
+}
+
 entt::entity bestManualTarget(const World& w, int slot, entt::entity current) {
     const auto* currentTeam = w.registry.try_get<CTeam>(current);
     if (!currentTeam) return entt::null;
@@ -135,7 +164,35 @@ void sysPlayerSwitching(World& w) {
             const entt::entity passer = World::fromId(pass->passer);
             const entt::entity receiver = World::fromId(pass->targetPlayer);
             const auto* human = w.registry.try_get<CHumanControlled>(passer);
-            if (!human) continue;  // an AI pass never moves a human's control
+
+            if (!human) {
+                // An AI pass never moves a human's control — with one exception:
+                // your own keeper distributing. The keeper is never controllable,
+                // so a human who played the ball back to it was stranded on the
+                // passer with nothing to do, and the keeper's outlet pass is the
+                // moment control should rejoin the game. First eligible slot in
+                // order takes it, which in couch play means slot order decides a
+                // tie — deterministic, and rare enough not to matter.
+                const auto* passerTeam = w.registry.try_get<CTeam>(passer);
+                if (!passerTeam || passerTeam->role != Role::Keeper) continue;
+                for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
+                    const entt::entity current = controlledBy(w, slot);
+                    if (!w.registry.valid(current)) continue;
+                    const auto* team = w.registry.try_get<CTeam>(current);
+                    if (!team || team->team != passerTeam->team) continue;
+                    if (w.humanSlots[static_cast<std::size_t>(slot)].mode ==
+                        AutoSwitchMode::Off) {
+                        continue;
+                    }
+                    if (!isSwitchable(w, receiver) || isClaimedByAnother(w, receiver, slot)) {
+                        continue;
+                    }
+                    w.humanSlots[static_cast<std::size_t>(slot)].returnTo = kNoEntity;
+                    giveControl(w, slot, receiver);
+                    break;
+                }
+                continue;
+            }
 
             const int slot = human->slot;
             if (slot < 0 || slot >= kMaxHumanSlots) continue;
@@ -143,7 +200,18 @@ void sysPlayerSwitching(World& w) {
 
             // Never take a character another human is already playing: couch
             // play must not yank someone's player out from under them.
-            if (!isSwitchable(w, receiver) || isClaimedByAnother(w, receiver, slot)) continue;
+            if (!isSwitchable(w, receiver) || isClaimedByAnother(w, receiver, slot)) {
+                // A pass to your own keeper: the receiver can never be yours, but
+                // stranding you on the passer leaves you watching. Control moves
+                // to the teammate nearest the keeper instead — the player best
+                // placed for the ball that is about to come back out.
+                const entt::entity fallback = nearestSwitchable(w, slot, receiver);
+                if (fallback != entt::null) {
+                    w.humanSlots[static_cast<std::size_t>(slot)].returnTo = kNoEntity;
+                    giveControl(w, slot, fallback);
+                }
+                continue;
+            }
 
             // Deliberately not deferred by the passer's committed state — the
             // pass itself put them in Pass/Lob, so deferring would block every

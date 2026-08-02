@@ -122,6 +122,7 @@ void readCombat(lua_State* L, CombatTuning& t) {
     readTicks(L, "slide_windup_ticks", t.slideWindupTicks);
     readTicks(L, "slide_active_ticks", t.slideActiveTicks);
     readTicks(L, "slide_recover_ticks", t.slideRecoverTicks);
+    readTicks(L, "slide_recover_hit_ticks", t.slideRecoverHitTicks);
     readFloat(L, "slide_speed", t.slideSpeed);
     readFloat(L, "slide_reach", t.slideReach);
 
@@ -142,11 +143,6 @@ void readCombat(lua_State* L, CombatTuning& t) {
     readFloat(L, "loose_ball_pop_speed", t.looseBallPopSpeed);
     readFloat(L, "loose_ball_pop_lift", t.looseBallPopLift);
 
-    readBool(L, "sprint_steal_enabled", t.sprintStealEnabled);
-    readFloat(L, "sprint_steal_radius", t.sprintStealRadius);
-    readFloat(L, "sprint_steal_min_speed", t.sprintStealMinSpeed);
-    readTicks(L, "sprint_steal_stagger_ticks", t.sprintStealStaggerTicks);
-    readTicks(L, "sprint_steal_cooldown_ticks", t.sprintStealCooldownTicks);
 
     readBool(L, "award_item_on_off_ball_tackle", t.awardItemOnOffBallTackle);
     readBool(L, "award_item_when_ball_loose", t.awardItemWhenBallLoose);
@@ -271,7 +267,6 @@ void readDifficultyLevel(lua_State* L, AIDifficulty& t) {
     readFloat(L, "press_second", t.pressSecond);
     readFloat(L, "press_other", t.pressOther);
     readBool(L, "allow_tackle", t.allowTackle);
-    readBool(L, "allow_sprint_steal", t.allowSprintSteal);
     readTicks(L, "tackle_cooldown_ticks", t.tackleCooldownTicks);
     readTicks(L, "ball_action_cooldown_ticks", t.ballActionCooldownTicks);
     readFloat(L, "one_timer_chance", t.oneTimerChance);

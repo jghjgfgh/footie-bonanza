@@ -269,12 +269,10 @@ TEST_CASE("the shipped difficulty levels run from harmless to the developed-agai
 
     const AIDifficulty& easiest = d.level(0);
     CHECK_FALSE(easiest.allowTackle);
-    CHECK_FALSE(easiest.allowSprintSteal);
     CHECK(easiest.keeperSmotherScale == doctest::Approx(0.0f));
 
     const AIDifficulty& hardest = d.level(d.levelCount - 1);
     CHECK(hardest.allowTackle);
-    CHECK(hardest.allowSprintSteal);
     CHECK(hardest.keeperSmotherScale == doctest::Approx(1.0f));
 
     // Monotonic in how hard the nearest defender commits, so cycling with F7 is

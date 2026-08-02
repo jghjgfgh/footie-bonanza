@@ -477,71 +477,6 @@ TEST_CASE("combat keeps the simulation deterministic") {
     CHECK(runOnce(0xF19871ULL) == runOnce(0xF19871ULL));
 }
 
-// --- sprint steals -----------------------------------------------------------
-// Running into a carrier at speed takes the ball with no tackle involved. The
-// interesting part is what separates it from ordinary contact: closing speed.
-
-TEST_CASE("sprinting into a carrier takes the ball off them without a tackle") {
-    Duel duel{3.0f};
-    REQUIRE(duel.giveBallToVictim());
-
-    EventCounter<OnPossessionChange> possession{duel.world()};
-    EventCounter<OnTackle> tackles{duel.world()};
-
-    // Sprint straight at them, never pressing tackle.
-    duel.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
-    duel.run(40);
-
-    const auto& ball = duel.world().registry.get<CBall>(duel.ball);
-    CHECK(ball.mode == BallMode::Carried);
-    CHECK(ball.carrier == World::toId(duel.attacker));
-    CHECK(tackles.count == 0);
-    REQUIRE(possession.count >= 1);
-    CHECK(possession.last.reason == PossessionReason::Steal);
-
-    // Cheaper than a tackle, so it is weaker: the victim is staggered, not
-    // knocked to the floor.
-    CHECK(duel.victimState() != CharState::KnockedDown);
-}
-
-TEST_CASE("walking into a carrier does not take the ball") {
-    // Without a speed threshold, the steal would fire on any contact and tackling
-    // would stop being worth the commitment.
-    Duel duel{3.0f};
-    REQUIRE(duel.giveBallToVictim());
-
-    duel.setInput(Vec2{1.0f, 0.0f});
-    duel.run(60);
-
-    const auto& ball = duel.world().registry.get<CBall>(duel.ball);
-    CHECK(ball.carrier == World::toId(duel.victim));
-}
-
-TEST_CASE("sprinting into a teammate who is carrying does not take the ball") {
-    Duel duel{3.0f};
-    // Put both on the same team; everything else about the approach is identical.
-    duel.world().registry.get<CTeam>(duel.victim).team = 0;
-    REQUIRE(duel.giveBallToVictim());
-
-    duel.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
-    duel.run(40);
-
-    const auto& ball = duel.world().registry.get<CBall>(duel.ball);
-    CHECK(ball.carrier == World::toId(duel.victim));
-}
-
-TEST_CASE("sprint stealing can be turned off from tuning") {
-    Duel duel{3.0f};
-    duel.world().tuning.combat.sprintStealEnabled = false;
-    REQUIRE(duel.giveBallToVictim());
-
-    duel.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
-    duel.run(40);
-
-    const auto& ball = duel.world().registry.get<CBall>(duel.ball);
-    CHECK(ball.carrier == World::toId(duel.victim));
-}
-
 TEST_CASE("a carrier may sprint") {
     // Carrying used to disable sprint outright, which made dribbling feel like
     // wading. The carrier is still slower than a free runner, via carrierSpeedScale.
@@ -564,42 +499,6 @@ TEST_CASE("a carrier may sprint") {
     const MovementTuning& mt = w.tuning.movement;
     CHECK(carrying > mt.walkSpeed);
     CHECK(carrying == doctest::Approx(mt.sprintSpeed * mt.carrierSpeedScale).epsilon(0.05));
-}
-
-TEST_CASE("the lowest difficulty does not let opponents sprint-steal either") {
-    // Two routes to winning the ball means two things to switch off. Turning off
-    // only tackling would leave a "practice" opponent still mugging you by
-    // running past.
-    Duel duel{3.0f};
-    World& w = duel.world();
-    REQUIRE(duel.giveBallToVictim());
-
-    // Make the attacker an opponent rather than the player: difficulty describes
-    // what the AI is allowed to do, never what the controls do.
-    w.registry.remove<CHumanControlled>(duel.attacker);
-    w.tuning.difficulty.levelCount = 2;
-    w.tuning.difficulty.levels[0].allowSprintSteal = false;
-    w.tuning.difficulty.levels[1].allowSprintSteal = true;
-
-    const auto sprintAt = [&](entt::entity e, TickCount ticks) {
-        auto& input = w.registry.get<CPlayerInput>(e);
-        for (TickCount i = 0; i < ticks; ++i) {
-            input.frame.move = Vec2{1.0f, 0.0f};
-            input.frame.held = bit(Button::Sprint);
-            duel.sim.tick();
-            w.bus.clearFrameEvents();
-        }
-    };
-
-    w.aiDifficulty = 0;
-    sprintAt(duel.attacker, 40);
-    CHECK(w.registry.get<CBall>(duel.ball).carrier == World::toId(duel.victim));
-
-    // And the same approach on the level that allows it does take the ball, so
-    // the check above is the gate working rather than the approach failing.
-    w.aiDifficulty = 1;
-    sprintAt(duel.attacker, 40);
-    CHECK(w.registry.get<CBall>(duel.ball).carrier == World::toId(duel.attacker));
 }
 
 // --- how long a challenge costs the victim ------------------------------------
@@ -761,4 +660,40 @@ TEST_CASE("the heavy plants after its lunge instead of shoving all the way throu
     CAPTURE(afterLunge);
     CHECK(duringLunge > duel.world().tuning.movement.sprintSpeed);
     CHECK(afterLunge < 0.01f);
+}
+
+TEST_CASE("a slide that wins the ball gets up with it") {
+    // The long recovery is the price of missing. For a while it was charged
+    // either way: the slide took the ball cleanly and then lay on it for half a
+    // second, which defeats the move — the report that fixed it read "I slide
+    // and immediately get the ball, but then my player can't move".
+    Duel d;
+    REQUIRE(d.giveBallToVictim());
+
+    d.tackle(/*slide=*/true, /*settle=*/2);
+
+    // Wait out the windup, the active window, and the *short* recovery, with a
+    // little margin — well under the whiff figure.
+    const TickCount upBy = d.world().tuning.combat.slideWindupTicks +
+                           d.world().tuning.combat.slideActiveTicks +
+                           d.world().tuning.combat.slideRecoverHitTicks + 8;
+    d.run(upBy);
+
+    CHECK(d.world().registry.get<CBall>(d.ball).carrier == World::toId(d.attacker));
+    CHECK(d.attackerState() != CharState::Recover);
+    CHECK(d.attackerState() != CharState::SlideTackle);
+}
+
+TEST_CASE("a slide that misses still pays the full whiff") {
+    // No ball anywhere near: the same press, the same window, and the floor.
+    Duel d(6.0f);   // victim well out of reach
+
+    d.tackle(/*slide=*/true, /*settle=*/2);
+    const TickCount shortRecovery = d.world().tuning.combat.slideWindupTicks +
+                                    d.world().tuning.combat.slideActiveTicks +
+                                    d.world().tuning.combat.slideRecoverHitTicks + 8;
+    d.run(shortRecovery);
+
+    // Where the successful slide is already up, the whiff is still down.
+    CHECK(d.attackerState() == CharState::Recover);
 }

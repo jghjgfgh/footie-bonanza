@@ -147,6 +147,11 @@ struct CombatTuning {
     TickCount slideRecoverTicks = 30;
     float slideSpeed = 14.5f;
     float slideReach = 1.6f;
+    // A slide that WINS the ball gets up almost at once: the long recovery is
+    // the price of missing, and for a while it was charged either way — you
+    // took the ball cleanly and then lay on it, which defeats the move.
+    TickCount slideRecoverHitTicks = 6;
+
     // Long enough that a landed challenge is worth making. At 22/50 a knockdown
     // was over in under a second including getting up, which read as a flinch
     // rather than a hit — and a tackle that costs the victim almost nothing makes
@@ -176,22 +181,6 @@ struct CombatTuning {
     // outright instead.
     float looseBallPopSpeed = 5.5f;
     float looseBallPopLift = 2.5f;
-
-    // Sprinting into a carrier takes the ball off them, no tackle required —
-    // the original's other way of winning it back, and what makes sprint a
-    // defensive tool rather than only a way to run faster.
-    //
-    // Cheaper and safer than a tackle (no commitment, no recovery), so it is
-    // weaker: possession changes hands but nobody goes down, and it needs real
-    // closing speed rather than a gentle nudge.
-    bool sprintStealEnabled = true;
-    float sprintStealRadius = 1.25f;
-    // Minimum speed the stealer must actually be carrying.
-    float sprintStealMinSpeed = 7.0f;
-    // Brief stagger on the dispossessed player, enough to read as a collision
-    // without being a knockdown.
-    TickCount sprintStealStaggerTicks = 12;
-    TickCount sprintStealCooldownTicks = 30;
 
     // Tackling someone who is not carrying awards the opposing team an item —
     // the original's substitute for a referee, and what stops off-ball tackling
@@ -393,10 +382,6 @@ struct AIDifficulty {
     float pressOther = 0.10f;
 
     bool allowTackle = true;
-    // The other way an opponent can win the ball (sprinting into the carrier).
-    // Separate from allowTackle because the lowest level has to shut off *both*
-    // for "they will not take the ball off you" to be true.
-    bool allowSprintSteal = true;
     TickCount tackleCooldownTicks = 75;
     // How long after playing the ball before this player will play it again.
     // Separate from the tackle cooldown since the fix that split them: while the

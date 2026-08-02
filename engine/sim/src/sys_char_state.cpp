@@ -379,10 +379,13 @@ void sysCharState(World& w) {
         const Vec3 facingOfController{detSin(controller.yaw), 0.0f, detCos(controller.yaw)};
         const Vec2 stick = input.frame.move;
         const bool moving = lengthSq(stick) > 0.01f;
-        // Carriers may sprint. They are still slower than a free runner through
-        // carrierSpeedScale, so a chaser can catch them — but being unable to
-        // sprint at all made carrying feel like wading.
-        const bool sprinting = input.frame.isHeld(Button::Sprint) && moving;
+        // Sprint belongs to the carrier: turbo is the escape tool of the player
+        // with the ball, exactly as the Strikers manual frames it, and an
+        // off-ball sprint made pressing turbo feel like nothing because everyone
+        // was already doing it. Off the ball the legs are ordinary — the chase
+        // is decided by positioning, and carrierSpeedScale still keeps the
+        // carrier catchable by a well-placed defender.
+        const bool sprinting = input.frame.isHeld(Button::Sprint) && moving && carrying;
 
         float targetSpeed = 0.0f;
         if (moving) {
