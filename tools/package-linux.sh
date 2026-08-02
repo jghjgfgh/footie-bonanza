@@ -45,6 +45,9 @@ echo "==> staging"
 rm -rf "$stage"
 mkdir -p "$stage"
 cp "$binary" "$stage/footie"
+# The pad-mapping database, beside the binary where the game looks first. A pad
+# unknown to the windowing layer's built-in list has dead buttons without it.
+cp "$build/game/gamecontrollerdb.txt" "$stage/gamecontrollerdb.txt"
 # Shipped alongside the game so a desync can be diagnosed without networking:
 # same seed, same tick count, two machines, compare the hash.
 cp "$build/headless/footie-headless" "$stage/footie-headless"
@@ -168,17 +171,24 @@ The triggers are analog: a squeeze is enough, the click also counts.
 Regular controllers
 -------------------
 
-Xbox- and PlayStation-shaped pads use the same layout, moved across by position
-(bottom face button = the GameCube's A, and so on):
+Xbox- and PlayStation-shaped pads use the same letters the GameCube does —
+A passes, B shoots, X uses the item, Y dekes:
 
     A / Cross      pass              -- without the ball: switch player
-    X / Square     shoot             -- without the ball: slide tackle
+    B / Circle     shoot             -- without the ball: slide tackle
     Y / Triangle   deke              -- without the ball: the big hit
-    B / Circle     use the power-up  RB  switch to the next one
+    X / Square     use the power-up  RB  switch to the next one
     LT (hold)      turns pass into the lob pass, shoot into the lob shot
     RT (hold)      turbo run
     Right stick    flick to deke
     LB             call the keeper   Start  pause
+
+If your controller shows up in evdev (or works in other games) but does nothing
+here, its GUID is missing from the windowing layer's mapping list. The game
+loads gamecontrollerdb.txt from beside the binary at startup — it ships in this
+tarball; keep it next to ./footie. A custom mapping in the
+SDL_GAMECONTROLLERCONFIG environment variable (the same one Dolphin and SDL
+games honour) is loaded last and wins. The log says which pads are visible.
 
 Everything on this page can be rebound: Escape -> Controls lists keyboard,
 gamepad and GameCube columns side by side, and rebinding a GameCube button works

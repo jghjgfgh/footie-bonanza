@@ -50,9 +50,12 @@ per-frame — a long-standing bug had the adapter polled once a second, fixed
 
 ## 3. Regular pads (same grammar, positional layout)
 
-- [ ] Bottom face button passes; left shoots; top dekes; right uses the item;
-      RB cycles it; LT lobs; RT sprints; right-stick flick dekes; LB calls the
-      keeper; Start pauses (and only pauses — CallKeeper moved off Start).
+- [ ] The letters match the GameCube: A passes, B shoots, X uses the item,
+      Y dekes; RB cycles the item; LT lobs; RT sprints; right-stick flick
+      dekes; LB calls the keeper; Start pauses (and only pauses).
+- [ ] An Xbox pad that is dead despite evdev seeing it means
+      gamecontrollerdb.txt is not beside the binary — the log names every pad
+      the windowing layer can see.
 - [ ] Shared buttons in anger: deke with the ball, get tackled — no phantom
       big-hit afterward. Pass, and you must not switch away from your own pass.
 

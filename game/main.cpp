@@ -179,6 +179,11 @@ int main(int argc, char** argv) {
     renderer.loadFonts(assetsDirectory);
     renderer.loadCharacterModel(assetsDirectory);
 
+    // Mappings before anybody reads a pad: an Xbox controller on a driver newer
+    // than the windowing layer's built-in list has every button dead without
+    // this, while sitting in evdev looking perfectly healthy.
+    devices.loadGamepadMappings({GetApplicationDirectory(), assetsDirectory});
+
     fb::AudioSystem audio;
     audio.init();
     audio.subscribe(sim.world());

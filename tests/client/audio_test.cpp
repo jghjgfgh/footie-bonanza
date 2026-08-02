@@ -170,9 +170,12 @@ TEST_CASE("resetting to defaults really does") {
 
     bindings.resetToDefaults();
     CHECK(bindings.keys[buttonIndex(Button::Pass)] == KEY_J);
-    // The default this pins moved when the pad table became the Strikers
-    // manual's: the pass lives on the bottom face button now.
+    // The defaults these pin match the GameCube's by letter — A passes, B
+    // shoots, X uses the item — because the first positional mapping made B
+    // mean two different things on two controllers.
     CHECK(bindings.pads[buttonIndex(Button::Pass)] == GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
+    CHECK(bindings.pads[buttonIndex(Button::Shoot)] == GAMEPAD_BUTTON_RIGHT_FACE_RIGHT);
+    CHECK(bindings.pads[buttonIndex(Button::UseItem)] == GAMEPAD_BUTTON_RIGHT_FACE_LEFT);
 }
 
 // --- particles -------------------------------------------------------------------

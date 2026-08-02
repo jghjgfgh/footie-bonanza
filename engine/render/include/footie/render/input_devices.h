@@ -179,6 +179,14 @@ public:
     // is not, and they were living on the same clock.
     void pollFrame();
 
+    // Teaches the windowing layer about controllers it was not born knowing.
+    // GLFW only reports buttons for pads whose GUID it has a mapping for; this
+    // loads the community database (gamecontrollerdb.txt, searched in the given
+    // directories in order) and appends $SDL_GAMECONTROLLERCONFIG last, so a
+    // player's own mapping line — the same convention Dolphin and every SDL
+    // game honour — wins over everything. Call once, after the window exists.
+    void loadGamepadMappings(const std::vector<std::string>& searchDirectories);
+
 private:
     InputFrame readDevice(int deviceId) const;
     Vec2 processStick(Vec2 raw) const;

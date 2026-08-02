@@ -19,23 +19,26 @@ struct GamepadBinding {
     GamepadButton button;
 };
 
-// The modern-pad layout is the GameCube one moved across by position: the
-// bottom face button is the manual's A, the left face button its B (which sits
-// left of A on a GameCube pad), the right face button its X, RB its Z, and the
-// triggers and right stick carry the same grammar as L, R and the C stick. The
-// context-shared buttons work exactly as they do there — two entries, one
-// button, the sim keeps whichever applies.
+// The modern-pad layout matches the GameCube's by LETTER, not by position:
+// A passes, B shoots, X uses the item, Y dekes — the same letters the manual
+// taught, on whatever button carries that letter here. The first version
+// mapped by physical position (Xbox X where the GameCube's B sits), and the
+// first person to hold both pads called it garbage, which is the correct name
+// for a layout that makes B mean two different things on two controllers.
+// PlayStation pads have no letters to disagree with, so they follow the Xbox
+// positions those letters live on. The context-shared buttons work exactly as
+// on the GameCube — two entries, one button, the sim keeps whichever applies.
 //
-// CallKeeper moves off Start while we are here: Start is the pause button in
-// the app, and one press doing both was a latent double-booking.
+// CallKeeper sits on LB, not Start: Start is the pause button in the app, and
+// one press doing both was a latent double-booking.
 constexpr GamepadBinding kGamepadBindings[] = {
     {Button::Pass,       GAMEPAD_BUTTON_RIGHT_FACE_DOWN},   // A / Cross — and the switch
     {Button::Switch,     GAMEPAD_BUTTON_RIGHT_FACE_DOWN},
-    {Button::Shoot,      GAMEPAD_BUTTON_RIGHT_FACE_LEFT},   // X / Square — and the slide
-    {Button::Slide,      GAMEPAD_BUTTON_RIGHT_FACE_LEFT},
+    {Button::Shoot,      GAMEPAD_BUTTON_RIGHT_FACE_RIGHT},  // B / Circle — and the slide
+    {Button::Slide,      GAMEPAD_BUTTON_RIGHT_FACE_RIGHT},
     {Button::Dodge,      GAMEPAD_BUTTON_RIGHT_FACE_UP},     // Y / Triangle — deke, big hit
     {Button::Tackle,     GAMEPAD_BUTTON_RIGHT_FACE_UP},
-    {Button::UseItem,    GAMEPAD_BUTTON_RIGHT_FACE_RIGHT},  // B / Circle, where GC's X sits
+    {Button::UseItem,    GAMEPAD_BUTTON_RIGHT_FACE_LEFT},   // X / Square
     {Button::SwitchItem, GAMEPAD_BUTTON_RIGHT_TRIGGER_1},   // RB, where the GC's Z sits
     {Button::CallKeeper, GAMEPAD_BUTTON_LEFT_TRIGGER_1},    // LB
     // Lob, LobShot and Sprint have no rows: LT is the lob modifier, RT is
@@ -260,6 +263,44 @@ void InputDevices::pollFrame() {
     if (gc_.isOpen()) gc_.poll();
 }
 
+void InputDevices::loadGamepadMappings(const std::vector<std::string>& searchDirectories) {
+    std::string mappings;
+    std::string foundAt;
+    for (const std::string& directory : searchDirectories) {
+        std::ifstream file(directory + "/gamecontrollerdb.txt");
+        if (!file) continue;
+        std::stringstream contents;
+        contents << file.rdbuf();
+        mappings = contents.str();
+        foundAt = directory;
+        break;
+    }
+
+    // The player's own mapping goes last, so it wins: the same convention every
+    // SDL game and Dolphin honour, which matters because it is exactly the
+    // player whose pad needed a custom line who knows this variable exists.
+    if (const char* custom = std::getenv("SDL_GAMECONTROLLERCONFIG")) {
+        mappings += "\n";
+        mappings += custom;
+    }
+
+    if (mappings.empty()) {
+        logInfo("input: no gamecontrollerdb.txt found — pads unknown to the "
+                "windowing layer will have dead buttons");
+        return;
+    }
+
+    if (SetGamepadMappings(mappings.c_str()) != 0) {
+        const auto entries = static_cast<int>(std::count(mappings.begin(), mappings.end(), ','));
+        logInfo("input: gamepad mappings loaded{}{}",
+                foundAt.empty() ? " from SDL_GAMECONTROLLERCONFIG" : " from ",
+                foundAt.empty() ? "" : foundAt);
+        (void)entries;
+    } else {
+        logWarn("input: the windowing layer rejected the gamepad mappings");
+    }
+}
+
 std::uint32_t heldFromGcPad(const GcPadState& pad, const Bindings& bindings) {
     std::uint32_t held = 0;
     for (int i = 0; i < kButtonCount; ++i) {
@@ -353,6 +394,28 @@ void InputDevices::refresh() {
     // scan: when nobody owns one — which is most people — each attempt is a USB
     // enumeration that finds nothing, and doing that on a loop for the whole match
     // is a cost paid by everybody for a device almost nobody has plugged in.
+    // Say what the windowing layer can see whenever that changes. A pad that
+    // is in evdev but absent here has no GLFW mapping for its GUID — the fix is
+    // gamecontrollerdb.txt beside the game, not a different cable.
+    {
+        std::string padsNow;
+        for (int pad = 0; pad < 8; ++pad) {
+            if (!IsGamepadAvailable(pad)) continue;
+            const char* name = GetGamepadName(pad);
+            padsNow += padsNow.empty() ? "" : ", ";
+            padsNow += name != nullptr ? name : "?";
+        }
+        static std::string padsBefore = "\x01";   // never matches first time
+        if (padsNow != padsBefore) {
+            padsBefore = padsNow;
+            logInfo("input: gamepads visible: {}",
+                    padsNow.empty() ? "none (a pad in evdev but not here is "
+                                      "missing a mapping — see gamecontrollerdb.txt "
+                                      "in the README)"
+                                    : padsNow);
+        }
+    }
+
     const double now = GetTime();
     if (!gc_.isOpen() && now >= nextGcOpenAttempt_) {
         nextGcOpenAttempt_ = now + 5.0;
