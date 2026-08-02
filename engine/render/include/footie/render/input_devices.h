@@ -68,6 +68,16 @@ std::uint32_t heldFromGcPad(const GcPadState& pad, const Bindings& bindings);
 
 
 struct Bindings {
+    // Bumped when the shipped defaults change meaningfully. A settings file is
+    // a snapshot of the defaults it was written under plus whatever the player
+    // changed, and it cannot tell those apart — so when the defaults move, a
+    // file from the old era would quietly pin every player to the old layout
+    // forever. The controls menu showing a layout two redesigns stale, on the
+    // machine of the one person testing pads, is how this constant was learned.
+    // A version mismatch on load keeps volume and sound and resets bindings to
+    // the current defaults, and says so in the log.
+    static constexpr int kVersion = 2;
+
     std::array<int, kButtonCount> keys{};      // raylib KeyboardKey
     std::array<int, kButtonCount> pads{};      // raylib GamepadButton
 

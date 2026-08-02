@@ -12,6 +12,8 @@
 
 #include <doctest/doctest.h>
 
+#include <fstream>
+
 #include <filesystem>
 
 #include <raylib.h>
@@ -161,6 +163,46 @@ TEST_CASE("a missing settings file leaves the defaults alone") {
     CHECK(bindings.keys[buttonIndex(Button::Shoot)] == KEY_SPACE);
     CHECK(volume == doctest::Approx(0.8f));
     CHECK(sound);
+}
+
+TEST_CASE("a settings file from an older defaults era migrates instead of ruling") {
+    // A settings file is the defaults it was written under plus the player's
+    // changes, and it cannot tell those apart. When the shipped defaults moved
+    // to the Strikers layout, every existing file quietly pinned the old table —
+    // the controls menu showed a layout two redesigns stale on the one machine
+    // testing pads. Version mismatch now resets bindings to current defaults
+    // and keeps what is genuinely the player's: volume and sound.
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / "footie_settings_migrate_test.cfg";
+    {
+        std::ofstream file(path);
+        file << "# an unversioned file, as every build before v2 wrote\n";
+        file << "set volume 0.4\n";
+        file << "set sound 0\n";
+        file << "pad pass 8\n";    // the pre-Strikers table: pass on X / Square
+        file << "pad shoot 7\n";
+    }
+
+    Bindings bindings;
+    float volume = 1.0f;
+    bool sound = true;
+    REQUIRE(bindings.load(path.string(), volume, sound));
+
+    // Theirs, kept.
+    CHECK(volume == doctest::Approx(0.4f));
+    CHECK_FALSE(sound);
+    // Ours, migrated: the current letter layout, not the file's old table.
+    CHECK(bindings.pads[buttonIndex(Button::Pass)] == GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
+    CHECK(bindings.pads[buttonIndex(Button::Shoot)] == GAMEPAD_BUTTON_RIGHT_FACE_RIGHT);
+
+    // Saving writes the current version, so a current-era file's bindings are
+    // then honoured verbatim — migration runs once, not forever.
+    bindings.pads[buttonIndex(Button::Pass)] = GAMEPAD_BUTTON_RIGHT_THUMB;
+    REQUIRE(bindings.save(path.string(), volume, sound));
+    Bindings reloaded;
+    REQUIRE(reloaded.load(path.string(), volume, sound));
+    CHECK(reloaded.pads[buttonIndex(Button::Pass)] == GAMEPAD_BUTTON_RIGHT_THUMB);
+    std::filesystem::remove(path);
 }
 
 TEST_CASE("resetting to defaults really does") {

@@ -158,6 +158,7 @@ bool Bindings::save(const std::string& path, float masterVolume, bool audioEnabl
     file << "# gc <action> <GameCube button: A B X Y Z L R Start, then the d-pad>\n";
     file << "set volume " << masterVolume << "\n";
     file << "set sound " << (audioEnabled ? 1 : 0) << "\n";
+    file << "set bindings_version " << kVersion << "\n";
     for (int i = 0; i < kButtonCount; ++i) {
         const auto action = static_cast<Button>(1u << i);
         file << "key " << actionName(action) << " " << keys[static_cast<std::size_t>(i)] << "\n";
@@ -182,6 +183,7 @@ bool Bindings::load(const std::string& path, float& masterVolume, bool& audioEna
     // this function writes starts with two comments, so nothing a player configured
     // ever came back.
     std::string line;
+    int fileVersion = 1;   // the unversioned era wrote no line and shipped as v1
     while (std::getline(file, line)) {
         if (line.empty() || line[0] == '#') continue;
 
@@ -194,6 +196,7 @@ bool Bindings::load(const std::string& path, float& masterVolume, bool& audioEna
         if (kind == "set") {
             if (name == "volume") masterVolume = std::clamp(value, 0.0f, 1.0f);
             if (name == "sound") audioEnabled = value != 0.0f;
+            if (name == "bindings_version") fileVersion = static_cast<int>(value);
             continue;
         }
         for (int i = 0; i < kButtonCount; ++i) {
@@ -207,6 +210,22 @@ bool Bindings::load(const std::string& path, float& masterVolume, bool& audioEna
             if (name != moveName(static_cast<Move>(i))) continue;
             moveKeys[static_cast<std::size_t>(i)] = static_cast<int>(value);
         }
+    }
+
+    // A file from an older defaults era: what it stored is indistinguishable
+    // from a player's choices, and most of it is just the old defaults echoed
+    // back — which would pin the old layout forever. Volume and sound survive;
+    // the bindings go back to current defaults, and the next save writes the
+    // new version so this runs once.
+    if (fileVersion != kVersion) {
+        logInfo("input: settings file is bindings v{} and this build is v{} — "
+                "bindings reset to the new defaults (volume and sound kept)",
+                fileVersion, kVersion);
+        const float keepVolume = masterVolume;
+        const bool keepAudio = audioEnabled;
+        resetToDefaults();
+        masterVolume = keepVolume;
+        audioEnabled = keepAudio;
     }
     return true;
 }
@@ -564,10 +583,21 @@ InputFrame InputDevices::readDevice(int deviceId) const {
     }
 
     // The same grammar the GameCube pad gets, with LT and RT for L and R and
-    // the right stick for the C stick.
+    // the right stick for the C stick. The triggers are read as axes at the
+    // same 0.35 of travel the GameCube trigger uses: the axis rests at -1 and
+    // reaches +1, and the windowing layer's own synthesized trigger "button"
+    // fires past half travel — too deep a pull for a modifier held while
+    // passing, and a different feel from the pad the grammar came from. The
+    // button is kept as a fallback for mappings without trigger axes.
+    const auto triggerTravel = [&](int axis) {
+        return (GetGamepadAxisMovement(deviceId, axis) + 1.0f) * 0.5f;
+    };
     frame.held = applyPadGrammar(
-        frame.held, IsGamepadButtonDown(deviceId, GAMEPAD_BUTTON_LEFT_TRIGGER_2),
-        IsGamepadButtonDown(deviceId, GAMEPAD_BUTTON_RIGHT_TRIGGER_2),
+        frame.held,
+        triggerTravel(GAMEPAD_AXIS_LEFT_TRIGGER) > 0.35f ||
+            IsGamepadButtonDown(deviceId, GAMEPAD_BUTTON_LEFT_TRIGGER_2),
+        triggerTravel(GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.35f ||
+            IsGamepadButtonDown(deviceId, GAMEPAD_BUTTON_RIGHT_TRIGGER_2),
         Vec2{GetGamepadAxisMovement(deviceId, GAMEPAD_AXIS_RIGHT_X),
              -GetGamepadAxisMovement(deviceId, GAMEPAD_AXIS_RIGHT_Y)});
 
