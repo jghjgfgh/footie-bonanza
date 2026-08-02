@@ -16,7 +16,7 @@ namespace {
 constexpr Button kBindableActions[] = {
     Button::Sprint,  Button::Pass,    Button::Lob,        Button::Shoot,
     Button::LobShot, Button::Tackle,  Button::Slide,      Button::Dodge,
-    Button::UseItem, Button::Switch,  Button::CallKeeper,
+    Button::UseItem, Button::SwitchItem, Button::Switch, Button::CallKeeper,
 };
 
 const char* friendlyName(Button action) {
@@ -30,6 +30,7 @@ const char* friendlyName(Button action) {
         case Button::Slide:      return "Slide tackle";
         case Button::Dodge:      return "Dodge";
         case Button::UseItem:    return "Use item";
+        case Button::SwitchItem: return "Next item";
         case Button::Switch:     return "Switch player";
         case Button::CallKeeper: return "Call keeper";
     }
@@ -162,6 +163,15 @@ void PauseMenu::buildRows(const Bindings& bindings, float masterVolume, bool aud
                                  padButtonName(bindings.pads[static_cast<std::size_t>(index)]),
                                  true});
             }
+            // The GameCube column is always shown, adapter or no: bindings are
+            // worth reading before the hardware is plugged in, and an empty
+            // column that appears when a device does is a layout that jumps.
+            for (const Button action : kBindableActions) {
+                const int index = buttonIndex(action);
+                rows_.push_back({friendlyName(action),
+                                 gcButtonName(bindings.gcPads[static_cast<std::size_t>(index)]),
+                                 true});
+            }
             rows_.push_back({"Reset to defaults", "", true});
             rows_.push_back({"Back", "", true});
             break;
@@ -185,15 +195,44 @@ bool PauseMenu::moveFocus(int delta) {
     return true;
 }
 
-MenuAction PauseMenu::update(Bindings& bindings, float& masterVolume, bool& audioEnabled) {
+MenuAction PauseMenu::update(InputDevices& devices, float& masterVolume, bool& audioEnabled) {
+    Bindings& bindings = devices.bindings();
     if (!open_) return MenuAction::None;
 
     buildRows(bindings, masterVolume, audioEnabled);
+
+    // Edge detection for the GameCube pads, kept fresh every frame whether or
+    // not a capture is running, so starting one never compares against stale
+    // state and reads a held button as a press.
+    const std::array<GcPadState, kGcPorts>& gcNow = devices.gcAdapter().pads();
+    GcButton gcPressed = GcButton::None;
+    for (int port = 0; port < kGcPorts; ++port) {
+        const GcPadState& now = gcNow[static_cast<std::size_t>(port)];
+        const GcPadState& before = prevGc_[static_cast<std::size_t>(port)];
+        if (!now.connected) continue;
+        for (int b = 0; b < static_cast<int>(GcButton::Count); ++b) {
+            const auto button = static_cast<GcButton>(b);
+            if (gcButtonDown(now, button) && !gcButtonDown(before, button)) {
+                gcPressed = button;
+                break;
+            }
+        }
+        if (gcPressed != GcButton::None) break;
+    }
+    prevGc_ = gcNow;
 
     // Rebinding swallows everything: while waiting for a key, that key is the
     // answer, including Escape — which is why cancelling is its own row rather
     // than a keypress.
     if (capturing_ >= 0) {
+        if (capturingGc_) {
+            if (gcPressed != GcButton::None) {
+                bindings.gcPads[static_cast<std::size_t>(capturing_)] =
+                    static_cast<int>(gcPressed);
+                capturing_ = -1;
+            }
+            return MenuAction::None;
+        }
         if (capturingPad_) {
             const int button = capturedPadButton();
             if (button >= 0) {
@@ -261,15 +300,24 @@ MenuAction PauseMenu::update(Bindings& bindings, float& masterVolume, bool& audi
                 capturing_ = focus_;
                 capturingMove_ = true;
                 capturingPad_ = false;
+                capturingGc_ = false;
             } else if (focus_ < kMoveCount + bindableCount) {
                 capturing_ = buttonIndex(kBindableActions[focus_ - kMoveCount]);
                 capturingMove_ = false;
                 capturingPad_ = false;
+                capturingGc_ = false;
             } else if (focus_ < kMoveCount + bindableCount * 2) {
                 capturing_ = buttonIndex(kBindableActions[focus_ - kMoveCount - bindableCount]);
                 capturingMove_ = false;
                 capturingPad_ = true;
-            } else if (focus_ == kMoveCount + bindableCount * 2) {
+                capturingGc_ = false;
+            } else if (focus_ < kMoveCount + bindableCount * 3) {
+                capturing_ =
+                    buttonIndex(kBindableActions[focus_ - kMoveCount - bindableCount * 2]);
+                capturingMove_ = false;
+                capturingPad_ = false;
+                capturingGc_ = true;
+            } else if (focus_ == kMoveCount + bindableCount * 3) {
                 bindings.resetToDefaults();
             } else {
                 page_ = Page::Root;
@@ -330,19 +378,32 @@ void PauseMenu::draw(const Typography& type) const {
     const float columnWidth = widestLabel + gutter + widestValue;
     const float columnGap = rowSize * 3.0f;
 
-    // The split is the group boundary, not the halfway point: keyboard on the
-    // left, pad on the right. Splitting evenly put one pad binding at the bottom
-    // of the keyboard column, which is the sort of thing that makes a list feel
-    // wrong without being obviously broken.
-    const bool twoColumns = page_ == Page::Controls;
+    // The splits are the group boundaries, not equal shares: keyboard, then the
+    // pad, then the GameCube pad with the two page-level rows under it. Splitting
+    // evenly put one pad binding at the bottom of the keyboard column, which is
+    // the sort of thing that makes a list feel wrong without being obviously
+    // broken.
+    const bool grouped = page_ == Page::Controls;
     const int bindableCount = static_cast<int>(std::size(kBindableActions));
-    // The keyboard column is movement plus every action; the pad column is the
-    // same actions again, and the two page-level rows below them.
-    const int perColumn = twoColumns ? bindableCount + static_cast<int>(Bindings::Move::Count)
-                                     : static_cast<int>(rows_.size());
-    const int columns = twoColumns ? 2 : 1;
+    const int keyboardRows = bindableCount + static_cast<int>(Bindings::Move::Count);
+    const int columns = grouped ? 3 : 1;
+    const auto columnOf = [&](int index) {
+        if (!grouped) return 0;
+        if (index < keyboardRows) return 0;
+        if (index < keyboardRows + bindableCount) return 1;
+        return 2;
+    };
+    const auto rowOf = [&](int index) {
+        switch (columnOf(index)) {
+            case 1:  return index - keyboardRows;
+            case 2:  return index - keyboardRows - bindableCount;
+            default: return index;
+        }
+    };
     const int longestColumn =
-        twoColumns ? std::max(perColumn, static_cast<int>(rows_.size()) - perColumn) : perColumn;
+        grouped ? std::max(keyboardRows,
+                           static_cast<int>(rows_.size()) - keyboardRows - bindableCount)
+                : static_cast<int>(rows_.size());
 
     const float blockWidth = columnWidth * static_cast<float>(columns) +
                              columnGap * static_cast<float>(columns - 1);
@@ -360,20 +421,22 @@ void PauseMenu::draw(const Typography& type) const {
                                         blockHeight + pad * 2.0f},
                               0.04f, 8, Color{70, 85, 110, 200});
 
-    if (twoColumns) {
+    if (grouped) {
         const float headerSize = rowSize * 0.85f;
         const float headerY = top - pad - headerSize * 1.15f;
-        type.draw(TypeFace::UiBold, "KEYBOARD", Vector2{left, headerY}, headerSize,
-                  Color{120, 145, 180, 255});
-        type.draw(TypeFace::UiBold, "GAMEPAD",
-                  Vector2{left + columnWidth + columnGap, headerY}, headerSize,
-                  Color{120, 145, 180, 255});
+        static constexpr const char* kHeaders[] = {"KEYBOARD", "GAMEPAD", "GAMECUBE"};
+        for (int column = 0; column < 3; ++column) {
+            type.draw(TypeFace::UiBold, kHeaders[column],
+                      Vector2{left + static_cast<float>(column) * (columnWidth + columnGap),
+                              headerY},
+                      headerSize, Color{120, 145, 180, 255});
+        }
     }
 
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         const int index = static_cast<int>(i);
-        const int column = twoColumns && index >= perColumn ? 1 : 0;
-        const int row = column == 1 ? index - perColumn : index;
+        const int column = columnOf(index);
+        const int row = rowOf(index);
 
         const float x = left + static_cast<float>(column) * (columnWidth + columnGap);
         const float y = top + static_cast<float>(row) * rowHeight;

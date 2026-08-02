@@ -200,28 +200,35 @@ bool Bindings::load(const std::string& path, float& masterVolume, bool& audioEna
     return true;
 }
 
-std::uint32_t heldFromGcPad(const GcPadState& pad, const Bindings& bindings) {
-    const bool pressed[static_cast<std::size_t>(GcButton::Count)] = {
-        pad.a, pad.b, pad.x, pad.y, pad.z, pad.l, pad.r,
-        pad.start, pad.dpadUp, pad.dpadDown, pad.dpadLeft, pad.dpadRight,
-    };
-    std::uint32_t held = 0;
-    for (int i = 0; i < kButtonCount; ++i) {
-        const int button = bindings.gcPads[static_cast<std::size_t>(i)];
-        if (button < 0 || button >= static_cast<int>(GcButton::Count)) continue;
-        if (pressed[static_cast<std::size_t>(button)]) held |= 1u << i;
+bool gcButtonDown(const GcPadState& pad, GcButton button) {
+    switch (button) {
+        case GcButton::A:         return pad.a;
+        case GcButton::B:         return pad.b;
+        case GcButton::X:         return pad.x;
+        case GcButton::Y:         return pad.y;
+        case GcButton::Z:         return pad.z;
+        case GcButton::L:         return pad.l;
+        case GcButton::R:         return pad.r;
+        case GcButton::Start:     return pad.start;
+        case GcButton::DpadUp:    return pad.dpadUp;
+        case GcButton::DpadDown:  return pad.dpadDown;
+        case GcButton::DpadLeft:  return pad.dpadLeft;
+        case GcButton::DpadRight: return pad.dpadRight;
+        case GcButton::None:
+        case GcButton::Count:     break;
     }
+    return false;
+}
 
-    // R is turbo, squeeze or click — the manual's (R + stick) with the stick's
-    // half left to the stick.
-    if (pad.triggerR > 0.35f || pad.r) held |= bit(Button::Sprint);
+std::uint32_t applyPadGrammar(std::uint32_t held, bool lobModifier, bool turbo, Vec2 flick) {
+    if (turbo) held |= bit(Button::Sprint);
 
-    // L is the lob modifier: the pass becomes the lob pass, the shot becomes the
-    // lob shot. Keyed to the actions rather than to the A and B buttons, so a
-    // rebound pass still lobs under L. The slide and the switch riding the same
-    // physical buttons are left alone — they are off-ball meanings, and off the
-    // ball a lob is nothing anyway.
-    if (pad.triggerL > 0.35f || pad.l) {
+    // The lob modifier turns the pass into the lob pass and the shot into the
+    // lob shot. Keyed to the actions rather than to any physical button, so a
+    // rebound pass still lobs under the modifier. The slide and the switch
+    // riding the same physical buttons are left alone — they are off-ball
+    // meanings, and off the ball a lob is nothing anyway.
+    if (lobModifier) {
         if ((held & bit(Button::Pass)) != 0u) {
             held &= ~bit(Button::Pass);
             held |= bit(Button::Lob);
@@ -232,13 +239,30 @@ std::uint32_t heldFromGcPad(const GcPadState& pad, const Bindings& bindings) {
         }
     }
 
-    // A C-stick flick is the deke. The flick is the trigger, not the direction:
-    // the dodge bursts the way the control stick is pointing, which is where the
-    // player is already going.
-    if (pad.cStickX * pad.cStickX + pad.cStickY * pad.cStickY > 0.6f * 0.6f) {
+    // A flick of the second stick is the deke. The flick is the trigger, not
+    // the direction: the dodge bursts the way the movement stick is pointing,
+    // which is where the player is already going.
+    if (flick.x * flick.x + flick.y * flick.y > 0.6f * 0.6f) {
         held |= bit(Button::Dodge);
     }
     return held;
+}
+
+void InputDevices::pollFrame() {
+    if (gc_.isOpen()) gc_.poll();
+}
+
+std::uint32_t heldFromGcPad(const GcPadState& pad, const Bindings& bindings) {
+    std::uint32_t held = 0;
+    for (int i = 0; i < kButtonCount; ++i) {
+        const int button = bindings.gcPads[static_cast<std::size_t>(i)];
+        if (button < 0 || button >= static_cast<int>(GcButton::Count)) continue;
+        if (gcButtonDown(pad, static_cast<GcButton>(button))) held |= 1u << i;
+    }
+    // The click at the bottom of a trigger counts the same as the squeeze — a
+    // chord should not depend on how hard it was held.
+    return applyPadGrammar(held, pad.triggerL > 0.35f || pad.l, pad.triggerR > 0.35f || pad.r,
+                           Vec2{pad.cStickX, pad.cStickY});
 }
 
 const char* actionName(Button button) {
@@ -331,7 +355,6 @@ void InputDevices::refresh() {
         }
     }
     if (gc_.isOpen()) {
-        gc_.poll();
         for (int port = 0; port < kGcPorts; ++port) {
             if (!gc_.pads()[static_cast<std::size_t>(port)].connected) continue;
             devices_.push_back(DeviceInfo{kGcDeviceIdBase + port,
@@ -468,6 +491,14 @@ InputFrame InputDevices::readDevice(int deviceId) const {
         const int button = bindings_.pads[static_cast<std::size_t>(i)];
         if (button >= 0 && IsGamepadButtonDown(deviceId, button)) frame.held |= 1u << i;
     }
+
+    // The same grammar the GameCube pad gets, with LT and RT for L and R and
+    // the right stick for the C stick.
+    frame.held = applyPadGrammar(
+        frame.held, IsGamepadButtonDown(deviceId, GAMEPAD_BUTTON_LEFT_TRIGGER_2),
+        IsGamepadButtonDown(deviceId, GAMEPAD_BUTTON_RIGHT_TRIGGER_2),
+        Vec2{GetGamepadAxisMovement(deviceId, GAMEPAD_AXIS_RIGHT_X),
+             -GetGamepadAxisMovement(deviceId, GAMEPAD_AXIS_RIGHT_Y)});
 
     // Pads that report the right trigger only as an axis still need to reach the
     // lofted shot. Sprint is RB, deliberately not the trigger, so the two cannot

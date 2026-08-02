@@ -346,6 +346,8 @@ int main(int argc, char** argv) {
             devices.refresh();
             nextDeviceScan = now + 1.0;
         }
+        // The adapter itself is read every frame — refresh is only the scan.
+        devices.pollFrame();
 
         // Opening the menu is checked before input is polled, so the press that
         // opens it is not also delivered to the pitch.
@@ -498,7 +500,7 @@ int main(int argc, char** argv) {
         // immediately — the menu appeared for exactly zero frames and Escape looked
         // like it did nothing at all.
         if (menu.isOpen() && !openedThisFrame) {
-            const fb::MenuAction action = menu.update(devices.bindings(), masterVolume,
+            const fb::MenuAction action = menu.update(devices, masterVolume,
                                                       audioEnabled);
             audio.setEnabled(audioEnabled);
             audio.setMasterVolume(masterVolume);

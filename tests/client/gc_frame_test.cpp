@@ -120,3 +120,26 @@ TEST_CASE("R is turbo and the C stick is the deke") {
     // A quiet pad reports nothing whatsoever.
     CHECK(heldFromGcPad(pad(), bindings) == 0u);
 }
+
+TEST_CASE("the grammar stands alone, for pads that are not GameCubes") {
+    // The modern-pad path is its own button table plus exactly this function,
+    // with LT and RT standing in for L and R and the right stick for the C
+    // stick. What is worth pinning is that the transformation is the same one
+    // regardless of which pad's trigger asked for it.
+    const std::uint32_t passing = bit(Button::Pass) | bit(Button::Switch);
+    const std::uint32_t lobbed = applyPadGrammar(passing, true, false, Vec2{});
+    CHECK((lobbed & bit(Button::Lob)) != 0u);
+    CHECK((lobbed & bit(Button::Pass)) == 0u);
+    // The off-ball meaning sharing the button rides through untouched.
+    CHECK((lobbed & bit(Button::Switch)) != 0u);
+
+    const std::uint32_t shooting = bit(Button::Shoot) | bit(Button::Slide);
+    const std::uint32_t chipped = applyPadGrammar(shooting, true, false, Vec2{});
+    CHECK((chipped & bit(Button::LobShot)) != 0u);
+    CHECK((chipped & bit(Button::Shoot)) == 0u);
+    CHECK((chipped & bit(Button::Slide)) != 0u);
+
+    CHECK((applyPadGrammar(0, false, true, Vec2{}) & bit(Button::Sprint)) != 0u);
+    CHECK((applyPadGrammar(0, false, false, Vec2{0.0f, 0.9f}) & bit(Button::Dodge)) != 0u);
+    CHECK(applyPadGrammar(0, false, false, Vec2{0.3f, 0.3f}) == 0u);
+}

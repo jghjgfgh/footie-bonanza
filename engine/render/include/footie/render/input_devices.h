@@ -66,6 +66,7 @@ struct DeviceAssignment {
 struct Bindings;
 std::uint32_t heldFromGcPad(const GcPadState& pad, const Bindings& bindings);
 
+
 struct Bindings {
     std::array<int, kButtonCount> keys{};      // raylib KeyboardKey
     std::array<int, kButtonCount> pads{};      // raylib GamepadButton
@@ -117,6 +118,17 @@ enum class GcButton : int {
     Count,
 };
 
+// The grammar on its own, for any pad with the parts: a lob-modifier trigger
+// (the pass becomes the lob, the shot becomes the lob shot), a turbo trigger,
+// and a second stick whose flick is the deke. The GameCube composer above is
+// this plus the button table; a modern pad is this plus its own table, with LT
+// and RT standing in for L and R and the right stick for the C stick.
+std::uint32_t applyPadGrammar(std::uint32_t held, bool lobModifier, bool turbo, Vec2 flick);
+
+// One GameCube button, as a predicate — shared by the composer and the rebind
+// screen, which needs to watch for presses on a device raylib cannot see.
+bool gcButtonDown(const GcPadState& pad, GcButton button);
+
 // Human-readable names for what a binding is currently set to, for the menu.
 //
 // By value, not by pointer. These used to hand back a pointer into a shared static
@@ -160,6 +172,12 @@ public:
     // which is already the once-a-second hot-plug scan, so an adapter appearing is
     // picked up the same way a USB pad is.
     const GcAdapter& gcAdapter() const { return gc_; }
+
+    // Reads the adapter once a frame. refresh() is the once-a-second hot-plug
+    // scan; this is the input path. Folding the poll into refresh had the
+    // GameCube pads updating at one hertz — enumeration is expensive and polling
+    // is not, and they were living on the same clock.
+    void pollFrame();
 
 private:
     InputFrame readDevice(int deviceId) const;

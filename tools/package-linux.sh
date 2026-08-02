@@ -165,6 +165,25 @@ things depending on whether you have the ball:
 
 The triggers are analog: a squeeze is enough, the click also counts.
 
+Regular controllers
+-------------------
+
+Xbox- and PlayStation-shaped pads use the same layout, moved across by position
+(bottom face button = the GameCube's A, and so on):
+
+    A / Cross      pass              -- without the ball: switch player
+    X / Square     shoot             -- without the ball: slide tackle
+    Y / Triangle   deke              -- without the ball: the big hit
+    B / Circle     use the power-up  RB  switch to the next one
+    LT (hold)      turns pass into the lob pass, shoot into the lob shot
+    RT (hold)      turbo run
+    Right stick    flick to deke
+    LB             call the keeper   Start  pause
+
+Everything on this page can be rebound: Escape -> Controls lists keyboard,
+gamepad and GameCube columns side by side, and rebinding a GameCube button works
+the same way as the others — pick the row, press the button.
+
 Useful keys
 -----------
 

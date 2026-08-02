@@ -37,7 +37,7 @@ enum class MenuAction {
 class PauseMenu {
 public:
     // Driven every frame while paused. Returns what the player asked for.
-    MenuAction update(Bindings& bindings, float& masterVolume, bool& audioEnabled);
+    MenuAction update(InputDevices& devices, float& masterVolume, bool& audioEnabled);
     void draw(const Typography& type) const;
 
     bool isOpen() const { return open_; }
@@ -68,6 +68,10 @@ private:
     // capturing; the whole rebinding flow is these two fields.
     int capturing_ = -1;
     bool capturingPad_ = false;
+    bool capturingGc_ = false;
+    // Last frame's GameCube pads, for edge detection: the adapter is not a
+    // raylib device, so "pressed this frame" is ours to compute.
+    std::array<GcPadState, kGcPorts> prevGc_{};
     bool capturingMove_ = false;
 
     std::vector<Row> rows_;
