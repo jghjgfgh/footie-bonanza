@@ -477,6 +477,97 @@ TEST_CASE("combat keeps the simulation deterministic") {
     CHECK(runOnce(0xF19871ULL) == runOnce(0xF19871ULL));
 }
 
+// --- sprint steals, carrier-keyed ---------------------------------------------
+// The cost of turbo: run the ball into an opponent standing in your path and
+// they take it. The trigger is the CARRIER speed — the defender presses
+// nothing. An earlier version keyed this to the defender sprint, which read
+// as a free tackle; the report that fixed it described the real intent: step
+// into the sprinting carrier lane and the ball is yours.
+
+namespace {
+
+// Puts the ball in the attacker possession; the victim starts far enough away
+// not to win the capture race.
+bool giveBallToAttacker(Duel& d) {
+    World& w = d.world();
+    auto& b = w.registry.get<CBall>(d.ball);
+    const Vec3 front = w.registry.get<CTransform>(d.attacker).pos +
+                       Vec3{0.7f, w.tuning.ball.radius, 0.0f};
+    w.registry.get<CTransform>(d.ball).pos = front;
+    if (w.physics && b.body != kNoBody) w.physics->teleportBody(b.body, front, Vec3{});
+    b.captureCooldown = 0;
+    for (int i = 0; i < 60; ++i) {
+        d.run(1);
+        const auto& current = w.registry.get<CBall>(d.ball);
+        if (current.mode == BallMode::Carried) return current.carrier == World::toId(d.attacker);
+    }
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("sprinting the ball into a defender loses it") {
+    Duel d(4.0f);
+    REQUIRE(giveBallToAttacker(d));
+
+    // Turbo straight at the defender standing in the lane.
+    d.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
+    d.run(90);
+
+    CHECK(d.world().registry.get<CBall>(d.ball).carrier == World::toId(d.victim));
+}
+
+TEST_CASE("running the ball at a defender keeps it") {
+    // The same approach at a jog stays below the steal speed: slowing down is
+    // how a carrier shields through traffic.
+    Duel d(4.0f);
+    REQUIRE(giveBallToAttacker(d));
+
+    d.setInput(Vec2{1.0f, 0.0f});
+    d.run(90);
+
+    CHECK(d.world().registry.get<CBall>(d.ball).carrier == World::toId(d.attacker));
+}
+
+TEST_CASE("sprinting away from a defender is safe") {
+    // The defender must be in the way, not merely on the pitch.
+    Duel d(2.0f);
+    REQUIRE(giveBallToAttacker(d));
+
+    d.setInput(Vec2{-1.0f, 0.0f}, bit(Button::Sprint));
+    d.run(60);
+
+    CHECK(d.world().registry.get<CBall>(d.ball).carrier == World::toId(d.attacker));
+}
+
+TEST_CASE("a teammate in the lane never steals") {
+    Duel d(4.0f);
+    d.world().registry.get<CTeam>(d.victim).team = 0;   // same side now
+    REQUIRE(giveBallToAttacker(d));
+
+    d.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
+    d.run(90);
+
+    CHECK(d.world().registry.get<CBall>(d.ball).carrier == World::toId(d.attacker));
+}
+
+TEST_CASE("practice difficulty does not steal from a sprinting carrier") {
+    // The lowest level must not take the ball by any route, or a Super Strike
+    // still cannot be rehearsed. The gate reads the would-be stealer: an AI in
+    // the lane stands aside, a human in the lane never does.
+    Duel d(4.0f);
+    World& w = d.world();
+    w.tuning.difficulty.levelCount = 2;
+    w.tuning.difficulty.levels[0].allowSprintSteal = false;
+    w.tuning.difficulty.levels[1].allowSprintSteal = true;
+    w.aiDifficulty = 0;
+    REQUIRE(giveBallToAttacker(d));
+
+    d.setInput(Vec2{1.0f, 0.0f}, bit(Button::Sprint));
+    d.run(90);
+    CHECK(w.registry.get<CBall>(d.ball).carrier == World::toId(d.attacker));
+}
+
 TEST_CASE("a carrier may sprint") {
     // Carrying used to disable sprint outright, which made dribbling feel like
     // wading. The carrier is still slower than a free runner, via carrierSpeedScale.

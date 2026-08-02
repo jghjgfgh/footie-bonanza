@@ -33,9 +33,24 @@ bool isClaimedByAnother(const World& w, entt::entity target, int slot) {
 
 bool isSwitchable(const World& w, entt::entity target) {
     if (!w.registry.valid(target)) return false;
-    // Keepers are never claimable (DESIGN.md assumption 2).
     const auto* team = w.registry.try_get<CTeam>(target);
-    if (!team || team->role == Role::Keeper) return false;
+    if (!team) return false;
+
+    // The keeper is claimable exactly while the ball is its business: holding
+    // it, or about to receive a pass. Design assumption 2 said "never", and the
+    // first real play session overturned it — a back-pass you cannot follow is
+    // a possession you can only watch. Outside those moments the keeper stays
+    // the AI's, so nobody is stranded playing goalkeeper.
+    if (team->role == Role::Keeper) {
+        const auto* ball =
+            w.registry.valid(w.ball) ? w.registry.try_get<CBall>(w.ball) : nullptr;
+        if (!ball) return false;
+        const EntityId id = World::toId(target);
+        const bool holding = ball->mode == BallMode::Carried && ball->carrier == id;
+        const bool expecting =
+            ball->mode == BallMode::PassInFlight && ball->intendedReceiver == id;
+        if (!holding && !expecting) return false;
+    }
     return w.registry.all_of<CCharState, CPlayerInput, CCharController>(target);
 }
 
@@ -243,6 +258,21 @@ void sysPlayerSwitching(World& w) {
         if (std::holds_alternative<OnPassComplete>(envelope.payload)) {
             for (auto& slotState : w.humanSlots) slotState.returnTo = kNoEntity;
         }
+    }
+
+    // --- the keeper hands control back ---------------------------------------
+    // A human may hold the keeper only while the ball is the keeper's business.
+    // The moment it is not — the pass out has gone, the ball was smothered away,
+    // the interception happened mid-flight — control moves to the field player
+    // best placed for the ball, because a human stuck in goal while play runs
+    // up the pitch is the strand this feature must not reintroduce.
+    for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
+        const entt::entity current = controlledBy(w, slot);
+        if (!w.registry.valid(current) || !w.registry.all_of<CKeeper>(current)) continue;
+        if (isSwitchable(w, current)) continue;   // still holding or expecting
+
+        const entt::entity target = bestManualTarget(w, slot, current);
+        if (target != entt::null) giveControl(w, slot, target);
     }
 
     // --- manual switch --------------------------------------------------------

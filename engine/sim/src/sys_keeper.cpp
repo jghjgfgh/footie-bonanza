@@ -351,6 +351,21 @@ void sysKeeper(World& w) {
                 w.registry.remove<CTackle>(entity);
                 enterState(keeper, KeeperState::HoldingBall);
             }
+
+            // A human holding the keeper steers and distributes themselves —
+            // the state machine runs the ordinary carrier rules for exactly
+            // this case. The brain keeps only the failsafe: past holdTicks the
+            // ball goes out regardless, because "must distribute within this"
+            // is a rule about the match, not about who is holding the pad.
+            const auto* human = w.registry.try_get<CHumanControlled>(entity);
+            const bool heldByHuman = human != nullptr && !human->aiDriven;
+            if (heldByHuman) {
+                if (keeper.ticksInState >= t.holdTicks) {
+                    distribute(w, entity, keeper, *ball);
+                }
+                continue;
+            }
+
             controller.velocity = Vec3{};
             // Distribute promptly. Holding the ball is not a defensive tactic,
             // and the whole point of coming out was to restart the attack.

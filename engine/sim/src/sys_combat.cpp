@@ -21,6 +21,13 @@
 namespace fb {
 namespace {
 
+// Human-controlled *and* actually being played by a human: a slot handed to the
+// AI after a disconnect should be treated as any other AI character.
+bool isPlayerControlled(const World& w, entt::entity entity) {
+    const auto* human = w.registry.try_get<CHumanControlled>(entity);
+    return human != nullptr && !human->aiDriven;
+}
+
 
 Vec3 facingOf(const CCharController& controller) {
     return Vec3{detSin(controller.yaw), 0.0f, detCos(controller.yaw)};
@@ -289,6 +296,84 @@ void sysCombat(World& w) {
         hitstopEvent.count = 2;
         hitstopEvent.ticks = hitstop;
         w.bus.emit(hitstopEvent);
+    }
+
+    // --- sprint steals -------------------------------------------------------
+    // The cost of turbo: run the ball into an opponent and they take it. Keyed
+    // to the CARRIER's speed and the defender merely being in the path — the
+    // steal is the carrier's recklessness, not the defender's button. An
+    // earlier version keyed it to the defender holding sprint, which read as a
+    // free tackle and died the moment sprint became carrier-only; this is what
+    // the mechanic was always meant to be.
+    if (t.sprintStealEnabled && ball && ball->mode == BallMode::Carried) {
+        const entt::entity carrier = World::fromId(ball->carrier);
+        const auto* carrierTeam =
+            w.registry.valid(carrier) ? w.registry.try_get<CTeam>(carrier) : nullptr;
+        const auto* carrierController =
+            w.registry.valid(carrier) ? w.registry.try_get<CCharController>(carrier) : nullptr;
+
+        const float carrierSpeed =
+            carrierController ? length(carrierController->velocity) : 0.0f;
+        if (carrierTeam && carrierController && carrierSpeed >= t.sprintStealMinSpeed &&
+            !w.registry.all_of<CIFrames>(carrier)) {
+            const Vec3 carrierPos = w.registry.get<CTransform>(carrier).pos;
+            const Vec3 travel = normalized(carrierController->velocity);
+
+            // Collected and sorted, so two defenders in the path on the same
+            // tick resolve in a fixed order rather than by iteration order.
+            std::vector<std::pair<EntityId, entt::entity>> stealers;
+            for (auto [entity, transform, team] : w.registry.view<CTransform, CTeam>().each()) {
+                if (entity == carrier || team.team == carrierTeam->team) continue;
+                // The keeper's version of this is the smother, which has its own
+                // rules and its own difficulty scale.
+                if (w.registry.all_of<CKeeper>(entity)) continue;
+                if (!w.registry.all_of<CCharState>(entity)) continue;
+                if (w.registry.all_of<CStun>(entity) || w.registry.all_of<CHitstop>(entity)) {
+                    continue;
+                }
+                // Practice must not take the ball off you by any route; humans
+                // are never gated — difficulty describes opponents.
+                if (!w.difficulty().allowSprintSteal && !isPlayerControlled(w, entity)) {
+                    continue;
+                }
+
+                const Vec3 toDefender = transform.pos - carrierPos;
+                const float gap = length(Vec3{toDefender.x, 0.0f, toDefender.z});
+                if (gap > t.sprintStealRadius || gap < 0.01f) continue;
+                // In the way, not merely nearby: a defender behind the carrier
+                // has not been run into.
+                if (dot(travel, toDefender / gap) < t.sprintStealFrontDot) continue;
+                stealers.emplace_back(World::toId(entity), entity);
+            }
+            std::sort(stealers.begin(), stealers.end());
+
+            if (!stealers.empty()) {
+                const entt::entity stealer = stealers.front().second;
+                const EntityId previous = ball->carrier;
+
+                applyStun(w, carrier, StunKind::Soft, t.sprintStealStaggerTicks);
+                applyHitstop(w, carrier, t.hitstopSoftTicks);
+                applyHitstop(w, stealer, t.hitstopSoftTicks);
+
+                ball->carrier = World::toId(stealer);
+                ball->intendedReceiver = kNoEntity;
+                ball->oneTimerArmedBy = kNoEntity;
+                ball->trajTick = 0;
+                ball->perfect = false;
+                ball->lastToucher = World::toId(stealer);
+                if (const auto* stealerTeam = w.registry.try_get<CTeam>(stealer)) {
+                    ball->lastTouchTeam = stealerTeam->team;
+                }
+                ball->captureCooldown = t.sprintStealCooldownTicks;
+                if (w.physics && ball->body != kNoBody) {
+                    w.physics->setBallSimulated(ball->body, false);
+                }
+
+                w.bus.emit(OnBallTouch{World::toId(stealer), previous, BallMode::Carried});
+                w.bus.emit(OnPossessionChange{World::toId(stealer), previous,
+                                              PossessionReason::Steal});
+            }
+        }
     }
 
     // --- fence slams ---------------------------------------------------------

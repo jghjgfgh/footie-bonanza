@@ -310,39 +310,37 @@ struct KeeperPitch {
 
 }  // namespace
 
-TEST_CASE("a pass to your own keeper moves control to a field player, not nowhere") {
+TEST_CASE("a pass to your own keeper hands you the keeper, and only for its moment") {
+    // Design assumption 2 said the keeper is never controllable; the first real
+    // play session overturned it. A back-pass now switches control TO the
+    // keeper — you play the distribution yourself — and the moment the ball
+    // stops being the keeper business, control moves to a field player,
+    // because a human stuck in goal while play runs up the pitch is the strand
+    // this feature must not reintroduce.
     KeeperPitch pitch;
     REQUIRE(pitch.world().registry.valid(pitch.keeper));
     const entt::entity passer = pitch.controlled();
     REQUIRE(pitch.world().registry.valid(passer));
 
-    // The contract: control lands on the field player nearest the keeper —
-    // whoever that is. If the passer happens to be nearest, staying put is the
-    // correct answer, not a strand; the strand this guards against is control
-    // being nobody's business at all while the keeper holds the ball.
-    // Nearest with the same tie-break the system uses — distance, then lower
-    // id — because the two defenders stand symmetric about the keeper and
-    // "nearest" alone is a coin flip the registry's iteration order would call.
-    const Vec3 keeperAt = pitch.world().registry.get<CTransform>(pitch.keeper).pos;
-    entt::entity nearest = entt::null;
-    float nearestDistance = 0.0f;
-    for (auto [entity, transform, team] :
-         pitch.world().registry.view<CTransform, CTeam>().each()) {
-        if (team.team != 0 || team.role == Role::Keeper) continue;
-        const float d = distance(keeperAt, transform.pos);
-        if (nearest == entt::null || d < nearestDistance ||
-            (d == nearestDistance && World::toId(entity) < World::toId(nearest))) {
-            nearest = entity;
-            nearestDistance = d;
-        }
-    }
+    // The real pass sets the intended receiver before the event lands; the
+    // synthetic one does the same, or the keeper is not yet its business.
+    auto& ball = pitch.world().registry.get<CBall>(pitch.world().ball);
+    ball.mode = BallMode::PassInFlight;
+    ball.intendedReceiver = World::toId(pitch.keeper);
 
     pitch.passEvent(World::toId(passer), World::toId(pitch.keeper));
+    CHECK(World::toId(pitch.controlled()) == World::toId(pitch.keeper));
 
-    const entt::entity now = pitch.controlled();
-    REQUIRE(pitch.world().registry.valid(now));
-    CHECK(World::toId(now) != World::toId(pitch.keeper));
-    CHECK(World::toId(now) == World::toId(nearest));
+    // The moment passes: ball loose, nobody expecting it. The exit hatch hands
+    // control to a field player on the next switching pass.
+    ball.mode = BallMode::Free;
+    ball.intendedReceiver = kNoEntity;
+    sysPlayerSwitching(pitch.world());
+
+    const entt::entity after = pitch.controlled();
+    REQUIRE(pitch.world().registry.valid(after));
+    CHECK(World::toId(after) != World::toId(pitch.keeper));
+    CHECK(pitch.world().registry.get<CTeam>(after).role != Role::Keeper);
 }
 
 TEST_CASE("the keeper's distribution hands control to the receiver") {

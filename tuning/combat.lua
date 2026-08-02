@@ -32,6 +32,18 @@ return {
     -- ...but only for the miss. A slide that wins the ball is up almost at
     -- once, because taking it cleanly and then lying on it defeats the move.
     slide_recover_hit_ticks = 6,
+
+    -- The cost of sprinting with the ball: run it into an opponent standing in
+    -- your path and they take it — no button, no tackle. Keyed to the CARRIER's
+    -- speed, so slowing to a run shields the ball through traffic; front_dot is
+    -- how much "in the way" the defender must be (0 counts alongside, 1 demands
+    -- head-on).
+    sprint_steal_enabled = true,
+    sprint_steal_radius = 1.25,
+    sprint_steal_min_speed = 7.0,
+    sprint_steal_front_dot = 0.25,
+    sprint_steal_stagger_ticks = 12,
+    sprint_steal_cooldown_ticks = 30,
     slide_speed = 14.5,
     slide_reach = 1.6,
     -- How long a challenge takes the victim out of the game. These were 22 and 50,

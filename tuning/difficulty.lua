@@ -37,6 +37,7 @@ return {
             chase_nearest = 0.0, chase_second = 0.0, chase_other = 0.0,
             press_nearest = 0.0, press_second = 0.0, press_other = 0.0,
             allow_tackle = false,
+            allow_sprint_steal = false,
             keeper_smother_scale = 0.0,
             -- Always winds up fully, so a Super Strike can actually be
             -- rehearsed. This is the level that exists to practise one.

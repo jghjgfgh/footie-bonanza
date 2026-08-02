@@ -116,8 +116,15 @@ void sysCharState(World& w) {
         const bool carrying = ball && ball->mode == BallMode::Carried && ball->carrier == id;
 
         // The keeper has its own brain and owns its own velocity (DESIGN.md 4.6);
-        // the field state machine must not also be steering it.
-        if (w.registry.all_of<CKeeper>(entity)) continue;
+        // the field state machine must not also be steering it — except in the
+        // one moment a human is allowed to be the keeper: holding the ball. Then
+        // the ordinary carrier rules apply, movement and passes and all, and the
+        // brain in sysKeeper stands aside for exactly as long.
+        if (w.registry.all_of<CKeeper>(entity)) {
+            const auto* human = w.registry.try_get<CHumanControlled>(entity);
+            const bool heldByHuman = human != nullptr && !human->aiDriven;
+            if (!(heldByHuman && carrying)) continue;
+        }
 
         // --- hitstop -------------------------------------------------------------
         // Frozen entities do nothing at all. This is sim-side because it changes

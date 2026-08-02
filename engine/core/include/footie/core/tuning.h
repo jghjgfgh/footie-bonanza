@@ -147,6 +147,25 @@ struct CombatTuning {
     TickCount slideRecoverTicks = 30;
     float slideSpeed = 14.5f;
     float slideReach = 1.6f;
+    // The cost of sprinting with the ball: run it into an opponent and they
+    // take it. The steal is keyed to the CARRIER's speed — a defender who
+    // simply steps into the sprinting carrier's path wins the ball, no button,
+    // no tackle. An earlier version keyed it to the defender's sprint instead,
+    // which read as a cheap tackle; the point of the mechanic is that turbo is
+    // reckless, not that chasing is armed.
+    bool sprintStealEnabled = true;
+    float sprintStealRadius = 1.25f;
+    // The carrier speed above which contact loses the ball. Between run (about
+    // 6 with an ordinary speed stat) and sprint (about 8 carrying), so a
+    // carrier who slows to a run can shield through traffic.
+    float sprintStealMinSpeed = 7.0f;
+    // How much "in the way" the defender must be: the dot of the carrier's
+    // travel direction against the direction to the defender. Zero would count
+    // a defender exactly alongside; one would demand a head-on collision.
+    float sprintStealFrontDot = 0.25f;
+    TickCount sprintStealStaggerTicks = 12;
+    TickCount sprintStealCooldownTicks = 30;
+
     // A slide that WINS the ball gets up almost at once: the long recovery is
     // the price of missing, and for a while it was charged either way — you
     // took the ball cleanly and then lay on it, which defeats the move.
@@ -382,6 +401,11 @@ struct AIDifficulty {
     float pressOther = 0.10f;
 
     bool allowTackle = true;
+    // Whether AI defenders win the ball from a sprinting carrier by standing in
+    // the path. Separate from allowTackle because the lowest level must not
+    // take the ball off you by *either* route, or a Super Strike still cannot
+    // be rehearsed. Humans are never gated — difficulty describes opponents.
+    bool allowSprintSteal = true;
     TickCount tackleCooldownTicks = 75;
     // How long after playing the ball before this player will play it again.
     // Separate from the tackle cooldown since the fix that split them: while the

@@ -271,10 +271,16 @@ TEST_CASE("the keeper does not smother a player who has no ball") {
     ball.mode = BallMode::Free;
     ball.carrier = kNoEntity;
 
-    EventCounter<OnOffBallTackle> awards(w);
+    // Counted for the KEEPER only. This used to assert zero awards anywhere on
+    // the pitch, which pinned the whole match's flow to one seed: any AI making
+    // an off-ball challenge in the window failed a test about the keeper.
+    int keeperAwards = 0;
+    w.bus.subscribeSim<OnOffBallTackle>([&](const OnOffBallTackle& e) {
+        if (e.tackler == World::toId(keeper)) ++keeperAwards;
+    });
     m.run(30);
 
-    CHECK(awards.count == 0);
+    CHECK(keeperAwards == 0);
     CHECK_FALSE(w.registry.all_of<CStun>(loiterer));
 }
 
