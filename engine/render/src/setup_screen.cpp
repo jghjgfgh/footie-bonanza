@@ -397,21 +397,26 @@ void SetupScreen::draw(const Typography& type, const World& world) const {
     // Squad names come from the content ids the roster mod registered, minus the
     // mod prefix: "base-roster/reds" is how the engine refers to it and not how a
     // player should have to.
-    const auto squadName = [&roster, &world](int index) -> std::string {
-        if (index >= roster.presetCount) return "default";
-        const std::string full =
-            world.contentName(roster.presets[static_cast<std::size_t>(index)].id);
+    // The name the registration meant for people, when it gave one; the id's
+    // tail otherwise. "The Reds", not "reds" — a screenshot of this screen
+    // showing raw ids is what added the display-name registry.
+    const auto prettyName = [&world](ContentId id) -> std::string {
+        if (const char* display = world.displayName(id)) return display;
+        const std::string full = world.contentName(id);
         const std::size_t slash = full.find('/');
         return slash == std::string::npos ? full : full.substr(slash + 1);
+    };
+
+    const auto squadName = [&roster, &prettyName](int index) -> std::string {
+        if (index >= roster.presetCount) return "default";
+        return prettyName(roster.presets[static_cast<std::size_t>(index)].id);
     };
 
     const auto arenaName = [&](int index) -> std::string {
         if (world.arenaTable.count == 0) return "default";
         const World::ArenaDef& arena = world.arenaTable.arenas[static_cast<std::size_t>(
             std::min(index, world.arenaTable.count - 1))];
-        const std::string full = world.contentName(arena.id);
-        const std::size_t slash = full.find('/');
-        return slash == std::string::npos ? full : full.substr(slash + 1);
+        return prettyName(arena.id);
     };
 
     struct SettingRow {

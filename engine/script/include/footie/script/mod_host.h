@@ -132,6 +132,12 @@ public:
     // The same lookup without a copy, for the display hook on World. Points into
     // the intern table, which only grows, so it stays valid for the process.
     static const char* contentNameCStr(ContentId id);
+
+    // The human name a registration carried — "The Reds", not "reds" — or null
+    // when the content never gave one. Registered content records it; screens
+    // read it through World::displayName and fall back to the id's tail.
+    static void internDisplayName(ContentId id, const std::string& name);
+    static const char* contentDisplayNameCStr(ContentId id);
     static ContentId internContent(const std::string& name);
 
 private:

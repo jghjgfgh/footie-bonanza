@@ -15,11 +15,18 @@
 #include <raylib.h>
 
 #include "footie/core/paths.h"
+#include "footie/core/tuning.h"
+#include "footie/net/discovery.h"
 #include "footie/net/session.h"
 #include "footie/render/input_devices.h"
 #include "footie/render/lobby_screen.h"
 #include "footie/render/menu.h"
 #include "footie/render/renderer.h"
+#include "footie/render/setup_screen.h"
+#include "footie/script/mod_host.h"
+#include "footie/script/mod_manifest.h"
+#include "footie/sim/scenario.h"
+#include "footie/sim/simulation.h"
 
 int main(int argc, char** argv) {
     const std::string outDir = argc > 1 ? argv[1] : ".";
@@ -70,6 +77,39 @@ int main(int argc, char** argv) {
     const std::vector<fb::LobbySide> sides = fb::lobbySides(self, {peer});
     fb::LobbyScreen lobby;
 
+    // A real match, mods and all, run past kickoff so the pitch has a game on
+    // it: the HUD and the debug overlay are drawn over what they would really
+    // cover, not over an empty arena.
+    fb::Simulation sim(0x5C0075ULL);
+    fb::TuningStore tuning;
+    tuning.loadAll(fb::resolveTuningDirectory(FOOTIE_TUNING_DIR, "."));
+    sim.world().tuning = tuning.tables();
+    fb::ModHost mods;
+    mods.attach(sim.world());
+    fb::ModHostOptions modOptions;
+    modOptions.modsDirectory = fb::resolveModsDirectory(FOOTIE_MODS_DIR, ".");
+    modOptions.seed = 0x5C0075ULL;
+    mods.loadAll(modOptions);
+    sim.world().arenaTable.chosen = fb::ModHost::internContent("base-arenas/thunder-dome");
+    spawnMatchScene(sim.world(), 1);
+    for (int i = 0; i < 700; ++i) {
+        sim.tick();
+        sim.world().bus.clearFrameEvents();
+    }
+
+    fb::RenderStats stats;
+    stats.alpha = 0.5f;
+    stats.simTicksThisFrame = 1;
+    stats.netText = "34 ms";
+    stats.net.online = true;
+    stats.net.roundTripMs = 34;
+    stats.net.frameAdvantage = 1;
+    stats.net.rolledBackPerSecond = 12;
+    stats.net.deepestRollback = 4;
+    stats.net.confirmedBehind = 6;
+
+    fb::SetupScreen setup;
+
     for (const Size& size : sizes) {
         SetWindowSize(size.width, size.height);
 
@@ -95,9 +135,29 @@ int main(int argc, char** argv) {
         lobby.draw(renderer.type(), sides, "waiting for kickoff");
         EndDrawing();
         TakeScreenshot((outDir + "/lobby-" + size.name + ".png").c_str());
+
+        // The match itself, HUD, overlay, connection badge and all.
+        BeginDrawing();
+        renderer.drawFrame(sim.world(), stats.alpha, stats);
+        EndDrawing();
+        TakeScreenshot((outDir + "/match-" + size.name + ".png").c_str());
+
+        // The setup screen in join mode, with hosts found on the network: the
+        // address row's busiest state.
+        setup.open(devices, sim.world());
+        setup.presetNetwork(fb::NetworkRole::Join);
+        setup.setDiscovered({{"192.168.1.23", 7777, "wesley's match", "654f42c", 1, 0},
+                             {"192.168.1.40", 7788, "lunchtime league", "654f42c", 2, 0}});
+        fb::MatchSetup discard;
+        setup.update(devices, sim.world(), discard);
+        BeginDrawing();
+        setup.draw(renderer.type(), sim.world());
+        EndDrawing();
+        TakeScreenshot((outDir + "/setup-" + size.name + ".png").c_str());
+        setup.close();
     }
 
     CloseWindow();
-    std::printf("wrote %d layouts to %s\n", static_cast<int>(sizes.size()) * 2, outDir.c_str());
+    std::printf("wrote %d layouts to %s\n", static_cast<int>(sizes.size()) * 4, outDir.c_str());
     return 0;
 }

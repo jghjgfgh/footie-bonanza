@@ -439,6 +439,7 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         ModItem item;
         item.id = contentId;
         item.name = definition.get_or("name", *id);
+        ModHost::internDisplayName(contentId, item.name);
         item.spawnWeight = static_cast<std::uint32_t>(
             std::max(0.0, definition.get_or("spawn_weight", 10.0)));
         item.onUse = definition["on_use"];
@@ -516,6 +517,7 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         const std::string fullId = self->manifest.id + "/" + *id;
         World::TeamPreset preset;
         preset.id = ModHost::internContent(fullId);
+        ModHost::internDisplayName(preset.id, definition.get_or("name", std::string{}));
 
         // Squad order is keeper first, then the field. An array rather than a map,
         // because which player stands where is exactly the kind of ordering a hash
@@ -549,6 +551,7 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         const std::string fullId = self->manifest.id + "/" + *id;
         World::ArenaDef definitionOut;
         definitionOut.id = ModHost::internContent(fullId);
+        ModHost::internDisplayName(definitionOut.id, definition.get_or("name", std::string{}));
 
         // Geometry is clamped to what the rest of the game can cope with: the
         // camera fit, the keeper's arc and the AI's zones are all expressed in

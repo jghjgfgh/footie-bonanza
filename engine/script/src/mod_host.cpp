@@ -151,6 +151,31 @@ ContentId ModHost::internContent(const std::string& name) {
     return id;
 }
 
+// Display names, beside the intern table and with the same lifetime. Every
+// register_* call takes a human name — "The Reds", "Thunder Dome" — and for a
+// long time the registrations dropped it, so every screen that wanted a name
+// showed the id's tail and the setup screen read "reds" and "training-yard".
+// A screenshot is what caught it, which is the usual way with strings meant
+// for people.
+namespace {
+std::map<ContentId, std::string>& displayNames() {
+    static std::map<ContentId, std::string> names;
+    return names;
+}
+}  // namespace
+
+void ModHost::internDisplayName(ContentId id, const std::string& name) {
+    if (id == kNoContent || name.empty()) return;
+    std::lock_guard<std::mutex> lock(contentMutex());
+    displayNames()[id] = name;
+}
+
+const char* ModHost::contentDisplayNameCStr(ContentId id) {
+    std::lock_guard<std::mutex> lock(contentMutex());
+    const auto found = displayNames().find(id);
+    return found == displayNames().end() ? nullptr : found->second.c_str();
+}
+
 struct ModHost::Impl {
     std::vector<ModHost::FxCommand> commands;
     std::vector<ModHost::FxCommand> drained;
@@ -576,6 +601,7 @@ void ModHost::attach(World& world) {
     impl_->world = &world;
     world.mods = this;
     world.contentNameFn = &ModHost::contentNameCStr;
+    world.displayNameFn = &ModHost::contentDisplayNameCStr;
 
     // One subscription for the whole catalog, routed internally. Subscribing per
     // event type would make the bus's own subscriber order depend on which mods
@@ -593,6 +619,7 @@ void ModHost::detach() {
     if (impl_->world->mods == this) {
         impl_->world->mods = nullptr;
         impl_->world->contentNameFn = nullptr;
+        impl_->world->displayNameFn = nullptr;
     }
     impl_->world = nullptr;
 }

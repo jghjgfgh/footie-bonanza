@@ -122,6 +122,15 @@ public:
         return contentNameFn(id);
     }
 
+    // The name a registration meant for people, or null when there is none —
+    // callers fall back to contentName's id. Same lifetime rules as above.
+    const char* (*displayNameFn)(ContentId) = nullptr;
+
+    const char* displayName(ContentId id) const {
+        if (!displayNameFn || id == kNoContent) return nullptr;
+        return displayNameFn(id);
+    }
+
     // Tuning is an input to the simulation, not part of its state: the host
     // copies the loaded tables in, and Phase 8's parity handshake makes sure
     // both peers are running the same ones.

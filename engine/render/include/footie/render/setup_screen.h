@@ -60,6 +60,11 @@ public:
     // `roster` supplies the squads to choose between; an empty one just hides the
     // rows, since a build with no characters has nothing to pick.
     void open(InputDevices& devices, const World& world);
+
+    // Jumps the network row to a given mode. For the layout tool, which
+    // screenshots the join screen — discovered hosts and all — without a hand
+    // on a keyboard.
+    void presetNetwork(NetworkRole role) { network_ = static_cast<int>(role); }
     bool isOpen() const { return open_; }
     void close() { open_ = false; }
 

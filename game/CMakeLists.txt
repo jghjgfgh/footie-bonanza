@@ -38,7 +38,9 @@ set_target_properties(footie_game PROPERTIES OUTPUT_NAME footie)
 # see tools/layout_shot.cpp. Not installed and not packaged; it is an instrument.
 add_executable(footie_layout_shot ../tools/layout_shot.cpp)
 target_link_libraries(footie_layout_shot
-    PRIVATE footie_render footie_net footie_common_flags
+    PRIVATE footie_render footie_net footie_script footie_common_flags
 )
 target_compile_definitions(footie_layout_shot
-    PRIVATE FOOTIE_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets")
+    PRIVATE FOOTIE_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets"
+    PRIVATE FOOTIE_MODS_DIR="${CMAKE_SOURCE_DIR}/mods"
+    PRIVATE FOOTIE_TUNING_DIR="${CMAKE_SOURCE_DIR}/tuning")
