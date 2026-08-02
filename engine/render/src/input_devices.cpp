@@ -282,6 +282,26 @@ void InputDevices::pollFrame() {
     if (gc_.isOpen()) gc_.poll();
 }
 
+void InputDevices::logBindingDivergences() const {
+    const Bindings defaults;
+    for (int i = 0; i < kButtonCount; ++i) {
+        const auto action = static_cast<Button>(1u << i);
+        const auto index = static_cast<std::size_t>(i);
+        if (bindings_.keys[index] != defaults.keys[index]) {
+            logInfo("input: '{}' key bound to {} (default {})", actionName(action),
+                    keyName(bindings_.keys[index]), keyName(defaults.keys[index]));
+        }
+        if (bindings_.pads[index] != defaults.pads[index]) {
+            logInfo("input: '{}' pad bound to {} (default {})", actionName(action),
+                    padButtonName(bindings_.pads[index]), padButtonName(defaults.pads[index]));
+        }
+        if (bindings_.gcPads[index] != defaults.gcPads[index]) {
+            logInfo("input: '{}' GC bound to {} (default {})", actionName(action),
+                    gcButtonName(bindings_.gcPads[index]), gcButtonName(defaults.gcPads[index]));
+        }
+    }
+}
+
 void InputDevices::loadGamepadMappings(const std::vector<std::string>& searchDirectories) {
     std::string mappings;
     std::string foundAt;

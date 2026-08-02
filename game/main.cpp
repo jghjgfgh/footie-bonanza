@@ -233,6 +233,9 @@ int main(int argc, char** argv) {
     fb::logInfo("Footie Bonanza {} — bindings v{} — {} {}", FOOTIE_BUILD_ID,
                 fb::Bindings::kVersion, settingsPath,
                 settingsLoaded ? "loaded" : "absent, using defaults");
+    // Anything the file rebinds away from the defaults is announced here, so a
+    // misbehaving button and the line that explains it share one log.
+    devices.logBindingDivergences();
 
     // Online play. Both are null for a local match, which is the case that must
     // keep working exactly as it did: a couch game should not pay for netcode.

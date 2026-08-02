@@ -197,6 +197,13 @@ public:
     // game honour — wins over everything. Call once, after the window exists.
     void loadGamepadMappings(const std::vector<std::string>& searchDirectories);
 
+    // Logs every binding that differs from the shipped defaults, one line each.
+    // A settings file is honoured verbatim once it is the current version — so
+    // when a button misbehaves, the first question is whether the file binds
+    // something nobody remembers binding, and this answers it from the log
+    // alone. Silent when everything is default.
+    void logBindingDivergences() const;
+
 private:
     InputFrame readDevice(int deviceId) const;
     Vec2 processStick(Vec2 raw) const;
