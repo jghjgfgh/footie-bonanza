@@ -31,3 +31,14 @@ endif()
 target_compile_definitions(footie_game PRIVATE FOOTIE_BUILD_ID="${FOOTIE_BUILD_ID}")
 
 set_target_properties(footie_game PROPERTIES OUTPUT_NAME footie)
+
+# The layout screenshot tool: the menu and the lobby drawn at the window sizes
+# players use, written out as PNGs. What lets a headless development box answer
+# "does the third column fit at 1024 wide" with a picture instead of a guess —
+# see tools/layout_shot.cpp. Not installed and not packaged; it is an instrument.
+add_executable(footie_layout_shot ../tools/layout_shot.cpp)
+target_link_libraries(footie_layout_shot
+    PRIVATE footie_render footie_net footie_common_flags
+)
+target_compile_definitions(footie_layout_shot
+    PRIVATE FOOTIE_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets")

@@ -44,6 +44,15 @@ public:
     void open();
     void close();
 
+    // Jumps straight to the controls page. For the layout tool, which
+    // screenshots the menu at many resolutions without a hand on a keyboard —
+    // and harmless for anyone else who wants to land there.
+    void openControls() {
+        open_ = true;
+        page_ = Page::Controls;
+        focus_ = 0;
+    }
+
     // True while waiting for a key or button to bind, so the host knows not to
     // treat that press as anything else.
     bool isCapturing() const { return capturing_ >= 0; }

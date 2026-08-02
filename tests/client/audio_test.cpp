@@ -170,7 +170,9 @@ TEST_CASE("resetting to defaults really does") {
 
     bindings.resetToDefaults();
     CHECK(bindings.keys[buttonIndex(Button::Pass)] == KEY_J);
-    CHECK(bindings.pads[buttonIndex(Button::Pass)] == GAMEPAD_BUTTON_RIGHT_FACE_LEFT);
+    // The default this pins moved when the pad table became the Strikers
+    // manual's: the pass lives on the bottom face button now.
+    CHECK(bindings.pads[buttonIndex(Button::Pass)] == GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
 }
 
 // --- particles -------------------------------------------------------------------

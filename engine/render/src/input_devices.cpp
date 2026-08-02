@@ -19,19 +19,27 @@ struct GamepadBinding {
     GamepadButton button;
 };
 
+// The modern-pad layout is the GameCube one moved across by position: the
+// bottom face button is the manual's A, the left face button its B (which sits
+// left of A on a GameCube pad), the right face button its X, RB its Z, and the
+// triggers and right stick carry the same grammar as L, R and the C stick. The
+// context-shared buttons work exactly as they do there — two entries, one
+// button, the sim keeps whichever applies.
+//
+// CallKeeper moves off Start while we are here: Start is the pause button in
+// the app, and one press doing both was a latent double-booking.
 constexpr GamepadBinding kGamepadBindings[] = {
-    {Button::Sprint,     GAMEPAD_BUTTON_RIGHT_TRIGGER_1},   // RB
-    {Button::LobShot,    GAMEPAD_BUTTON_RIGHT_TRIGGER_2},   // RT — lofted shot
-    {Button::Pass,       GAMEPAD_BUTTON_RIGHT_FACE_LEFT},   // X / Square
-    {Button::Lob,        GAMEPAD_BUTTON_RIGHT_FACE_UP},     // Y / Triangle
-    {Button::Shoot,      GAMEPAD_BUTTON_RIGHT_FACE_DOWN},   // A / Cross
-    {Button::Tackle,     GAMEPAD_BUTTON_RIGHT_FACE_RIGHT},  // B / Circle — heavy
-    {Button::Slide,      GAMEPAD_BUTTON_LEFT_FACE_UP},      // d-pad up — light slide
-    {Button::Dodge,      GAMEPAD_BUTTON_LEFT_TRIGGER_1},
-    {Button::UseItem,    GAMEPAD_BUTTON_LEFT_FACE_DOWN},
-    {Button::SwitchItem, GAMEPAD_BUTTON_LEFT_FACE_RIGHT},   // d-pad right, beside use
-    {Button::Switch,     GAMEPAD_BUTTON_LEFT_TRIGGER_2},
-    {Button::CallKeeper, GAMEPAD_BUTTON_MIDDLE_RIGHT},
+    {Button::Pass,       GAMEPAD_BUTTON_RIGHT_FACE_DOWN},   // A / Cross — and the switch
+    {Button::Switch,     GAMEPAD_BUTTON_RIGHT_FACE_DOWN},
+    {Button::Shoot,      GAMEPAD_BUTTON_RIGHT_FACE_LEFT},   // X / Square — and the slide
+    {Button::Slide,      GAMEPAD_BUTTON_RIGHT_FACE_LEFT},
+    {Button::Dodge,      GAMEPAD_BUTTON_RIGHT_FACE_UP},     // Y / Triangle — deke, big hit
+    {Button::Tackle,     GAMEPAD_BUTTON_RIGHT_FACE_UP},
+    {Button::UseItem,    GAMEPAD_BUTTON_RIGHT_FACE_RIGHT},  // B / Circle, where GC's X sits
+    {Button::SwitchItem, GAMEPAD_BUTTON_RIGHT_TRIGGER_1},   // RB, where the GC's Z sits
+    {Button::CallKeeper, GAMEPAD_BUTTON_LEFT_TRIGGER_1},    // LB
+    // Lob, LobShot and Sprint have no rows: LT is the lob modifier, RT is
+    // turbo — applyPadGrammar, same as the GameCube's L and R.
 };
 
 // The GameCube layout, transcribed from the Super Mario Strikers manual (page 8)

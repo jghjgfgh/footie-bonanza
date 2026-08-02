@@ -157,20 +157,42 @@ void PauseMenu::buildRows(const Bindings& bindings, float masterVolume, bool aud
             }
             // No "Pad:" prefix: the column header says it, and repeating it on
             // eleven rows costs the width the values need.
+            //
+            // Sprint and the two lobs have no button of their own on the pads —
+            // they are the trigger grammar — and a row reading "unbound" for an
+            // action that works would send somebody rebinding something that was
+            // never broken. The note only stands in while the table entry is
+            // empty: a player who does bind a button sees their binding.
+            const auto padValue = [&](Button action, const char* grammarNote) {
+                const int bound = bindings.pads[static_cast<std::size_t>(buttonIndex(action))];
+                if (bound < 0 && grammarNote != nullptr) return std::string(grammarNote);
+                return padButtonName(bound);
+            };
+            const auto gcValue = [&](Button action, const char* grammarNote) {
+                const int bound = bindings.gcPads[static_cast<std::size_t>(buttonIndex(action))];
+                if (bound == static_cast<int>(GcButton::None) && grammarNote != nullptr) {
+                    return std::string(grammarNote);
+                }
+                return gcButtonName(bound);
+            };
+            const auto grammarNote = [](Button action, bool gc) -> const char* {
+                switch (action) {
+                    case Button::Sprint:  return gc ? "R (hold)" : "RT (hold)";
+                    case Button::Lob:     return gc ? "L + pass" : "LT + pass";
+                    case Button::LobShot: return gc ? "L + shoot" : "LT + shoot";
+                    default:              return nullptr;
+                }
+            };
             for (const Button action : kBindableActions) {
-                const int index = buttonIndex(action);
-                rows_.push_back({friendlyName(action),
-                                 padButtonName(bindings.pads[static_cast<std::size_t>(index)]),
-                                 true});
+                rows_.push_back(
+                    {friendlyName(action), padValue(action, grammarNote(action, false)), true});
             }
             // The GameCube column is always shown, adapter or no: bindings are
             // worth reading before the hardware is plugged in, and an empty
             // column that appears when a device does is a layout that jumps.
             for (const Button action : kBindableActions) {
-                const int index = buttonIndex(action);
-                rows_.push_back({friendlyName(action),
-                                 gcButtonName(bindings.gcPads[static_cast<std::size_t>(index)]),
-                                 true});
+                rows_.push_back(
+                    {friendlyName(action), gcValue(action, grammarNote(action, true)), true});
             }
             rows_.push_back({"Reset to defaults", "", true});
             rows_.push_back({"Back", "", true});
@@ -354,29 +376,30 @@ void PauseMenu::draw(const Typography& type) const {
     type.drawCentred(TypeFace::Display, title, height * 0.135f, titleSize,
                      Color{255, 225, 140, 255});
 
-    const float rowSize = 21.0f * scale;
-    const float rowHeight = rowSize * 1.7f;
+    float rowSize = 21.0f * scale;
 
     // Columns are sized from their widest label and widest value rather than from
     // a fraction of the screen. The first version split the width in half and
     // right-aligned each value to its half, which put the keyboard values in the
     // middle of the screen and the pad values against the right edge — two ragged
     // edges and nothing lining up with anything.
-    float widestLabel = 0.0f;
-    float widestValue = 0.0f;
-    for (const Row& row : rows_) {
-        widestLabel = std::max(widestLabel, type.measure(TypeFace::UiBold, row.label.c_str(),
-                                                         rowSize).x);
-        widestValue = std::max(widestValue, type.measure(TypeFace::UiBold, row.value.c_str(),
-                                                         rowSize).x);
-    }
-    // Room for the longest thing a value can become while being rebound, so the
-    // column does not jump when it says so.
-    widestValue = std::max(widestValue, type.measure(TypeFace::UiBold, "press any key…", rowSize).x);
+    const auto measureColumns = [&](float atSize) {
+        float widestLabel = 0.0f;
+        float widestValue = 0.0f;
+        for (const Row& row : rows_) {
+            widestLabel = std::max(widestLabel,
+                                   type.measure(TypeFace::UiBold, row.label.c_str(), atSize).x);
+            widestValue = std::max(widestValue,
+                                   type.measure(TypeFace::UiBold, row.value.c_str(), atSize).x);
+        }
+        // Room for the longest thing a value can become while being rebound, so
+        // the column does not jump when it says so.
+        widestValue = std::max(widestValue,
+                               type.measure(TypeFace::UiBold, "press any key…", atSize).x);
+        return widestLabel + atSize * 2.0f + widestValue;   // label, gutter, value
+    };
 
-    const float gutter = rowSize * 2.0f;
-    const float columnWidth = widestLabel + gutter + widestValue;
-    const float columnGap = rowSize * 3.0f;
+    float columnWidth = measureColumns(rowSize);
 
     // The splits are the group boundaries, not equal shares: keyboard, then the
     // pad, then the GameCube pad with the two page-level rows under it. Splitting
@@ -404,6 +427,32 @@ void PauseMenu::draw(const Typography& type) const {
         grouped ? std::max(keyboardRows,
                            static_cast<int>(rows_.size()) - keyboardRows - bindableCount)
                 : static_cast<int>(rows_.size());
+
+    // The controls page grew from two columns to three when the GameCube column
+    // arrived, and screenshots at 1024 wide showed exactly what that means
+    // unchecked: the keyboard clipped off the left edge, the GameCube values off
+    // the right, and the keyboard column running over the footer. So the block
+    // is fitted: if it overflows the width or the height it can have, the row
+    // size shrinks until it does not, and everything below is sized from the
+    // result. Text measurement is not perfectly linear in point size, so the
+    // fitted width is re-measured rather than scaled.
+    {
+        const float columnGapAt = rowSize * 3.0f;
+        const float widthBudget = width * 0.94f;
+        const float heightBudget = height * 0.9f - height * 0.26f - rowSize * 2.4f;
+        const float blockWidthNow = columnWidth * static_cast<float>(grouped ? 3 : 1) +
+                                    columnGapAt * static_cast<float>(grouped ? 2 : 0);
+        const float blockHeightNow = rowSize * 1.7f * static_cast<float>(longestColumn);
+        const float fit = std::min(
+            {1.0f, widthBudget / std::max(1.0f, blockWidthNow),
+             heightBudget / std::max(1.0f, blockHeightNow)});
+        if (fit < 1.0f) {
+            rowSize *= fit;
+            columnWidth = measureColumns(rowSize);
+        }
+    }
+    const float rowHeight = rowSize * 1.7f;
+    const float columnGap = rowSize * 3.0f;
 
     const float blockWidth = columnWidth * static_cast<float>(columns) +
                              columnGap * static_cast<float>(columns - 1);
