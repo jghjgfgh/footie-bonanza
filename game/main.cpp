@@ -69,6 +69,7 @@ struct Options {
     // A line a second about the session. Off by default because it is noise during
     // a normal game and indispensable the moment somebody reports "it froze".
     bool netDebug = false;
+    bool inputDebug = false;
 };
 
 Options parseArgs(int argc, char** argv) {
@@ -95,6 +96,8 @@ Options parseArgs(int argc, char** argv) {
             opts.exitAfterSeconds = std::atof(argv[++i]);
         } else if (arg == "--net-debug") {
             opts.netDebug = true;
+        } else if (arg == "--input-debug") {
+            opts.inputDebug = true;
         } else if (arg == "--screenshot-at" && i + 1 < argc) {
             opts.screenshotAtSeconds = std::atof(argv[++i]);
         } else if (arg == "--help" || arg == "-h") {
@@ -108,7 +111,9 @@ Options parseArgs(int argc, char** argv) {
                 "  --port N              which port to use (default 7777)\n"
                 "  --seconds N           run N seconds then exit\n"
                 "  --screenshot-at N     capture N seconds in, rather than at a frame\n"
-                "  --net-debug           log the online session's state once a second\n");
+                "  --net-debug           log the online session's state once a second\n"
+                "  --input-debug         log each pad's raw buttons, trigger axes and what\n"
+                "                        the grammar concluded, once a second\n");
             std::exit(0);
         }
     }
@@ -218,7 +223,14 @@ int main(int argc, char** argv) {
     // yet — that is a packaging decision, and this is still a dev build — but a
     // plain text file a player can fix by hand if they bind something unreachable.
     const std::string settingsPath = "footie-settings.cfg";
-    devices.bindings().load(settingsPath, masterVolume, audioEnabled);
+    const bool settingsLoaded = devices.bindings().load(settingsPath, masterVolume, audioEnabled);
+    // Which build, which bindings era, which settings file. "RT does the wrong
+    // thing" has three different fixes depending on whether the binary is
+    // stale, the settings predate the era, or the pad genuinely sends something
+    // odd — and this line plus --input-debug tells them apart from a log.
+    fb::logInfo("Footie Bonanza {} — bindings v{} — {} {}", FOOTIE_BUILD_ID,
+                fb::Bindings::kVersion, settingsPath,
+                settingsLoaded ? "loaded" : "absent, using defaults");
 
     // Online play. Both are null for a local match, which is the case that must
     // keep working exactly as it did: a couch game should not pay for netcode.
@@ -353,6 +365,40 @@ int main(int argc, char** argv) {
         }
         // The adapter itself is read every frame — refresh is only the scan.
         devices.pollFrame();
+
+        // What each pad is actually sending, and what the grammar made of it:
+        // the difference between "the game ignores my trigger" and "my trigger
+        // arrives as something else entirely", readable from a log.
+        static double nextInputLog = 0.0;
+        if (opts.inputDebug && now >= nextInputLog) {
+            nextInputLog = now + 1.0;
+            for (int pad = 0; pad < 8; ++pad) {
+                if (!IsGamepadAvailable(pad)) continue;
+                std::string held;
+                for (int b = 1; b <= GAMEPAD_BUTTON_RIGHT_THUMB; ++b) {
+                    if (IsGamepadButtonDown(pad, b)) {
+                        held += held.empty() ? "" : ",";
+                        held += std::to_string(b);
+                    }
+                }
+                const float lt = GetGamepadAxisMovement(pad, GAMEPAD_AXIS_LEFT_TRIGGER);
+                const float rt = GetGamepadAxisMovement(pad, GAMEPAD_AXIS_RIGHT_TRIGGER);
+                const float ltTravel = (lt + 1.0f) * 0.5f;
+                const float rtTravel = (rt + 1.0f) * 0.5f;
+                const bool lob = ltTravel > 0.35f ||
+                                 IsGamepadButtonDown(pad, GAMEPAD_BUTTON_LEFT_TRIGGER_2);
+                const bool turbo = rtTravel > 0.35f ||
+                                   IsGamepadButtonDown(pad, GAMEPAD_BUTTON_RIGHT_TRIGGER_2);
+                fb::logInfo(
+                    "input: pad{} '{}' buttons[{}] LT axis {:+.2f} (travel {:.2f}) "
+                    "RT axis {:+.2f} (travel {:.2f}) -> lob {} turbo {}",
+                    pad, GetGamepadName(pad) != nullptr ? GetGamepadName(pad) : "?",
+                    held.empty() ? "-" : held, static_cast<double>(lt),
+                    static_cast<double>(ltTravel), static_cast<double>(rt),
+                    static_cast<double>(rtTravel), lob ? "ON" : "off",
+                    turbo ? "ON" : "off");
+            }
+        }
 
         // Opening the menu is checked before input is polled, so the press that
         // opens it is not also delivered to the pitch.
