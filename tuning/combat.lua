@@ -39,9 +39,9 @@ return {
     -- how much "in the way" the defender must be (0 counts alongside, 1 demands
     -- head-on).
     sprint_steal_enabled = true,
-    sprint_steal_radius = 1.25,
+    sprint_steal_radius = 1.1,
     sprint_steal_min_speed = 7.0,
-    sprint_steal_front_dot = 0.25,
+    sprint_steal_front_dot = 0.5,
     sprint_steal_stagger_ticks = 12,
     sprint_steal_cooldown_ticks = 30,
     slide_speed = 14.5,

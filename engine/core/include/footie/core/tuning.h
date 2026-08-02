@@ -154,15 +154,18 @@ struct CombatTuning {
     // which read as a cheap tackle; the point of the mechanic is that turbo is
     // reckless, not that chasing is armed.
     bool sprintStealEnabled = true;
-    float sprintStealRadius = 1.25f;
+    float sprintStealRadius = 1.1f;
     // The carrier speed above which contact loses the ball. Between run (about
     // 6 with an ordinary speed stat) and sprint (about 8 carrying), so a
     // carrier who slows to a run can shield through traffic.
     float sprintStealMinSpeed = 7.0f;
     // How much "in the way" the defender must be: the dot of the carrier's
     // travel direction against the direction to the defender. Zero would count
-    // a defender exactly alongside; one would demand a head-on collision.
-    float sprintStealFrontDot = 0.25f;
+    // a defender exactly alongside; one would demand a head-on collision. The
+    // first shipped value (0.25, a 150-degree cone) made sprinting anywhere
+    // near traffic a loss, which from the carrier's seat read as the ball
+    // being kicked away by the sprint button itself.
+    float sprintStealFrontDot = 0.5f;
     TickCount sprintStealStaggerTicks = 12;
     TickCount sprintStealCooldownTicks = 30;
 

@@ -400,6 +400,32 @@ int main(int argc, char** argv) {
                     static_cast<double>(rtTravel), lob ? "ON" : "off",
                     turbo ? "ON" : "off");
             }
+
+            // And the sim's side of the same story: the actions slot 0's
+            // character is actually being driven with, after every layer of
+            // grammar, binding and routing. The device line and this line
+            // disagreeing is a routing bug; agreeing means whatever happens
+            // next is the simulation's honest response.
+            for (auto [entity, human, input] :
+                 sim.world().registry.view<fb::CHumanControlled, fb::CPlayerInput>().each()) {
+                if (human.slot != 0) continue;
+                static constexpr std::pair<fb::Button, const char*> kNames[] = {
+                    {fb::Button::Sprint, "sprint"},   {fb::Button::Pass, "pass"},
+                    {fb::Button::Lob, "lob"},         {fb::Button::Shoot, "shoot"},
+                    {fb::Button::LobShot, "lob-shot"}, {fb::Button::Tackle, "tackle"},
+                    {fb::Button::Slide, "slide"},     {fb::Button::Dodge, "dodge"},
+                    {fb::Button::UseItem, "item"},    {fb::Button::SwitchItem, "next-item"},
+                    {fb::Button::Switch, "switch"},   {fb::Button::CallKeeper, "keeper"},
+                };
+                std::string actions;
+                for (const auto& [button, name] : kNames) {
+                    if ((input.frame.held & fb::bit(button)) != 0u) {
+                        actions += actions.empty() ? "" : ",";
+                        actions += name;
+                    }
+                }
+                fb::logInfo("input: slot 0 sim-held [{}]", actions.empty() ? "-" : actions);
+            }
         }
 
         // Opening the menu is checked before input is polled, so the press that

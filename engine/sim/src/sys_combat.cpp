@@ -15,6 +15,7 @@
 
 #include "footie/sim/combat.h"
 #include "footie/core/det_math.h"
+#include "footie/core/log.h"
 #include "footie/sim/systems.h"
 #include "footie/sim/world.h"
 
@@ -368,6 +369,13 @@ void sysCombat(World& w) {
                 if (w.physics && ball->body != kNoBody) {
                     w.physics->setBallSimulated(ball->body, false);
                 }
+
+                // Named in the log because, from the carrier's seat, this reads
+                // as "I pressed sprint and the ball got kicked away" — which is
+                // exactly what a play report once called it. The line turns that
+                // feeling into a mechanism with a culprit.
+                logInfo("sprint steal: entity {} took the ball from {} (carrier at {:.1f} m/s)",
+                        ball->carrier, previous, carrierSpeed);
 
                 w.bus.emit(OnBallTouch{World::toId(stealer), previous, BallMode::Carried});
                 w.bus.emit(OnPossessionChange{World::toId(stealer), previous,
