@@ -23,6 +23,8 @@
 #include "footie/core/tuning.h"
 #include "footie/render/input_devices.h"
 #include "footie/audio/audio.h"
+#include "footie_build_id.h"
+
 #include "footie/net/discovery.h"
 #include "footie/render/lobby_screen.h"
 #include "footie/render/menu.h"

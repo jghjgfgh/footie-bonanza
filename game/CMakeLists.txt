@@ -28,7 +28,8 @@ else()
     )
 endif()
 
-target_compile_definitions(footie_game PRIVATE FOOTIE_BUILD_ID="${FOOTIE_BUILD_ID}")
+add_dependencies(footie_game footie_build_id)
+target_include_directories(footie_game PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
 set_target_properties(footie_game PROPERTIES OUTPUT_NAME footie)
 

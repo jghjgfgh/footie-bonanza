@@ -43,21 +43,17 @@ option(FOOTIE_BUILD_TESTS  "Build unit and determinism tests" ON)
 #
 # `--dirty` matters as much as the hash. A developer with uncommitted changes is
 # running something nobody else has, and the label should say so out loud.
-find_package(Git QUIET)
-set(FOOTIE_BUILD_ID "unknown")
-if(GIT_FOUND)
-    execute_process(
-        COMMAND "${GIT_EXECUTABLE}" describe --always --dirty --abbrev=12
-        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        OUTPUT_VARIABLE FOOTIE_GIT_DESCRIBE
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        ERROR_QUIET
-        RESULT_VARIABLE FOOTIE_GIT_RESULT)
-    if(FOOTIE_GIT_RESULT EQUAL 0 AND FOOTIE_GIT_DESCRIBE)
-        set(FOOTIE_BUILD_ID "${FOOTIE_GIT_DESCRIBE}")
-    endif()
-endif()
-message(STATUS "  build id ......... ${FOOTIE_BUILD_ID}")
+# The build id is generated at BUILD time, not configure time — see
+# tools/gen-build-id.cmake for why a configure-time id is a binary five commits
+# newer than its own name. Every target that wants the id includes the
+# generated header and depends on this target.
+add_custom_target(footie_build_id
+    COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DOUT=${CMAKE_BINARY_DIR}/generated/footie_build_id.h
+        -P ${CMAKE_SOURCE_DIR}/tools/gen-build-id.cmake
+    BYPRODUCTS ${CMAKE_BINARY_DIR}/generated/footie_build_id.h
+    COMMENT "Refreshing the build id")
 option(FOOTIE_PORTABLE "Ship content beside the binary rather than baking in source-tree paths" OFF)
 option(FOOTIE_WERROR       "Treat warnings as errors" OFF)
 option(FOOTIE_STRICT_WARNINGS "Enable -Wconversion/-Wold-style-cast (noisy; opt-in)" OFF)
