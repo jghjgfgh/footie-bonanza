@@ -230,6 +230,8 @@ bool Bindings::load(const std::string& path, float& masterVolume, bool& audioEna
         resetToDefaults();
         masterVolume = keepVolume;
         audioEnabled = keepAudio;
+        loadedFileVersion = fileVersion;
+        save(path, masterVolume, audioEnabled);
     }
     return true;
 }
@@ -280,6 +282,18 @@ std::uint32_t applyPadGrammar(std::uint32_t held, bool lobModifier, bool turbo, 
         held |= bit(Button::Dodge);
     }
     return held;
+}
+
+std::uint32_t heldFromPadButtons(std::uint32_t buttonsDown, const Bindings& bindings,
+                                 bool lobModifier, bool turbo, Vec2 flick) {
+    std::uint32_t held = 0;
+    for (int i = 0; i < kButtonCount; ++i) {
+        const int button = bindings.pads[static_cast<std::size_t>(i)];
+        if (button >= 0 && button < 32 && (buttonsDown & (1u << button)) != 0u) {
+            held |= 1u << i;
+        }
+    }
+    return applyPadGrammar(held, lobModifier, turbo, flick);
 }
 
 void InputDevices::pollFrame() {
@@ -629,33 +643,32 @@ InputFrame InputDevices::readDevice(int deviceId) const {
                    -GetGamepadAxisMovement(deviceId, GAMEPAD_AXIS_LEFT_Y)};
     frame.move = processStick(raw);
 
-    for (int i = 0; i < kButtonCount; ++i) {
-        const int button = bindings_.pads[static_cast<std::size_t>(i)];
-        if (button >= 0 && IsGamepadButtonDown(deviceId, button)) frame.held |= 1u << i;
+    // Everything a pad holds is decided in heldFromPadButtons, which is pure
+    // and tested; what remains here is sensor reading only. Keep it that way:
+    // the last action injected directly at this layer — a lob shot on the RT
+    // axis, left over from the layout where RT was the shot rather than the
+    // turbo — sat invisible to both the tests and the input-debug line, and
+    // took a week of player logs to corner.
+    std::uint32_t buttonsDown = 0;
+    for (int button = GAMEPAD_BUTTON_LEFT_FACE_UP; button <= GAMEPAD_BUTTON_RIGHT_THUMB;
+         ++button) {
+        if (IsGamepadButtonDown(deviceId, button)) buttonsDown |= 1u << button;
     }
 
-    // The same grammar the GameCube pad gets, with LT and RT for L and R and
-    // the right stick for the C stick. The triggers are read as axes at the
-    // same 0.35 of travel the GameCube trigger uses: the axis rests at -1 and
-    // reaches +1, and the windowing layer's own synthesized trigger "button"
-    // fires past half travel — too deep a pull for a modifier held while
-    // passing, and a different feel from the pad the grammar came from. The
-    // button is kept as a fallback for mappings without trigger axes.
-    frame.held = applyPadGrammar(
-        frame.held,
+    // LT and RT stand in for the GameCube's L and R, the right stick for the C
+    // stick. The triggers are read as axes at the same 0.35 of travel the
+    // GameCube trigger uses: the axis rests at -1 and reaches +1, and the
+    // windowing layer's own synthesized trigger "button" fires past half
+    // travel — too deep a pull for a modifier held while passing. The button
+    // is kept as a fallback for mappings without trigger axes.
+    frame.held = heldFromPadButtons(
+        buttonsDown, bindings_,
         triggerTravel(deviceId, GAMEPAD_AXIS_LEFT_TRIGGER) > 0.35f ||
             IsGamepadButtonDown(deviceId, GAMEPAD_BUTTON_LEFT_TRIGGER_2),
         triggerTravel(deviceId, GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.35f ||
             IsGamepadButtonDown(deviceId, GAMEPAD_BUTTON_RIGHT_TRIGGER_2),
         Vec2{GetGamepadAxisMovement(deviceId, GAMEPAD_AXIS_RIGHT_X),
              -GetGamepadAxisMovement(deviceId, GAMEPAD_AXIS_RIGHT_Y)});
-
-    // Pads that report the right trigger only as an axis still need to reach the
-    // lofted shot. Sprint is RB, deliberately not the trigger, so the two cannot
-    // fire together.
-    if (GetGamepadAxisMovement(deviceId, GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.5f) {
-        frame.held |= bit(Button::LobShot);
-    }
     return frame;
 }
 

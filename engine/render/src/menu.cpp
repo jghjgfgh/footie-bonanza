@@ -5,6 +5,7 @@
 
 #include <raylib.h>
 
+#include "footie/core/log.h"
 #include "footie/sim/input.h"
 
 namespace fb {
@@ -243,14 +244,29 @@ MenuAction PauseMenu::update(InputDevices& devices, float& masterVolume, bool& a
     }
     prevGc_ = gcNow;
 
-    // Rebinding swallows everything: while waiting for a key, that key is the
-    // answer, including Escape — which is why cancelling is its own row rather
-    // than a keypress.
+    // Rebinding swallows everything while it waits — but Escape cancels rather
+    // than binds. Escape used to be capturable, on the argument that any key
+    // should be bindable; what that bought was a capture nobody could back out
+    // of, in a menu where confirm on a row arms one silently. A player who
+    // presses confirm meaning "select", then a button meaning "does this
+    // button work?", has rebound an action without knowing. Every capture is
+    // announced in the log, so if it ever happens by accident the moment is on
+    // the record — the same logging that acquitted this menu when a phantom
+    // lob shot was being blamed on it.
     if (capturing_ >= 0) {
+        const auto announce = [&](const char* device, const std::string& value) {
+            logInfo("input: '{}' {} rebound to {} in the menu",
+                    actionName(static_cast<Button>(1u << capturing_)), device, value);
+        };
+        if (IsKeyPressed(KEY_ESCAPE)) {
+            capturing_ = -1;
+            return MenuAction::None;
+        }
         if (capturingGc_) {
             if (gcPressed != GcButton::None) {
                 bindings.gcPads[static_cast<std::size_t>(capturing_)] =
                     static_cast<int>(gcPressed);
+                announce("GC", gcButtonName(static_cast<int>(gcPressed)));
                 capturing_ = -1;
             }
             return MenuAction::None;
@@ -259,15 +275,18 @@ MenuAction PauseMenu::update(InputDevices& devices, float& masterVolume, bool& a
             const int button = capturedPadButton();
             if (button >= 0) {
                 bindings.pads[static_cast<std::size_t>(capturing_)] = button;
+                announce("pad", padButtonName(button));
                 capturing_ = -1;
             }
         } else {
             const int key = capturedKey();
-            if (key != 0) {
+            if (key != 0 && key != KEY_ESCAPE) {
                 if (capturingMove_) {
                     bindings.moveKeys[static_cast<std::size_t>(capturing_)] = key;
+                    logInfo("input: a movement key was rebound in the menu");
                 } else {
                     bindings.keys[static_cast<std::size_t>(capturing_)] = key;
+                    announce("key", keyName(key));
                 }
                 capturing_ = -1;
             }

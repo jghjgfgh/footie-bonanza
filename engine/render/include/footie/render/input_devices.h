@@ -153,6 +153,14 @@ float triggerTravelFrom(float axis, float rest);
 // and RT standing in for L and R and the right stick for the C stick.
 std::uint32_t applyPadGrammar(std::uint32_t held, bool lobModifier, bool turbo, Vec2 flick);
 
+// The whole of a regular pad's button reading: the binding table applied to a
+// bitmask of down buttons (indexed by the windowing layer's button ids), then
+// the grammar. Pure so a test can hold the sim's side of the contract — an
+// action the sim receives that this function cannot produce is a routing bug,
+// not a binding.
+std::uint32_t heldFromPadButtons(std::uint32_t buttonsDown, const Bindings& bindings,
+                                 bool lobModifier, bool turbo, Vec2 flick);
+
 // One GameCube button, as a predicate — shared by the composer and the rebind
 // screen, which needs to watch for presses on a device raylib cannot see.
 bool gcButtonDown(const GcPadState& pad, GcButton button);

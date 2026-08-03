@@ -9,6 +9,8 @@
 // decode gets, and for the same reason: this is the part that would be wrong
 // quietly.
 
+#include <bit>
+
 #include <doctest/doctest.h>
 
 #include "footie/render/input_devices.h"
@@ -158,4 +160,43 @@ TEST_CASE("trigger travel is measured from where the trigger rests") {
 
     // A "trigger" whose whole range is a sliver is no trigger at all.
     CHECK(triggerTravelFrom(0.99f, 0.98f) == doctest::Approx(0.0f));
+}
+
+// The full pad path in one pure function: binding table, then grammar. These
+// assert with == rather than a bit check on purpose — the regression they
+// guard against was an extra action injected alongside the right one. RT held
+// read as [sprint, lob-shot] for a week because a leftover from the old
+// RT-shoots layout added the lob shot after the grammar, where no test looked.
+TEST_CASE("RT alone sprints, and does nothing else") {
+    const fb::Bindings defaults;
+    // 12 is the windowing layer's synthesized right-trigger button, down
+    // whenever the axis is pulled deep — the exact state from the player log.
+    const std::uint32_t held =
+        fb::heldFromPadButtons(1u << 12, defaults, false, true, fb::Vec2{});
+    CHECK(held == fb::bit(fb::Button::Sprint));
+}
+
+TEST_CASE("the pad table routes the shared letters, exactly") {
+    const fb::Bindings defaults;
+
+    // A (button 7): the pass and the switch, context decided by the sim.
+    CHECK(fb::heldFromPadButtons(1u << 7, defaults, false, false, fb::Vec2{}) ==
+          (fb::bit(fb::Button::Pass) | fb::bit(fb::Button::Switch)));
+
+    // LT + B (button 6): the shot becomes the lob shot; the slide, an off-ball
+    // meaning on the same letter, is left for the sim to keep or drop.
+    CHECK(fb::heldFromPadButtons(1u << 6, defaults, true, false, fb::Vec2{}) ==
+          (fb::bit(fb::Button::LobShot) | fb::bit(fb::Button::Slide)));
+
+    // Nothing down, no modifiers: nothing held.
+    CHECK(fb::heldFromPadButtons(0, defaults, false, false, fb::Vec2{}) == 0u);
+}
+
+TEST_CASE("a rebound action follows its new button through the pad path") {
+    fb::Bindings bindings;
+    const auto useItem = static_cast<std::size_t>(std::countr_zero(
+        static_cast<std::uint32_t>(fb::bit(fb::Button::UseItem))));
+    bindings.pads[useItem] = 3;   // wherever the player put it
+    CHECK(fb::heldFromPadButtons(1u << 3, bindings, false, false, fb::Vec2{}) ==
+          fb::bit(fb::Button::UseItem));
 }
