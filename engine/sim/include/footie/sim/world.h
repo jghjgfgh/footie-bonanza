@@ -39,7 +39,9 @@ enum class AutoSwitchMode : std::uint8_t {
 
 // Per-human-slot state the switching system owns.
 struct HumanSlotState {
-    AutoSwitchMode mode = AutoSwitchMode::OnPass;
+    // Full by default, per playtest: with only passes followed, losing the ball
+    // left you steering a spectator. F4 cycles it live for anyone who disagrees.
+    AutoSwitchMode mode = AutoSwitchMode::Full;
 
     // Where to hand control back if the pass this slot followed gets cut out.
     // Snapshotted, because a rollback that forgot it would leave the player

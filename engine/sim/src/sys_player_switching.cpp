@@ -236,6 +236,44 @@ void sysPlayerSwitching(World& w) {
             continue;
         }
 
+        // Full auto-switch: control follows possession itself, not only passes.
+        // Your team winning the ball hands you the winner; losing it moves you
+        // to the teammate nearest the new carrier — the defender best placed to
+        // chase, and the same choice the manual switch would offer first. The
+        // current character is never the answer (nearestSwitchable skips it),
+        // which is what makes a tackled carrier feel right: control leaves the
+        // body on the floor and joins the player who can still do something.
+        if (const auto* change = std::get_if<OnPossessionChange>(&envelope.payload)) {
+            const entt::entity carrier = World::fromId(change->newCarrier);
+            if (!w.registry.valid(carrier)) continue;   // popped loose: nobody to follow
+            const auto* carrierTeam = w.registry.try_get<CTeam>(carrier);
+            if (!carrierTeam) continue;
+
+            for (int slot = 0; slot < kMaxHumanSlots; ++slot) {
+                HumanSlotState& slotState = w.humanSlots[static_cast<std::size_t>(slot)];
+                if (slotState.mode != AutoSwitchMode::Full) continue;
+
+                const entt::entity current = controlledBy(w, slot);
+                if (!w.registry.valid(current) || current == carrier) continue;
+                const auto* team = w.registry.try_get<CTeam>(current);
+                if (!team) continue;
+
+                if (team->team == carrierTeam->team) {
+                    if (isSwitchable(w, carrier) && !isClaimedByAnother(w, carrier, slot)) {
+                        slotState.returnTo = kNoEntity;
+                        giveControl(w, slot, carrier);
+                    }
+                } else {
+                    const entt::entity defender = nearestSwitchable(w, slot, carrier);
+                    if (defender != entt::null) {
+                        slotState.returnTo = kNoEntity;
+                        giveControl(w, slot, defender);
+                    }
+                }
+            }
+            continue;
+        }
+
         if (const auto* intercepted = std::get_if<OnPassIntercepted>(&envelope.payload)) {
             // The pass was cut out, so the receiver this slot followed will
             // never get the ball. Hand control back rather than stranding the

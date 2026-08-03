@@ -96,6 +96,19 @@ int main(int argc, char** argv) {
         sim.tick();
         sim.world().bus.clearFrameEvents();
     }
+    // Two items in the human's pocket, so the match shots show the HUD row the
+    // debug overlay used to monopolise — the "+1" tail included.
+    {
+        fb::World& w = sim.world();
+        if (w.itemTable.count > 0) {
+            for (auto [entity, human, holder] :
+                 w.registry.view<fb::CHumanControlled, fb::CItemHolder>().each()) {
+                if (human.slot != 0) continue;
+                holder.add(w.itemTable.ids[0]);
+                holder.add(w.itemTable.ids[w.itemTable.count > 1 ? 1 : 0]);
+            }
+        }
+    }
 
     fb::RenderStats stats;
     stats.alpha = 0.5f;

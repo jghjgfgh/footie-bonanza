@@ -711,6 +711,42 @@ void Renderer::drawMatchHud(const World& world) {
                Vector2{(width - clockSize.x) * 0.5f, scoreSize.y - size * 0.06f}, size * 0.6f,
                Color{170, 200, 230, 255});
 
+    // The pocket, on the HUD proper. The only readout used to be a line in the
+    // F3 debug overlay, which made the whole item system look absent in normal
+    // play — pickups spawned, the AI used them, and the screen never said so.
+    // One row per human, stacked up from the bottom-left corner.
+    {
+        const float rowSize = size * 0.5f;
+        const float margin = size * 0.35f;
+        for (auto [entity, human, holder, team] :
+             world.registry.view<CHumanControlled, CItemHolder, CTeam>().each()) {
+            if (human.aiDriven || holder.count == 0) continue;
+            if (human.slot < 0 || human.slot >= kMaxHumanSlots) continue;
+
+            std::string label{world.contentName(holder.activeItem())};
+            if (const auto slash = label.rfind('/'); slash != std::string::npos) {
+                label.erase(0, slash + 1);
+            }
+            if (holder.count > 1) label += TextFormat("  +%d", holder.count - 1);
+
+            const Vector2 extent = type_.measure(TypeFace::Display, label.c_str(), rowSize);
+            const float rowHeight = extent.y + rowSize * 0.35f;
+            const float y = static_cast<float>(GetScreenHeight()) - margin -
+                            (rowHeight + 6.0f) * static_cast<float>(human.slot + 1);
+            const float plateWidth = extent.x + rowSize * 1.2f;
+
+            DrawRectangle(static_cast<int>(margin), static_cast<int>(y),
+                          static_cast<int>(plateWidth), static_cast<int>(rowHeight),
+                          Color{10, 12, 16, 210});
+            DrawRectangle(static_cast<int>(margin), static_cast<int>(y),
+                          static_cast<int>(rowSize * 0.16f), static_cast<int>(rowHeight),
+                          teamColor(team.team));
+            type_.draw(TypeFace::Display, label.c_str(),
+                       Vector2{margin + rowSize * 0.55f, y + rowSize * 0.18f}, rowSize,
+                       RAYWHITE);
+        }
+    }
+
     // Anything that is not live play gets said out loud, since the player is
     // otherwise left wondering why their input does nothing.
     const char* banner = nullptr;

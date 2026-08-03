@@ -361,3 +361,74 @@ TEST_CASE("the keeper's distribution hands control to the receiver") {
 
     CHECK(World::toId(pitch.controlled()) == World::toId(receiver));
 }
+
+namespace {
+
+// A turnover in miniature: your player, one teammate, one opponent, and a ball
+// parked out of everyone's reach so only the synthetic events move control.
+struct TurnoverPitch {
+    Simulation sim{0x70C4ULL};
+    entt::entity mine = entt::null;   // slot 0's player, team 0
+    entt::entity mate = entt::null;   // team 0, uncontrolled
+    entt::entity thief = entt::null;  // team 1
+
+    TurnoverPitch() {
+        World& w = sim.world();
+        w.initPhysics();
+        mine = spawnCharacter(w, 0, Vec3{0.0f, 0.0f, 0.0f}, 0, Role::Mid);
+        mate = spawnCharacter(w, kNoHumanSlot, Vec3{4.0f, 0.0f, 0.0f}, 0, Role::Mid);
+        thief = spawnCharacter(w, kNoHumanSlot, Vec3{6.0f, 0.0f, 0.0f}, 1, Role::Mid);
+        spawnBall(sim.world(), Vec3{w.arena.halfExtents.x - 2.0f, w.tuning.ball.radius,
+                                    w.arena.halfExtents.z - 2.0f});
+    }
+
+    World& world() { return sim.world(); }
+
+    void possessionEvent(entt::entity newCarrier) {
+        world().bus.setCurrentTick(world().tick);
+        world().bus.emit(OnPossessionChange{World::toId(newCarrier), kNoEntity,
+                                            PossessionReason::Steal});
+        world().bus.dispatchSim();
+        sysPlayerSwitching(world());
+        world().bus.clearFrameEvents();
+    }
+
+    entt::entity controlled() {
+        for (auto [entity, human] : world().registry.view<CHumanControlled>().each()) {
+            if (human.slot == 0) return entity;
+        }
+        return entt::null;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("full auto-switch is the default, and a turnover moves you onto the chase") {
+    // No mode is set anywhere in this test: the default has to be Full, per
+    // playtest — with only passes followed, losing the ball left you steering
+    // a spectator. The stolen-from carrier is deliberately not the answer;
+    // control joins the teammate nearest the thief.
+    TurnoverPitch pitch;
+    REQUIRE(World::toId(pitch.controlled()) == World::toId(pitch.mine));
+
+    pitch.possessionEvent(pitch.thief);
+    CHECK(World::toId(pitch.controlled()) == World::toId(pitch.mate));
+}
+
+TEST_CASE("full auto-switch hands you the teammate who wins the ball") {
+    TurnoverPitch pitch;
+    pitch.possessionEvent(pitch.mate);
+    CHECK(World::toId(pitch.controlled()) == World::toId(pitch.mate));
+}
+
+TEST_CASE("on-pass mode ignores turnovers") {
+    // The other half of the default change: anyone who cycles back to OnPass
+    // (F4) keeps the old behaviour exactly — possession changes move nothing.
+    TurnoverPitch pitch;
+    pitch.world().humanSlots[0].mode = AutoSwitchMode::OnPass;
+
+    pitch.possessionEvent(pitch.thief);
+    CHECK(World::toId(pitch.controlled()) == World::toId(pitch.mine));
+    pitch.possessionEvent(pitch.mate);
+    CHECK(World::toId(pitch.controlled()) == World::toId(pitch.mine));
+}
