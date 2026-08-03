@@ -433,6 +433,15 @@ struct CModOwned {
 // snapshotted every tick under rollback, so it has to be memcpy and nothing
 // else. How many of the slots a match actually allows is tuning
 // (rules.max_held_items); the array is merely the ceiling.
+// A mod-placed visual marker: a location made visible, nothing more. The banana
+// trap that asked for this keeps its logic in mod state; the marker is how the
+// pitch admits the trap exists. ("Even just yellow pyramids would be fine.")
+struct CModMarker {
+    std::uint32_t color = 0xFFD73Cu;   // packed 0xRRGGBB
+    float radius = 0.35f;
+    TickCount remaining = 0;           // 0 = until the mod despawns it
+};
+
 // A pickup lying on the pitch, waiting to be run into.
 struct CItemPickup {
     ContentId item = kNoContent;
@@ -466,6 +475,10 @@ struct CStatusEffects {
         float speedScale = 1.0f;
         float saveChanceScale = 1.0f;
         bool preventsAction = false;
+        // Aura colour (packed 0xRRGGBB, 0 = no aura), declared by the mod at
+        // apply time. The engine draws the same ring-and-drift for every
+        // status; what colour it is stays content's decision.
+        std::uint32_t color = 0;
     };
 
     std::array<Slot, kMaxStatuses> slots{};
@@ -501,6 +514,7 @@ FOOTIE_ASSERT_COMPONENT(CLifetime);
 FOOTIE_ASSERT_COMPONENT(CModOwned);
 FOOTIE_ASSERT_COMPONENT(CCharacterId);
 FOOTIE_ASSERT_COMPONENT(CItemPickup);
+FOOTIE_ASSERT_COMPONENT(CModMarker);
 FOOTIE_ASSERT_COMPONENT(CModProjectile);
 FOOTIE_ASSERT_COMPONENT(CStatusEffects);
 FOOTIE_ASSERT_COMPONENT(CCharController);

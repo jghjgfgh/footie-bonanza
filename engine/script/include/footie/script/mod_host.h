@@ -105,6 +105,8 @@ public:
         float volume = 1.0f;
         float pitch = 1.0f;
         bool isAudio = true;
+        Vec3 pos{};
+        bool hasPos = false;
     };
     const std::vector<FxCommand>& drainCommands();
 

@@ -198,6 +198,38 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         slot.speedScale = options.get_or("speed_scale", 1.0f);
         slot.saveChanceScale = options.get_or("save_chance_scale", 1.0f);
         slot.preventsAction = options.get_or("prevents_action", false);
+        if (sol::optional<sol::table> color = options["color"]) {
+            const auto channel = [&](const char* key) {
+                return static_cast<std::uint32_t>(
+                    std::clamp(color->get_or(key, 0.0), 0.0, 255.0));
+            };
+            slot.color = (channel("r") << 16) | (channel("g") << 8) | channel("b");
+        }
+
+        // A status that stops a player acting also takes the ball off them.
+        // Without this, freezing the carrier handed the frozen team a perfect
+        // shield: the ball sat locked in unmovable hands, and the orb was a
+        // gift to its victim. The pop mirrors a tackle's loose ball.
+        if (slot.preventsAction && w->registry.valid(w->ball)) {
+            auto* ball = w->registry.try_get<CBall>(w->ball);
+            const auto* ballTransform = w->registry.try_get<CTransform>(w->ball);
+            if (ball && ballTransform && ball->mode == BallMode::Carried &&
+                ball->carrier == World::toId(entity)) {
+                const EntityId previous = ball->carrier;
+                ball->carrier = kNoEntity;
+                ball->intendedReceiver = kNoEntity;
+                ball->trajTick = 0;
+                ball->mode = BallMode::Free;
+                ball->captureCooldown = w->tuning.ball.possessionCooldownTicks * 2;
+                if (w->physics && ball->body != kNoBody) {
+                    w->physics->setBallSimulated(ball->body, true);
+                    w->physics->teleportBody(
+                        ball->body, ballTransform->pos,
+                        Vec3{0.0f, w->tuning.combat.looseBallPopLift, 0.0f});
+                }
+                w->bus.emit(OnPossessionChange{kNoEntity, previous, PossessionReason::Loose});
+            }
+        }
 
         // Refreshing an existing status rather than stacking a second copy: four
         // slots is not many, and two boots should not make you twice as fast.
@@ -351,6 +383,35 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
 
         self->ledger.entities.push_back(World::toId(entity));
         w->bus.emit(OnItemSpawn{World::toId(entity), id});
+        return sol::make_object(lua, World::toId(entity));
+    });
+
+    spawn.set_function("marker", [worldOf, self, L](sol::table spec) -> sol::object {
+        sol::state_view lua(L);
+        World* w = worldOf();
+        if (!w) return sol::lua_nil;
+
+        const entt::entity entity = w->registry.create();
+        w->registry.emplace<CTransform>(
+            entity, CTransform{clampToArena(*w, readVec3(spec["pos"])), Quat{}});
+        w->registry.emplace<CRenderable>(entity, CRenderable{RenderKind::Marker});
+
+        CModMarker marker;
+        if (sol::optional<sol::table> color = spec["color"]) {
+            const auto channel = [&](const char* key) {
+                return static_cast<std::uint32_t>(
+                    std::clamp(color->get_or(key, 0.0), 0.0, 255.0));
+            };
+            marker.color = (channel("r") << 16) | (channel("g") << 8) | channel("b");
+        }
+        marker.radius = spec.get_or("radius", 0.35f);
+        marker.remaining =
+            static_cast<TickCount>(std::max(0.0, spec.get_or("lifetime_ticks", 0.0)));
+        w->registry.emplace<CModMarker>(entity, marker);
+        w->registry.emplace<CModOwned>(entity,
+                                       CModOwned{ModHost::internContent(self->manifest.id)});
+
+        self->ledger.entities.push_back(World::toId(entity));
         return sol::make_object(lua, World::toId(entity));
     });
 
@@ -617,8 +678,20 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         command.tick = w ? w->tick : 0;
         command.isAudio = isAudio;
         if (options) {
-            command.volume = options->get_or("volume", 1.0f);
-            command.pitch = options->get_or("pitch", 1.0f);
+            // The mods' idiom is fx.play(name, pos) — a bare position table.
+            // Detect that shape, and accept pos as a field too.
+            sol::optional<double> bareX = (*options)["x"];
+            if (bareX) {
+                command.pos = readVec3(*options);
+                command.hasPos = true;
+            } else {
+                command.volume = options->get_or("volume", 1.0f);
+                command.pitch = options->get_or("pitch", 1.0f);
+                if (sol::optional<sol::table> pos = (*options)["pos"]) {
+                    command.pos = readVec3(*pos);
+                    command.hasPos = true;
+                }
+            }
         }
         context.commands->push_back(std::move(command));
     };

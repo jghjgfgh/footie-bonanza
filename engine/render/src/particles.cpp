@@ -88,6 +88,33 @@ void ParticleSystem::burst(ParticleKind kind, Vec3 at, int count, const JuiceTun
     }
 }
 
+void ParticleSystem::burstColored(Vec3 at, int count, std::uint8_t r, std::uint8_t g,
+                                  std::uint8_t b, const JuiceTuning& tuning, Vec3 direction) {
+    if (count <= 0) return;
+    const auto capacity = static_cast<std::size_t>(std::max(1, tuning.maxParticles));
+    particles_.reserve(capacity);
+
+    for (int i = 0; i < count; ++i) {
+        Particle particle;
+        particle.position = at;
+        particle.velocity = scatter(rng_, direction, 1.1f, rng_.rangeFloat(1.4f, 4.5f));
+        particle.maxLife = tuning.sparkLifeSeconds * rng_.rangeFloat(0.6f, 1.2f);
+        particle.size = rng_.rangeFloat(0.05f, 0.12f);
+        const float shade = rng_.rangeFloat(0.75f, 1.0f);
+        particle.r = static_cast<std::uint8_t>(static_cast<float>(r) * shade);
+        particle.g = static_cast<std::uint8_t>(static_cast<float>(g) * shade);
+        particle.b = static_cast<std::uint8_t>(static_cast<float>(b) * shade);
+        particle.life = particle.maxLife;
+
+        if (particles_.size() < capacity) {
+            particles_.push_back(particle);
+        } else {
+            particles_[next_] = particle;
+            next_ = (next_ + 1) % capacity;
+        }
+    }
+}
+
 void ParticleSystem::update(float realDt, const JuiceTuning& tuning) {
     // Real seconds, not ticks: particles are presentation, so they keep moving
     // through hitstop and slow down with slow motion exactly as the frame does.

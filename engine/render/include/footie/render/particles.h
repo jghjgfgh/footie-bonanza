@@ -35,6 +35,12 @@ public:
     void burst(ParticleKind kind, Vec3 at, int count, const JuiceTuning& tuning,
                Vec3 direction = Vec3{0.0f, 1.0f, 0.0f});
 
+    // Mod-declared effects: the same spark physics in whatever colour the
+    // content asked for, with a little per-particle variance so a burst reads
+    // as material rather than as a solid-colour glitch.
+    void burstColored(Vec3 at, int count, std::uint8_t r, std::uint8_t g, std::uint8_t b,
+                      const JuiceTuning& tuning, Vec3 direction = Vec3{0.0f, 1.0f, 0.0f});
+
     void update(float realDt, const JuiceTuning& tuning);
     void draw() const;
     void clear() { particles_.clear(); }

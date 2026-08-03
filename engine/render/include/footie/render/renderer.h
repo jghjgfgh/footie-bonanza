@@ -121,6 +121,11 @@ public:
     // rather than owned: what is paused is the application's business.
     void setPauseMenu(const PauseMenu* menu) { menu_ = menu; }
 
+    // A mod's fx.play made visible: the effect name picks a colour and a size,
+    // the burst happens at the position the mod gave. Placeholder-grade on
+    // purpose — the point is that using an item visibly does something.
+    void modFxBurst(const std::string& path, Vec3 at, const JuiceTuning& juice);
+
     // The controls panel prints what the keys currently are, so it needs to see
     // them. Non-owning; the device layer outlives the renderer's frame.
     void setBindings(const Bindings* bindings) { bindings_ = bindings; }

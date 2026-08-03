@@ -134,6 +134,18 @@ void sysItemsHazards(World& w) {
         w.bus.emit(OnItemUse{World::toId(entity), used});
     }
 
+    // --- markers ----------------------------------------------------------------
+    // A lifetime of 0 means "until the mod despawns it"; anything else counts
+    // down here so an orphaned marker cannot outlive the thing it marked.
+    {
+        std::vector<entt::entity> expired;
+        for (auto [entity, marker] : w.registry.view<CModMarker>().each()) {
+            if (marker.remaining == 0) continue;
+            if (--marker.remaining == 0) expired.push_back(entity);
+        }
+        for (const entt::entity entity : expired) w.registry.destroy(entity);
+    }
+
     // --- projectiles ------------------------------------------------------------
     std::vector<entt::entity> expired;
     for (auto [entity, projectile, transform] :

@@ -26,6 +26,7 @@ enum class RenderKind : std::uint8_t {
     Character,
     ItemPickup,
     Hazard,
+    Marker,    // a mod-placed location made visible: traps, ping spots
 };
 
 // Per-entity presentation hints. These are things the renderer must know but
@@ -52,6 +53,10 @@ struct EntitySnapshot {
     // would drift the moment rollback re-simulates a tick.
     std::uint8_t charStateTicks = 0;
     std::uint8_t flags = 0;
+    // Packed 0xRRGGBB, 0 = none. For characters: the colour of an active status
+    // aura, declared by the content that applied the status. For markers: the
+    // marker's own colour. One field for both keeps the row flat.
+    std::uint32_t auraColor = 0;
 
     bool has(SnapshotFlag flag) const {
         return (flags & static_cast<std::uint8_t>(flag)) != 0;

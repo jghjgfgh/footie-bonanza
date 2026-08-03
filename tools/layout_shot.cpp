@@ -104,6 +104,31 @@ int main(int argc, char** argv) {
             w.teamItems[0].add(w.itemTable.ids[0]);
             w.teamItems[0].add(w.itemTable.ids[w.itemTable.count > 1 ? 1 : 0]);
         }
+
+        // A status aura on one player and a trap marker on the pitch, so the
+        // item-presentation layer is in the pictures too.
+        for (auto [entity, team, statuses] :
+             w.registry.view<fb::CTeam, fb::CStatusEffects>().each()) {
+            if (team.team != 0) continue;
+            statuses.slots[0].id = fb::ModHost::internContent("base-items/boosted");
+            statuses.slots[0].remaining = 100000;
+            statuses.slots[0].color = 0xFFD75Au;
+            break;
+        }
+        const entt::entity marker = w.registry.create();
+        w.registry.emplace<fb::CTransform>(marker,
+                                           fb::CTransform{fb::Vec3{2.0f, 0.0f, 3.0f}, fb::Quat{}});
+        w.registry.emplace<fb::CRenderable>(marker,
+                                            fb::CRenderable{fb::RenderKind::Marker});
+        w.registry.emplace<fb::CModMarker>(marker, fb::CModMarker{});
+
+        // The renderer draws from the snapshot, which is pushed at the end of a
+        // tick — staging after the last tick would leave all of this invisible,
+        // which is exactly the mistake this tool exists to catch in others.
+        for (int i = 0; i < 5; ++i) {
+            sim.tick();
+            sim.world().bus.clearFrameEvents();
+        }
     }
 
     fb::RenderStats stats;

@@ -147,6 +147,17 @@ void sysSnapshot(World& w) {
             e.charStateTicks = static_cast<std::uint8_t>(std::min<TickCount>(state->ticksInState, 255));
         }
         if (w.registry.all_of<CCaptain>(entity)) e.set(SnapshotFlag::Captain);
+        if (const auto* statuses = w.registry.try_get<CStatusEffects>(entity)) {
+            for (const auto& slot : statuses->slots) {
+                if (slot.id != kNoContent && slot.remaining > 0 && slot.color != 0) {
+                    e.auraColor = slot.color;
+                    break;
+                }
+            }
+        }
+        if (const auto* marker = w.registry.try_get<CModMarker>(entity)) {
+            e.auraColor = marker->color;
+        }
         out.entities.push_back(e);
     }
 

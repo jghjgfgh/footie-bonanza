@@ -398,6 +398,30 @@ void Renderer::drawEntities(const World& world, float alpha) {
                                toRay(e.pos + forward * 1.2f + Vec3{0.0f, 0.05f, 0.0f}), YELLOW);
                 }
 
+                // An active status wears its colour: a pulsing ring underfoot and
+                // a drift of particles. The engine draws the same aura for every
+                // status — which one it is stays the content's business, told
+                // through the colour it declared when it applied the status.
+                if (e.auraColor != 0) {
+                    const Color aura{static_cast<unsigned char>(e.auraColor >> 16),
+                                     static_cast<unsigned char>(e.auraColor >> 8),
+                                     static_cast<unsigned char>(e.auraColor), 230};
+                    const float time = static_cast<float>(GetTime());
+                    const float pulse = 0.55f + 0.10f * std::sin(time * 6.0f);
+                    DrawCircle3D(toRay(Vec3{e.pos.x, 0.06f, e.pos.z}), pulse,
+                                 Vector3{1.0f, 0.0f, 0.0f}, 90.0f, aura);
+                    DrawCircle3D(toRay(Vec3{e.pos.x, 0.10f, e.pos.z}), pulse * 0.65f,
+                                 Vector3{1.0f, 0.0f, 0.0f}, 90.0f,
+                                 Color{aura.r, aura.g, aura.b, 150});
+                    // A trickle, not a burst: phase-offset per entity so a crowd
+                    // of statuses does not strobe in unison.
+                    if (std::fmod(time * 4.0f + static_cast<float>(e.id % 16u) * 0.37f, 1.0f) <
+                        0.06f) {
+                        particles_.burstColored(e.pos + Vec3{0.0f, 1.1f, 0.0f}, 2, aura.r,
+                                                aura.g, aura.b, world.tuning.juice);
+                    }
+                }
+
 
                 // Captains: who they are decides who can Super Strike and who
                 // gets the Perfect Pass bonus, so it has to be readable at a
@@ -460,6 +484,24 @@ void Renderer::drawEntities(const World& world, float alpha) {
                 DrawCircle3D(toRay(Vec3{e.pos.x, 0.04f, e.pos.z}), 0.55f,
                              Vector3{1.0f, 0.0f, 0.0f}, 90.0f,
                              Color{255, 255, 255, 120});
+                break;
+            }
+
+            case RenderKind::Marker: {
+                // The literal yellow pyramid the playtest asked for, slowly
+                // turning, in whatever colour the mod declared.
+                const Color color{static_cast<unsigned char>(e.auraColor >> 16),
+                                  static_cast<unsigned char>(e.auraColor >> 8),
+                                  static_cast<unsigned char>(e.auraColor), 235};
+                const float time = static_cast<float>(GetTime());
+                rlPushMatrix();
+                rlTranslatef(e.pos.x, 0.02f, e.pos.z);
+                rlRotatef(time * 60.0f, 0.0f, 1.0f, 0.0f);
+                DrawCylinder(Vector3{0, 0, 0}, 0.0f, 0.3f, 0.55f, 4, color);
+                rlPopMatrix();
+                DrawCircle3D(toRay(Vec3{e.pos.x, 0.04f, e.pos.z}), 0.5f,
+                             Vector3{1.0f, 0.0f, 0.0f}, 90.0f,
+                             Color{color.r, color.g, color.b, 140});
                 break;
             }
 
@@ -668,6 +710,30 @@ void Renderer::drawSuperMeter(const World& world) {
         centred("METER MISSED   -   the keeper takes it", y, fontSize,
                 Color{230, 90, 80, 255});
     }
+}
+
+void Renderer::modFxBurst(const std::string& path, Vec3 at, const JuiceTuning& juice) {
+    struct NamedFx {
+        const char* needle;
+        std::uint8_t r, g, b;
+        int count;
+    };
+    static constexpr NamedFx kTable[] = {
+        {"explosion", 255, 150, 60, 26},
+        {"freeze", 130, 205, 255, 20},
+        {"boost", 255, 215, 90, 14},
+        {"trap", 255, 215, 60, 12},
+    };
+    for (const NamedFx& fx : kTable) {
+        if (path.find(fx.needle) != std::string::npos) {
+            particles_.burstColored(at + Vec3{0.0f, 0.4f, 0.0f}, fx.count, fx.r, fx.g, fx.b,
+                                    juice);
+            return;
+        }
+    }
+    // An effect nobody mapped still shows as *something*: white, small, and a
+    // reminder in the pipeline that a name needs a look.
+    particles_.burstColored(at + Vec3{0.0f, 0.4f, 0.0f}, 10, 230, 230, 230, juice);
 }
 
 void Renderer::drawMatchHud(const World& world) {

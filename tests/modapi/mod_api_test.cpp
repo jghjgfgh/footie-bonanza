@@ -1300,3 +1300,113 @@ TEST_CASE("registered items survive the setup screen's match start") {
     CHECK(w.pendingItemAwards[0] == 0);
     host.unloadAll();
 }
+
+TEST_CASE("the stasis orb freezes the carrier and the ball pops loose") {
+    // The playtest report: "it hit an opponent, but they were still holding the
+    // ball as they were frozen". A prevents_action status on the carrier now
+    // takes the ball with it — the engine's rule, mirrored from a tackle's
+    // loose pop, so no mod can accidentally build a perfect keep-away shield.
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!fs::is_directory(repoMods)) return;
+
+    Simulation sim{0x02BULL};
+    ModHost host;
+    host.attach(sim.world());
+    ModHostOptions options;
+    options.modsDirectory = repoMods.string();
+    REQUIRE(host.loadAll(options) >= 1);
+
+    World& w = sim.world();
+    w.initPhysics();
+    const entt::entity thrower =
+        spawnCharacter(w, 0, Vec3{0.0f, 0.0f, 0.0f}, 0, Role::Mid);
+    const entt::entity victim =
+        spawnCharacter(w, kNoHumanSlot, Vec3{6.0f, 0.0f, 0.0f}, 1, Role::Mid);
+    const entt::entity ballEntity =
+        spawnBall(w, Vec3{6.7f, w.tuning.ball.radius, 0.0f});
+    // Facing the ball: capture is directional, a lesson the Duel harness
+    // already carries — trapping happens in front of the boots.
+    w.registry.get<CCharController>(victim).yaw = yawFromDirection(Vec3{1.0f, 0.0f, 0.0f});
+
+    // The victim captures the ball parked at their feet.
+    auto& ball = w.registry.get<CBall>(ballEntity);
+    ball.captureCooldown = 0;
+    for (int i = 0; i < 90 && ball.mode != BallMode::Carried; ++i) {
+        w.humanInput[0] = InputFrame{};
+        sim.tick();
+        w.bus.clearFrameEvents();
+    }
+    REQUIRE(ball.mode == BallMode::Carried);
+    REQUIRE(ball.carrier == World::toId(victim));
+
+    w.teamItems[0].add(ModHost::internContent("base-items/orb"));
+
+    bool frozen = false;
+    for (TickCount i = 0; i < 180; ++i) {
+        InputFrame frame;
+        if (i == 0) frame.held = bit(Button::UseItem);
+        w.humanInput[0] = frame;
+        sim.tick();
+        w.bus.clearFrameEvents();
+
+        if (const auto* statuses = w.registry.try_get<CStatusEffects>(victim)) {
+            for (const auto& slot : statuses->slots) {
+                if (slot.preventsAction && slot.remaining > 0) frozen = true;
+            }
+        }
+        if (frozen) break;
+    }
+
+    REQUIRE(frozen);
+    // The ball left the frozen hands the moment the status landed.
+    CHECK(ball.carrier != World::toId(victim));
+    // And the status wears the colour the mod declared, for the aura.
+    bool colored = false;
+    for (const auto& slot : w.registry.get<CStatusEffects>(victim).slots) {
+        if (slot.preventsAction && slot.color != 0) colored = true;
+    }
+    CHECK(colored);
+    host.unloadAll();
+}
+
+TEST_CASE("a marker is spawned, seen, and despawned by its mod") {
+    TempMods mods;
+    mods.add("marks", R"LUA(
+        strikers.content.register_item{
+            id = "flag",
+            spawn_weight = 1,
+            on_use = function(user)
+                local info = strikers.player.info(user)
+                strikers.state.flag = strikers.spawn.marker{
+                    pos = info.pos,
+                    color = { r = 255, g = 215, b = 60 },
+                    lifetime_ticks = 0,     -- until despawned
+                }
+            end,
+        }
+        strikers.timer.every(30, function()
+            if strikers.state.flag then
+                strikers.entity.despawn(strikers.state.flag)
+                strikers.state.flag = nil
+            end
+        end)
+    )LUA");
+
+    ModdedWorld world;
+    REQUIRE(world.load(mods) == 1);
+    World& w = world.world();
+    w.initPhysics();
+    spawnCharacter(w, 0, Vec3{0.0f, 0.0f, 0.0f}, 0, Role::Mid);
+    spawnBall(w, Vec3{w.arena.halfExtents.x - 2.0f, w.tuning.ball.radius, 0.0f});
+    w.teamItems[0].add(ModHost::internContent("marks/flag"));
+
+    InputFrame frame;
+    frame.held = bit(Button::UseItem);
+    w.humanInput[0] = frame;
+    world.run(2);
+    CHECK(w.registry.view<CModMarker>().size() == 1);
+
+    w.humanInput[0] = InputFrame{};
+    world.run(60);   // past the timer that despawns it
+    CHECK(w.registry.view<CModMarker>().size() == 0);
+}

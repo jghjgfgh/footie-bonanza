@@ -83,6 +83,8 @@ strikers.content.register_item{
         strikers.player.apply_status(user, "base-items/boosted", {
             ticks = 420,
             speed_scale = 1.35,
+            -- The aura the engine draws while the status runs: boots gold.
+            color = { r = 255, g = 215, b = 90 },
         })
         strikers.fx.play("fx/boost", strikers.player.info(user).pos)
     end,
@@ -110,6 +112,10 @@ strikers.content.register_projectile{
             ticks = 150,
             speed_scale = 0.0,
             prevents_action = true,
+            -- Ice blue, worn for the whole 2.5 seconds. Freezing the carrier
+            -- also pops the ball loose — the engine's rule for any
+            -- prevents_action status, not this mod's.
+            color = { r = 130, g = 205, b = 255 },
         })
         local at = strikers.player.info(victim)
         if at then strikers.fx.play("fx/freeze", at.pos) end
@@ -167,11 +173,21 @@ strikers.content.register_item{
     on_use = function(user)
         local info = strikers.player.info(user)
         if not info then return end
+        -- The trap's logic stays in mod state; the marker is how the pitch
+        -- admits the trap exists. Before it, a placed banana was invisible —
+        -- reported as "is it completely missing a model?", which it was.
+        local marker = strikers.spawn.marker{
+            pos = info.pos,
+            color = { r = 255, g = 215, b = 60 },
+            radius = 0.35,
+            lifetime_ticks = 1800,   -- composts with the trap
+        }
         table.insert(strikers.state.traps, {
             x = info.pos.x,
             z = info.pos.z,
             team = info.team,
             until_tick = strikers.time.tick() + 1800,   -- thirty seconds, then compost
+            marker = marker,
         })
         strikers.fx.play("fx/trap", info.pos)
     end,
@@ -192,6 +208,7 @@ strikers.timer.every(3, function()
     for i = #traps, 1, -1 do
         local trap = traps[i]
         if now >= trap.until_tick then
+            if trap.marker then strikers.entity.despawn(trap.marker) end
             table.remove(traps, i)
         else
             local nearby = strikers.query.players_in_radius(
@@ -202,6 +219,7 @@ strikers.timer.every(3, function()
                     strikers.player.stun(handle, "knockdown", 80)
                     strikers.fx.play("fx/trap", victim.pos)
                     strikers.audio.play("sfx/thud")
+                    if trap.marker then strikers.entity.despawn(trap.marker) end
                     table.remove(traps, i)
                     break
                 end
@@ -277,6 +295,7 @@ strikers.content.register_item{
                 strikers.player.apply_status(handle, "base-items/walled", {
                     ticks = 600,
                     save_chance_scale = 1.6,
+                    color = { r = 110, g = 255, b = 160 },
                 })
                 strikers.fx.play("fx/boost", mate.pos)
                 break

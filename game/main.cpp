@@ -795,7 +795,15 @@ int main(int argc, char** argv) {
         // the engine's own sound for it.
         audio.update(static_cast<float>(realDt));
         for (const fb::ModHost::FxCommand& command : mods.drainCommands()) {
-            if (command.isAudio) audio.playNamed(command.path, command.volume, command.pitch);
+            if (command.isAudio) {
+                audio.playNamed(command.path, command.volume, command.pitch);
+            } else if (command.hasPos) {
+                // Visual effects used to be dropped on the floor here — every
+                // fx.play in every mod did nothing, which is how "is the banana
+                // missing a model?" got asked about an item whose every effect
+                // was invisible.
+                renderer.modFxBurst(command.path, command.pos, sim.world().tuning.juice);
+            }
         }
 
         fb::RenderStats stats;
