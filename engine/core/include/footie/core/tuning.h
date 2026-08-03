@@ -134,9 +134,10 @@ struct CombatTuning {
     // swing. At 11 m/s spread over the move it covered nearly three metres and
     // still read as a step, because a running player is already doing 6-9; the
     // launch has to be visibly faster than running to read as a lunge at all.
-    // Roughly half a dodge in distance, then the character plants for the swing.
-    float heavySpeed = 14.0f;
-    TickCount heavyLungeTicks = 9;
+    // The heavy covers the ground the slide used to (about 4.1 m): it travels
+    // its whole state, and the swing happens on the move.
+    float heavySpeed = 15.4f;
+    TickCount heavyLungeTicks = 16;
     float heavyReach = 1.15f;
 
     // Light slide: takes the ball cleanly if it connects, and only staggers the
@@ -146,6 +147,11 @@ struct CombatTuning {
     TickCount slideActiveTicks = 14;
     TickCount slideRecoverTicks = 30;
     float slideSpeed = 14.5f;
+    // How long the slide actually travels. Shorter than the active window on
+    // purpose: the burst covers ~2.2 m and then the slide grinds to a stop
+    // while the leg is still out — the hit window stays the full active span,
+    // the ground covered does not.
+    TickCount slideTravelTicks = 9;
     float slideReach = 1.6f;
     // The cost of sprinting with the ball: run it into an opponent and they
     // take it. The steal is keyed to the CARRIER's speed — a defender who

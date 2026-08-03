@@ -103,6 +103,34 @@ struct EventCounter {
 
 }  // namespace
 
+
+TEST_CASE("a tackle travels exactly the distance its tuning promises") {
+    // Distance is speed times the travel window, and nothing else: no
+    // injection after the state machine, no momentum leaking past the window.
+    // Expected values come from the loaded tuning rather than pinned metres,
+    // so retuning the game does not break the test — what is pinned is that
+    // the sim honours the knobs. (As tuned 2026-08-03: the heavy crosses
+    // ~4.1 m — the slide's old range — and the slide bursts ~2.2 m, half its
+    // old range and a shade past the heavy's old 2.1 m.)
+    for (const bool slide : {false, true}) {
+        Duel d(25.0f);   // victim far away: a pure whiff, nothing to interrupt the travel
+        World& w = d.world();
+        const auto& ct = w.tuning.combat;
+        const float travelTicks = static_cast<float>(slide ? ct.slideTravelTicks
+                                                           : ct.heavyLungeTicks);
+        const float expected =
+            (slide ? ct.slideSpeed : ct.heavySpeed) * travelTicks / 60.0f;
+
+        const Vec3 start = w.registry.get<CTransform>(d.attacker).pos;
+        d.tackle(slide, 120);   // through active and the whole recover
+        const Vec3 end = w.registry.get<CTransform>(d.attacker).pos;
+        const float travelled = length(end - start);
+
+        MESSAGE((slide ? "slide" : "heavy"), " travel: ", travelled, " m");
+        CHECK(travelled == doctest::Approx(expected).epsilon(0.05));
+    }
+}
+
 TEST_CASE("a lunge tackle stuns a nearby opponent") {
     Duel d;
     EventCounter<OnTackle> tackles(d.world());
@@ -706,51 +734,58 @@ TEST_CASE("sprinting no longer decides which challenge you get") {
     CHECK(duel.world().registry.get<CStun>(duel.victim).kind == StunKind::Knockdown);
 }
 
-TEST_CASE("the heavy launches forward, about half a dodge") {
-    // "Push me forward first, like a dodge but less": the burst is the commitment,
-    // and it has to be visibly faster than running or it reads as a step. Measured
-    // with no stick input, so all of it comes from the move itself.
+TEST_CASE("the heavy is the long challenge; the slide is the short burst") {
+    // Retuned 2026-08-03, swapping the old order: the heavy used to launch
+    // ~2.1 m and plant while the slide flew ~4.1 m, which had the ranges the
+    // wrong way round for the moves' jobs — the committed read is the one that
+    // should cross the gap. Now the heavy covers the slide's old ground and
+    // the slide bursts about half of its own, still past the heavy's old
+    // reach. Measured with no stick input, so all of it comes from the move.
     const auto travel = [](Button button) {
         Duel duel{20.0f};  // nobody to hit; this is about the movement
         const Vec3 start = duel.world().registry.get<CTransform>(duel.attacker).pos;
         duel.setInput(Vec2{}, bit(button));
         duel.run(1);
         duel.setInput(Vec2{});
-        duel.run(60);
+        duel.run(90);
         return distance(start, duel.world().registry.get<CTransform>(duel.attacker).pos);
     };
 
     const float heavy = travel(Button::Tackle);
-    const float dodge = travel(Button::Dodge);
+    const float slide = travel(Button::Slide);
     CAPTURE(heavy);
-    CAPTURE(dodge);
+    CAPTURE(slide);
 
-    CHECK(heavy > 1.5f);
-    CHECK(heavy < dodge * 0.6f);
-    CHECK(heavy > dodge * 0.25f);
+    CHECK(slide > 1.5f);            // still visibly a lunge, not a step
+    CHECK(heavy > slide * 1.5f);    // and the heavy clearly out-ranges it
 }
 
-TEST_CASE("the heavy plants after its lunge instead of shoving all the way through") {
-    // The burst is up front. Carrying it through the whole swing is what made a
-    // three-metre move feel like a step: it never outpaced a run.
+TEST_CASE("a tackle stops moving when its travel window closes, even mid-state") {
+    // Ground covered and hit window are separate knobs. The slide is the
+    // sharp case: its travel window ends while the active window is still
+    // open, so the velocity has to die with the leg still out — momentum
+    // leaking past the window is exactly how a half-range retune silently
+    // becomes no retune at all.
     Duel duel{20.0f};
-    duel.setInput(Vec2{}, bit(Button::Tackle));
+    duel.setInput(Vec2{}, bit(Button::Slide));
     duel.run(1);
     duel.setInput(Vec2{});
 
     const CombatTuning& ct = duel.world().tuning.combat;
-    duel.run(ct.heavyLungeTicks - 2);
-    const float duringLunge =
+    duel.run(ct.slideTravelTicks - 2);
+    const float duringTravel =
         length(duel.world().registry.get<CCharController>(duel.attacker).velocity);
 
     duel.run(4);
-    const float afterLunge =
+    const float afterTravel =
         length(duel.world().registry.get<CCharController>(duel.attacker).velocity);
 
-    CAPTURE(duringLunge);
-    CAPTURE(afterLunge);
-    CHECK(duringLunge > duel.world().tuning.movement.sprintSpeed);
-    CHECK(afterLunge < 0.01f);
+    CAPTURE(duringTravel);
+    CAPTURE(afterTravel);
+    CHECK(duringTravel > duel.world().tuning.movement.sprintSpeed);
+    CHECK(afterTravel < 0.01f);
+    // Still sliding, leg out, able to win the ball — just no longer moving.
+    CHECK(duel.attackerState() == CharState::SlideTackle);
 }
 
 TEST_CASE("a slide that wins the ball gets up with it") {

@@ -273,11 +273,14 @@ void sysCharState(World& w) {
                                            ? state.stateArg
                                            : stateDuration(state.state, tuning);
             if (state.ticksInState < duration) {
-                // A dodge and a slide carry their momentum the whole way: both are
-                // travelling moves. A heavy lunges and then plants — the burst is
-                // the commitment, the swing happens where it lands.
+                // A dodge carries its momentum the whole way. The two tackles
+                // each travel for their own tuned window and then stop moving
+                // while the move plays out — the ground a tackle covers and the
+                // window it can connect in are separate knobs.
                 const bool keepsMomentum =
-                    state.state == CharState::Dodge || state.state == CharState::SlideTackle ||
+                    state.state == CharState::Dodge ||
+                    (state.state == CharState::SlideTackle &&
+                     state.ticksInState < tuning.combat.slideTravelTicks) ||
                     (state.state == CharState::TackleHeavy &&
                      state.ticksInState < tuning.combat.heavyLungeTicks);
                 if (!keepsMomentum) controller.velocity = Vec3{};

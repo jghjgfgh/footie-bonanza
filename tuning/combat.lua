@@ -15,12 +15,13 @@ return {
     heavy_windup_ticks = 8,
     heavy_active_ticks = 8,
     heavy_recover_ticks = 22,
-    -- The launch is a burst, not a shove: dodge speed for the first few ticks and
-    -- then the character plants to swing. At 11 m/s spread across the whole move
-    -- it covered nearly three metres and still felt like a step, because running
-    -- is already 6-9 m/s. This is about half a dodge's distance, up front.
-    heavy_speed = 14.0,
-    heavy_lunge_ticks = 9,
+    -- The heavy is the long challenge now: it covers the ~4.1 m the slide used
+    -- to (15.4 m/s across the whole 16-tick state), travelling as it swings.
+    -- It launched 2.1 m and planted once; that read as a step next to the
+    -- slide, and the two moves' ranges were the wrong way round for their
+    -- jobs — the committed read should be the one that crosses the gap.
+    heavy_speed = 15.4,
+    heavy_lunge_ticks = 16,
     heavy_reach = 1.15,
 
     -- Light slide (O / d-pad up): takes the ball cleanly if it connects, and only
@@ -45,6 +46,11 @@ return {
     sprint_steal_stagger_ticks = 12,
     sprint_steal_cooldown_ticks = 30,
     slide_speed = 14.5,
+    -- The slide bursts hard but short: ~2.2 m (9 ticks of travel), about half
+    -- what it used to cover and deliberately still a shade past the heavy's
+    -- old 2.1 m. The active window stays the full 14 ticks — the leg is out
+    -- and can win the ball after the travel has ground to a stop.
+    slide_travel_ticks = 9,
     slide_reach = 1.6,
     -- How long a challenge takes the victim out of the game. These were 22 and 50,
     -- which including the get-up was under a second even for a knockdown: it read

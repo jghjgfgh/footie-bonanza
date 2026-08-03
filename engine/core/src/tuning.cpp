@@ -123,6 +123,7 @@ void readCombat(lua_State* L, CombatTuning& t) {
     readTicks(L, "slide_active_ticks", t.slideActiveTicks);
     readTicks(L, "slide_recover_ticks", t.slideRecoverTicks);
     readTicks(L, "slide_recover_hit_ticks", t.slideRecoverHitTicks);
+    readTicks(L, "slide_travel_ticks", t.slideTravelTicks);
     readBool(L, "sprint_steal_enabled", t.sprintStealEnabled);
     readFloat(L, "sprint_steal_radius", t.sprintStealRadius);
     readFloat(L, "sprint_steal_min_speed", t.sprintStealMinSpeed);
