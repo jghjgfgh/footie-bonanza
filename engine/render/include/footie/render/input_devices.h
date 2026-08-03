@@ -76,7 +76,12 @@ struct Bindings {
     // machine of the one person testing pads, is how this constant was learned.
     // A version mismatch on load keeps volume and sound and resets bindings to
     // the current defaults, and says so in the log.
-    static constexpr int kVersion = 2;
+    // v3: erases the v2 era's files wholesale. A real machine surfaced a v2
+    // file carrying the ancient table's "lob shot on RT" row — however it got
+    // there, honouring it verbatim produced a bug report nobody could see the
+    // cause of. One more reset costs one person their custom bindings; the
+    // alternative cost that same person three rounds of remote archaeology.
+    static constexpr int kVersion = 3;
 
     std::array<int, kButtonCount> keys{};      // raylib KeyboardKey
     std::array<int, kButtonCount> pads{};      // raylib GamepadButton
@@ -95,6 +100,11 @@ struct Bindings {
     std::array<int, static_cast<std::size_t>(Move::Count)> moveKeys{};
 
     Bindings();  // the defaults
+
+    // The version of the file load() last parsed (kVersion when none seen), so
+    // the startup log can say what the FILE is — printing the build's own
+    // constant there, as an early version did, tells you nothing.
+    int loadedFileVersion = 0;
 
     void resetToDefaults() { *this = Bindings{}; }
 
@@ -127,6 +137,14 @@ enum class GcButton : int {
     DpadRight,
     Count,
 };
+
+// Trigger travel from a rest value: 0 at rest, 1 at full pull. Pure so the two
+// facts it encodes stay tested: an Xbox trigger rests at -1 and travels to +1,
+// and a device with no trigger axis at all reports a constant 0 — which a naive
+// (axis+1)/2 read as a permanent half-pull. The Framework laptop's keyboard
+// modules present as gamepads with exactly that shape, and every one of them
+// held the lob modifier and turbo forever.
+float triggerTravelFrom(float axis, float rest);
 
 // The grammar on its own, for any pad with the parts: a lob-modifier trigger
 // (the pass becomes the lob, the shot becomes the lob shot), a turbo trigger,
@@ -197,6 +215,13 @@ public:
     // game honour — wins over everything. Call once, after the window exists.
     void loadGamepadMappings(const std::vector<std::string>& searchDirectories);
 
+    // This pad's trigger travel, measured from where that trigger rested when
+    // the pad was first seen — the same first-sighting calibration the GameCube
+    // adapter uses for its stick centres, and for the same reason: the hardware
+    // does not agree on where "released" is. A ghost device with no trigger
+    // axis rests at a constant and therefore never travels.
+    float triggerTravel(int pad, int axis) const;
+
     // Logs every binding that differs from the shipped defaults, one line each.
     // A settings file is honoured verbatim once it is the current version — so
     // when a button misbehaves, the first question is whether the file binds
@@ -209,6 +234,13 @@ private:
     Vec2 processStick(Vec2 raw) const;
 
     GcAdapter gc_;
+
+    struct TriggerRest {
+        bool seen = false;
+        float left = -1.0f;
+        float right = -1.0f;
+    };
+    mutable std::array<TriggerRest, 8> triggerRest_{};
     double nextGcOpenAttempt_ = 0.0;
 
     // A press, not a hold: the adapter reports level state, so the edge has to be

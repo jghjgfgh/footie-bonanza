@@ -184,6 +184,7 @@ bool Bindings::load(const std::string& path, float& masterVolume, bool& audioEna
     // ever came back.
     std::string line;
     int fileVersion = 1;   // the unversioned era wrote no line and shipped as v1
+    loadedFileVersion = 1;
     while (std::getline(file, line)) {
         if (line.empty() || line[0] == '#') continue;
 
@@ -196,7 +197,10 @@ bool Bindings::load(const std::string& path, float& masterVolume, bool& audioEna
         if (kind == "set") {
             if (name == "volume") masterVolume = std::clamp(value, 0.0f, 1.0f);
             if (name == "sound") audioEnabled = value != 0.0f;
-            if (name == "bindings_version") fileVersion = static_cast<int>(value);
+            if (name == "bindings_version") {
+                fileVersion = static_cast<int>(value);
+                loadedFileVersion = fileVersion;
+            }
             continue;
         }
         for (int i = 0; i < kButtonCount; ++i) {
@@ -280,6 +284,34 @@ std::uint32_t applyPadGrammar(std::uint32_t held, bool lobModifier, bool turbo, 
 
 void InputDevices::pollFrame() {
     if (gc_.isOpen()) gc_.poll();
+
+    // First sighting of a pad records where its triggers rest; losing the pad
+    // forgets them, so a replacement in the same slot calibrates afresh.
+    for (int pad = 0; pad < 8; ++pad) {
+        TriggerRest& rest = triggerRest_[static_cast<std::size_t>(pad)];
+        if (!IsGamepadAvailable(pad)) {
+            rest.seen = false;
+            continue;
+        }
+        if (!rest.seen) {
+            rest.seen = true;
+            rest.left = GetGamepadAxisMovement(pad, GAMEPAD_AXIS_LEFT_TRIGGER);
+            rest.right = GetGamepadAxisMovement(pad, GAMEPAD_AXIS_RIGHT_TRIGGER);
+        }
+    }
+}
+
+float InputDevices::triggerTravel(int pad, int axis) const {
+    if (pad < 0 || pad >= 8) return 0.0f;
+    const TriggerRest& rest = triggerRest_[static_cast<std::size_t>(pad)];
+    const float restValue = axis == GAMEPAD_AXIS_LEFT_TRIGGER ? rest.left : rest.right;
+    return triggerTravelFrom(GetGamepadAxisMovement(pad, axis), rest.seen ? restValue : -1.0f);
+}
+
+float triggerTravelFrom(float axis, float rest) {
+    const float range = 1.0f - rest;
+    if (range < 0.05f) return 0.0f;   // a "trigger" with no travel is no trigger
+    return std::clamp((axis - rest) / range, 0.0f, 1.0f);
 }
 
 void InputDevices::logBindingDivergences() const {
@@ -609,14 +641,11 @@ InputFrame InputDevices::readDevice(int deviceId) const {
     // fires past half travel — too deep a pull for a modifier held while
     // passing, and a different feel from the pad the grammar came from. The
     // button is kept as a fallback for mappings without trigger axes.
-    const auto triggerTravel = [&](int axis) {
-        return (GetGamepadAxisMovement(deviceId, axis) + 1.0f) * 0.5f;
-    };
     frame.held = applyPadGrammar(
         frame.held,
-        triggerTravel(GAMEPAD_AXIS_LEFT_TRIGGER) > 0.35f ||
+        triggerTravel(deviceId, GAMEPAD_AXIS_LEFT_TRIGGER) > 0.35f ||
             IsGamepadButtonDown(deviceId, GAMEPAD_BUTTON_LEFT_TRIGGER_2),
-        triggerTravel(GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.35f ||
+        triggerTravel(deviceId, GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.35f ||
             IsGamepadButtonDown(deviceId, GAMEPAD_BUTTON_RIGHT_TRIGGER_2),
         Vec2{GetGamepadAxisMovement(deviceId, GAMEPAD_AXIS_RIGHT_X),
              -GetGamepadAxisMovement(deviceId, GAMEPAD_AXIS_RIGHT_Y)});

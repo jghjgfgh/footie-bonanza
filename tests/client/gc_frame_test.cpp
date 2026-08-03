@@ -143,3 +143,19 @@ TEST_CASE("the grammar stands alone, for pads that are not GameCubes") {
     CHECK((applyPadGrammar(0, false, false, Vec2{0.0f, 0.9f}) & bit(Button::Dodge)) != 0u);
     CHECK(applyPadGrammar(0, false, false, Vec2{0.3f, 0.3f}) == 0u);
 }
+
+TEST_CASE("trigger travel is measured from where the trigger rests") {
+    // An Xbox trigger rests at -1 and travels to +1.
+    CHECK(triggerTravelFrom(-1.0f, -1.0f) == doctest::Approx(0.0f));
+    CHECK(triggerTravelFrom(0.0f, -1.0f) == doctest::Approx(0.5f));
+    CHECK(triggerTravelFrom(1.0f, -1.0f) == doctest::Approx(1.0f));
+
+    // A device with no trigger axis reports a constant 0. Read naively as
+    // (axis+1)/2 that is a permanent half-pull — the Framework laptop's
+    // keyboard modules present as exactly this kind of ghost gamepad, and
+    // every one of them held the lob modifier and turbo forever.
+    CHECK(triggerTravelFrom(0.0f, 0.0f) == doctest::Approx(0.0f));
+
+    // A "trigger" whose whole range is a sliver is no trigger at all.
+    CHECK(triggerTravelFrom(0.99f, 0.98f) == doctest::Approx(0.0f));
+}

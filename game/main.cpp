@@ -230,9 +230,12 @@ int main(int argc, char** argv) {
     // thing" has three different fixes depending on whether the binary is
     // stale, the settings predate the era, or the pad genuinely sends something
     // odd — and this line plus --input-debug tells them apart from a log.
-    fb::logInfo("Footie Bonanza {} — bindings v{} — {} {}", FOOTIE_BUILD_ID,
+    fb::logInfo("Footie Bonanza {} — build expects bindings v{} — {} {}", FOOTIE_BUILD_ID,
                 fb::Bindings::kVersion, settingsPath,
-                settingsLoaded ? "loaded" : "absent, using defaults");
+                settingsLoaded
+                    ? "loaded (file was v" +
+                          std::to_string(devices.bindings().loadedFileVersion) + ")"
+                    : std::string("absent, using defaults"));
     // Anything the file rebinds away from the defaults is announced here, so a
     // misbehaving button and the line that explains it share one log.
     devices.logBindingDivergences();
@@ -388,8 +391,8 @@ int main(int argc, char** argv) {
                 }
                 const float lt = GetGamepadAxisMovement(pad, GAMEPAD_AXIS_LEFT_TRIGGER);
                 const float rt = GetGamepadAxisMovement(pad, GAMEPAD_AXIS_RIGHT_TRIGGER);
-                const float ltTravel = (lt + 1.0f) * 0.5f;
-                const float rtTravel = (rt + 1.0f) * 0.5f;
+                const float ltTravel = devices.triggerTravel(pad, GAMEPAD_AXIS_LEFT_TRIGGER);
+                const float rtTravel = devices.triggerTravel(pad, GAMEPAD_AXIS_RIGHT_TRIGGER);
                 const bool lob = ltTravel > 0.35f ||
                                  IsGamepadButtonDown(pad, GAMEPAD_BUTTON_LEFT_TRIGGER_2);
                 const bool turbo = rtTravel > 0.35f ||
