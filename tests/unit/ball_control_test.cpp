@@ -959,8 +959,14 @@ TEST_CASE("a completed perfect pass pays the passing team an item") {
         h.run(120);   // flight and trap
 
         REQUIRE(completes.count >= 1);   // the pass genuinely arrived
-        CHECK(h.world().pendingItemAwards[0] == (enabled ? 1 : 0));
+        // The award pays straight into the pocket — no pool residue, no cube
+        // on the pitch to fetch. (This scene loads no item mods, so the table
+        // is empty and the award banks instead: the pool is the overflow.)
+        const int banked = h.world().pendingItemAwards[0];
+        const int pocketed = h.world().teamItems[0].count;
+        CHECK(banked + pocketed == (enabled ? 1 : 0));
         CHECK(h.world().pendingItemAwards[1] == 0);
+        CHECK(h.world().teamItems[1].count == 0);
     }
 }
 

@@ -969,9 +969,9 @@ TEST_CASE("the AI collects a pickup and uses what it finds") {
     w.pendingItemAwards[0] = 2;
     w.pendingItemAwards[1] = 2;
 
-    int pickups = 0;
+    int grants = 0;
     int uses = 0;
-    w.bus.subscribeSim<OnItemPickup>([&](const OnItemPickup&) { ++pickups; });
+    w.bus.subscribeSim<OnItemSpawn>([&](const OnItemSpawn&) { ++grants; });
     w.bus.subscribeSim<OnItemUse>([&](const OnItemUse&) { ++uses; });
 
     for (TickCount i = 0; i < 60 * 120; ++i) {
@@ -979,10 +979,10 @@ TEST_CASE("the AI collects a pickup and uses what it finds") {
         w.bus.clearFrameEvents();
     }
 
-    CHECK(pickups > 0);
+    CHECK(grants > 0);
     CHECK(uses > 0);
-    // And what it used had an effect: bombs knock people down, boots speed them up.
-    CHECK(uses <= pickups);
+    // And nothing is conjured from nowhere: every use was granted first.
+    CHECK(uses <= grants);
     host.unloadAll();
 }
 

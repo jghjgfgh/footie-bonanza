@@ -13,67 +13,48 @@
 #include "footie/sim/world.h"
 
 namespace fb {
-namespace {
-
-// Pickups appear in the attacking half of the team they are owed to, spread across
-// the width so two awards in a row do not stack in one spot.
-Vec3 pickupPosition(World& w, TeamId team) {
-    Pcg32& rng = w.rng.stream(RngStream::Items);
-    const float halfX = w.arena.halfExtents.x;
-    const float halfZ = w.arena.halfExtents.z;
-
-    const float towardGoal = team == 0 ? 1.0f : -1.0f;
-    const float x = rng.rangeFloat(0.15f, 0.6f) * halfX * towardGoal;
-    const float z = rng.rangeFloat(-0.7f, 0.7f) * halfZ;
-    return Vec3{x, 0.5f, z};
-}
-
-}  // namespace
 
 void sysItemsHazards(World& w) {
     const RulesTuning& rules = w.tuning.rules;
 
     // --- pay out the award pool ---------------------------------------------
-    // The pool has been filling since Phase 3 (§4.3.1); this is where it becomes
-    // something a player can pick up. Cadence lives here rather than in the mod so
-    // that item pacing stays a property of the match, not of whichever item mod
-    // happens to be installed.
-    if (w.match.isLive()) {
+    // Straight into the team pocket, the way the original hands you an item the
+    // moment you earn one. Awards used to become pickups on the pitch: a cube
+    // the player did not know existed, on a five-second cadence, that AI
+    // teammates rated below chasing the ball — two perfect passes "paid" two
+    // items that were really two chores at the far end of the pitch. The pool
+    // only banks while the pocket is full, and drains the moment room appears.
+    // Gated on inputFrozen rather than isLive so the practice sandbox grants
+    // too; celebrations and countdowns still wait.
+    if (!w.match.inputFrozen()) {
+        const int allowed = std::clamp(rules.maxHeldItems, 1, ItemPocket::kCapacity);
         for (TeamId team = 0; team < 2; ++team) {
-            if (w.pendingItemAwards[team] == 0) continue;
-            if (w.itemSpawnCooldown[team] > 0) {
-                --w.itemSpawnCooldown[team];
-                continue;
-            }
-            if (w.itemTable.count == 0) continue;  // nothing registered to grant
+            while (w.pendingItemAwards[team] > 0 && w.itemTable.count > 0 &&
+                   w.teamItems[team].count < allowed) {
+                // Weighted draw from the registered table, from the item RNG
+                // stream so adding another consumer elsewhere cannot shift it.
+                std::uint32_t total = 0;
+                for (int i = 0; i < w.itemTable.count; ++i) total += w.itemTable.weights[i];
+                if (total == 0) break;
 
-            // Weighted draw from the registered table, from the item RNG stream so
-            // adding another consumer elsewhere cannot shift it.
-            std::uint32_t total = 0;
-            for (int i = 0; i < w.itemTable.count; ++i) total += w.itemTable.weights[i];
-            if (total == 0) continue;
-
-            std::uint32_t roll = w.rng.stream(RngStream::Items).nextBelow(total);
-            int chosen = 0;
-            for (int i = 0; i < w.itemTable.count; ++i) {
-                if (roll < w.itemTable.weights[i]) {
-                    chosen = i;
-                    break;
+                std::uint32_t roll = w.rng.stream(RngStream::Items).nextBelow(total);
+                int chosen = 0;
+                for (int i = 0; i < w.itemTable.count; ++i) {
+                    if (roll < w.itemTable.weights[i]) {
+                        chosen = i;
+                        break;
+                    }
+                    roll -= w.itemTable.weights[i];
                 }
-                roll -= w.itemTable.weights[i];
+
+                const ContentId granted = w.itemTable.ids[chosen];
+                w.teamItems[team].add(granted);
+                --w.pendingItemAwards[team];
+                logInfo("item: '{}' granted to team {} ({} in pocket)",
+                        w.contentName(granted), team, w.teamItems[team].count);
+                // kNoEntity: granted straight to the pocket, no pickup entity.
+                w.bus.emit(OnItemSpawn{kNoEntity, granted});
             }
-
-            const entt::entity pickup = w.registry.create();
-            const Vec3 at = pickupPosition(w, team);
-            w.registry.emplace<CTransform>(pickup, CTransform{at, Quat{}});
-            w.registry.emplace<CRenderable>(pickup, CRenderable{RenderKind::ItemPickup});
-            w.registry.emplace<CItemPickup>(pickup,
-                                            CItemPickup{w.itemTable.ids[chosen], 30});
-            w.registry.emplace<CTeam>(pickup, CTeam{team});
-
-            --w.pendingItemAwards[team];
-            w.itemSpawnCooldown[team] = rules.itemSpawnCooldownTicks;
-            w.bus.emit(OnItemSpawn{World::toId(pickup), w.itemTable.ids[chosen]});
         }
     }
 

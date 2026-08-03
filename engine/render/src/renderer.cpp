@@ -744,7 +744,9 @@ void Renderer::drawMatchHud(const World& world) {
             const float rowHeight = extent.y + rowSize * 0.35f;
             const float y =
                 static_cast<float>(GetScreenHeight()) - margin - rowHeight;
-            const float plateWidth = extent.x + rowSize * 1.2f;
+            // An empty pocket's dash measures a few pixels; without a floor the
+            // plate shrinks to a speck that reads as nothing at all.
+            const float plateWidth = std::max(extent.x + rowSize * 1.2f, rowSize * 3.5f);
             const float x = mine ? margin
                                  : static_cast<float>(GetScreenWidth()) - margin - plateWidth;
 
