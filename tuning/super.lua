@@ -3,14 +3,19 @@
 -- A captain who charges to full enters a cinematic windup, then a two-click
 -- timing meter that decides how good the shot is — up to unsavable.
 --
--- The defence against a super is preventing the charge, never reacting to the
--- meter: once the cinematic starts, everyone else is frozen. That is exactly why
--- charging is slow and vulnerable, and why interrupting a charge is always a
--- hard knockdown.
+-- The first defence against a super is preventing the charge — but the
+-- cinematic no longer stops the world outright, it slows it: a defender who
+-- was already closing when the windup began still arrives, at a crawl, and a
+-- tackle that lands mid-meter cancels the strike. Being caught mid-cinematic
+-- is the price of charging with company around.
 
 return {
     windup_ticks = 45,
     meter_timeout_ticks = 150,
+
+    -- How fast everyone else moves during the windup and the meter. Zero was
+    -- the old freeze; 1 would make the meter uncontestable to protect.
+    world_slow_scale = 0.35,
 
     -- The cursor sweeps out and back; each sweep takes one click.
     cursor_speed = 1.6,

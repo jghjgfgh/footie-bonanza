@@ -71,27 +71,6 @@ Vec3 transformOf(const World& w, entt::entity e) {
     return Vec3{};
 }
 
-// Stops everyone except the shooter for as long as the cinematic and the meter
-// last. The defence against a super is preventing the charge, not reacting to the
-// meter (DESIGN.md 4.4) — so the *meter* is uncontested by construction.
-//
-// Refreshed every tick with a short freeze rather than applied once for the worst
-// case. Freezing everyone for windup + the full meter timeout up front meant a
-// player who clicked quickly left the world frozen for another two seconds, which
-// covered the whole flight of the shot: the keeper was still frozen when the ball
-// arrived, so every strike scored no matter how badly the meter was hit. The
-// keeper reacting to the *shot* is the entire point of grading it.
-constexpr TickCount kSuperFreezeRefreshTicks = 3;
-
-void freezeWorldFor(World& w, entt::entity shooter, TickCount ticks) {
-    std::vector<entt::entity> others;
-    for (const entt::entity e : w.registry.view<CCharState>()) {
-        if (e != shooter) others.push_back(e);
-    }
-    std::sort(others.begin(), others.end());
-    for (const entt::entity e : others) applyHitstop(w, e, ticks);
-}
-
 void enterState(CCharState& state, CharState next) {
     if (state.state == next) return;
     state.state = next;
@@ -159,6 +138,13 @@ void sysCharState(World& w) {
             continue;
         }
 
+        // A super interrupted from outside — a tackle landing mid-meter is
+        // possible now that the world is slowed rather than stopped — leaves
+        // its meter behind; the state machine owns the cleanup.
+        if (!isSuperState(state.state) && w.registry.all_of<CSuperMeter>(entity)) {
+            w.registry.remove<CSuperMeter>(entity);
+        }
+
         // --- Super Strike ---------------------------------------------------------
         if (isSuperState(state.state)) {
             controller.velocity = Vec3{};
@@ -172,10 +158,6 @@ void sysCharState(World& w) {
                 enterState(state, CharState::Idle);
                 continue;
             }
-
-            // Held frozen a few ticks at a time for exactly as long as this lasts,
-            // so the freeze ends with the meter rather than outliving it.
-            freezeWorldFor(w, entity, kSuperFreezeRefreshTicks);
 
             if (state.state == CharState::SuperWindup) {
                 if (state.ticksInState >= st.windupTicks) {
@@ -346,7 +328,6 @@ void sysCharState(World& w) {
                     w.registry.all_of<CCaptain>(entity)) {
                     charge->charging = false;
                     charge->releasedThisTick = false;
-                    freezeWorldFor(w, entity, kSuperFreezeRefreshTicks);
                     enterState(state, CharState::SuperWindup);
                     w.bus.emit(OnSuperStrikeStart{id, kNoContent});
                     continue;
@@ -527,17 +508,34 @@ void sysMovement(World& w) {
     // controllers are kinematic and their velocity was decided above.
     const Vec3 half = w.arena.halfExtents;
 
+    // A Super Strike slows the world instead of stopping it: everyone but the
+    // shooter integrates at world_slow_scale while the windup or meter runs.
+    // Applied here, at the one place velocity becomes position, so tackles and
+    // dives launched before the cinematic keep travelling — at a crawl — and
+    // the stored velocities are never mutated (a per-tick scale on the stored
+    // value would compound).
+    entt::entity superShooter = entt::null;
+    for (auto [entity, state] : w.registry.view<CCharState>().each()) {
+        if (isSuperState(state.state)) {
+            superShooter = entity;
+            break;
+        }
+    }
+    const float slow = w.tuning.super.worldSlowScale;
+
     for (auto [entity, transform, controller] :
          w.registry.view<CTransform, CCharController>().each()) {
+        const bool slowed = superShooter != entt::null && entity != superShooter;
+        const Vec3 velocity = slowed ? controller.velocity * slow : controller.velocity;
         if (w.physics && controller.body != kNoBody) {
             bool blocked = false;
-            w.physics->moveCharacter(controller.body, controller.velocity, blocked);
+            w.physics->moveCharacter(controller.body, velocity, blocked);
             controller.blocked = blocked;
             transform.pos = w.physics->characterPosition(controller.body);
         } else {
             // No physics world (unit tests): integrate directly and clamp to the
             // arena so behaviour stays sane and bounded.
-            transform.pos += controller.velocity * kTickDtF;
+            transform.pos += velocity * kTickDtF;
             transform.pos.x = clampf(transform.pos.x, -half.x + 0.5f, half.x - 0.5f);
             transform.pos.z = clampf(transform.pos.z, -half.z + 0.5f, half.z - 0.5f);
             transform.pos.y = 0.0f;

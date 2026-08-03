@@ -173,23 +173,29 @@ strikers.content.register_item{
     on_use = function(user)
         local info = strikers.player.info(user)
         if not info then return end
-        -- The trap's logic stays in mod state; the marker is how the pitch
-        -- admits the trap exists. Before it, a placed banana was invisible —
-        -- reported as "is it completely missing a model?", which it was.
+        -- Tossed a couple of metres ahead, the way you would actually lay one
+        -- while running: dropping it underfoot mostly trapped the dropper's
+        -- own teammates following the play. The trap's logic stays in mod
+        -- state; the marker is how the pitch admits the trap exists.
+        local at = {
+            x = info.pos.x + info.facing.x * 2.4,
+            y = 0.0,
+            z = info.pos.z + info.facing.z * 2.4,
+        }
         local marker = strikers.spawn.marker{
-            pos = info.pos,
+            pos = at,
             color = { r = 255, g = 215, b = 60 },
             radius = 0.35,
             lifetime_ticks = 1800,   -- composts with the trap
         }
         table.insert(strikers.state.traps, {
-            x = info.pos.x,
-            z = info.pos.z,
+            x = at.x,
+            z = at.z,
             team = info.team,
             until_tick = strikers.time.tick() + 1800,   -- thirty seconds, then compost
             marker = marker,
         })
-        strikers.fx.play("fx/trap", info.pos)
+        strikers.fx.play("fx/trap", at)
     end,
 
     ai_utility = function()

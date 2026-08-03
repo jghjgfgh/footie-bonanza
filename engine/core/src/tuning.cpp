@@ -213,6 +213,7 @@ void readCamera(lua_State* L, CameraTuning& t) {
 
 void readSuper(lua_State* L, SuperTuning& t) {
     readTicks(L, "windup_ticks", t.windupTicks);
+    readFloat(L, "world_slow_scale", t.worldSlowScale);
     readTicks(L, "meter_timeout_ticks", t.meterTimeoutTicks);
     readFloat(L, "cursor_speed", t.cursorSpeed);
     readFloat(L, "perfect_window", t.perfectWindow);

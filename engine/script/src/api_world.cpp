@@ -14,6 +14,7 @@
 #include <cmath>
 
 #include "api_common.h"
+#include "footie/core/det_math.h"
 #include "footie/core/log.h"
 #include "footie/script/mod_host.h"
 #include "footie/sim/combat.h"
@@ -105,6 +106,12 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         out["pos"] = pushVec3(lua, w->registry.get<CTransform>(entity).pos);
         if (const auto* controller = w->registry.try_get<CCharController>(entity)) {
             out["vel"] = pushVec3(lua, controller->velocity);
+            // Unit vector on the pitch plane, from the deterministic tables:
+            // info feeds sim-side mod logic, so std::sin would be a desync.
+            float sinYaw = 0.0f;
+            float cosYaw = 1.0f;
+            detSinCos(controller->yaw, sinYaw, cosYaw);
+            out["facing"] = pushVec3(lua, Vec3{sinYaw, 0.0f, cosYaw});
         }
         if (const auto* team = w->registry.try_get<CTeam>(entity)) {
             out["team"] = static_cast<int>(team->team);

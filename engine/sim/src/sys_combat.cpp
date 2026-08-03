@@ -149,13 +149,16 @@ void applyStun(World& w, entt::entity victim, StunKind kind, TickCount ticks) {
         }
         state->ticksInState = 0;
     }
-    // A charge does not survive being hit.
+    // A charge does not survive being hit — and neither does a Super Strike
+    // meter, now that a tackle can land mid-cinematic: the world is slowed
+    // during a super, not stopped.
     if (auto* charge = w.registry.try_get<CChargeMeter>(victim)) {
         charge->charging = false;
         charge->charge = 0.0f;
         charge->heldTicks = 0;
         charge->releasedThisTick = false;
     }
+    w.registry.remove<CSuperMeter>(victim);
 }
 
 void applyKnockback(World& w, entt::entity victim, Vec3 direction, float speed, bool hard) {

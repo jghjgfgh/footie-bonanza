@@ -367,6 +367,11 @@ struct SuperTuning {
     // The cursor sweeps out and back; each sweep is one click.
     float cursorSpeed = 1.6f;        // full sweeps per second
 
+    // How fast the rest of the world runs during the windup and meter. It used
+    // to be a hard freeze; now a defender who was already close can still
+    // arrive with the tackle, at a crawl.
+    float worldSlowScale = 0.35f;
+
     // Half-widths around the centre. Perfect is narrow enough to be a real
     // skill test, and these are the game's main accessibility knob.
     float perfectWindow = 0.055f;

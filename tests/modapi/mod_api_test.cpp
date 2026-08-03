@@ -1410,3 +1410,55 @@ TEST_CASE("a marker is spawned, seen, and despawned by its mod") {
     world.run(60);   // past the timer that despawns it
     CHECK(w.registry.view<CModMarker>().size() == 0);
 }
+
+TEST_CASE("a banana lands ahead of the thrower, not under them") {
+    // "Throw them forward in the facing direction, rather than just drop them
+    // under the player" — and dropping underfoot mostly trapped the thrower's
+    // own teammates following the play. Also the guard for player.info's new
+    // facing field: were it ever nil, this on_use would be a Lua error and the
+    // whole mod would be disabled after three of them.
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    if (!fs::is_directory(repoMods)) return;
+
+    Simulation sim{0xBA7AULL};
+    ModHost host;
+    host.attach(sim.world());
+    ModHostOptions options;
+    options.modsDirectory = repoMods.string();
+    REQUIRE(host.loadAll(options) >= 1);
+
+    World& w = sim.world();
+    w.initPhysics();
+    const entt::entity thrower =
+        spawnCharacter(w, 0, Vec3{0.0f, 0.0f, 0.0f}, 0, Role::Mid);
+    w.registry.get<CCharController>(thrower).yaw = yawFromDirection(Vec3{1.0f, 0.0f, 0.0f});
+    spawnBall(w, Vec3{w.arena.halfExtents.x - 2.0f, w.tuning.ball.radius, 0.0f});
+    w.teamItems[0].add(ModHost::internContent("base-items/banana"));
+
+    InputFrame frame;
+    frame.held = bit(Button::UseItem);
+    w.humanInput[0] = frame;
+    sim.tick();
+    w.bus.clearFrameEvents();
+
+    // The marker — the trap's visible half — sits a couple of metres ahead.
+    bool markerAhead = false;
+    for (auto [entity, marker, transform] :
+         w.registry.view<CModMarker, CTransform>().each()) {
+        if (transform.pos.x > 1.5f && std::abs(transform.pos.z) < 0.5f) markerAhead = true;
+    }
+    CHECK(markerAhead);
+
+    // An opponent arriving at the spot goes down; the thrower, standing where
+    // the banana was NOT dropped, stays up.
+    const entt::entity victim =
+        spawnCharacter(w, kNoHumanSlot, Vec3{2.4f, 0.0f, 0.0f}, 1, Role::Mid);
+    for (int i = 0; i < 30 && !w.registry.all_of<CStun>(victim); ++i) {
+        w.humanInput[0] = InputFrame{};
+        sim.tick();
+        w.bus.clearFrameEvents();
+    }
+    CHECK(w.registry.all_of<CStun>(victim));
+    CHECK_FALSE(w.registry.all_of<CStun>(thrower));
+    host.unloadAll();
+}
