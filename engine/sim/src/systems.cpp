@@ -158,6 +158,9 @@ void sysSnapshot(World& w) {
         if (const auto* marker = w.registry.try_get<CModMarker>(entity)) {
             e.auraColor = marker->color;
         }
+        if (const auto* projectile = w.registry.try_get<CModProjectile>(entity)) {
+            e.auraColor = projectile->color;
+        }
         out.entities.push_back(e);
     }
 

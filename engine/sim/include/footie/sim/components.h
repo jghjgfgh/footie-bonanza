@@ -440,6 +440,11 @@ struct CModMarker {
     std::uint32_t color = 0xFFD73Cu;   // packed 0xRRGGBB
     float radius = 0.35f;
     TickCount remaining = 0;           // 0 = until the mod despawns it
+    // A marker can arrive rather than appear: spawned at slide_from, it covers
+    // the distance to its resting spot over slideRemaining ticks. The banana
+    // uses it to visibly leave the thrower's hand.
+    Vec3 slideTo{};
+    TickCount slideRemaining = 0;
 };
 
 // A pickup lying on the pitch, waiting to be run into.
@@ -459,6 +464,10 @@ struct CModProjectile {
     float radius = 0.4f;
     bool gravity = true;
     bool hitGround = false;
+    // Packed 0xRRGGBB, declared at spawn; 0 falls back to the owner's team
+    // colour, which is what every projectile wore before bombs asked to be
+    // black.
+    std::uint32_t color = 0;
 };
 
 // A status effect. Fixed-size and inline on the player rather than a container per

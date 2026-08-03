@@ -164,6 +164,27 @@ int main(int argc, char** argv) {
         EndDrawing();
         TakeScreenshot((outDir + "/menu-" + size.name + ".png").c_str());
 
+        // The debug page, fed the real item table the mods registered.
+        {
+            std::vector<fb::PauseMenu::DebugItem> catalog;
+            fb::World& w = sim.world();
+            for (int i = 0; i < w.itemTable.count; ++i) {
+                std::string name = w.contentName(w.itemTable.ids[i]);
+                if (const auto slash = name.rfind('/'); slash != std::string::npos) {
+                    name.erase(0, slash + 1);
+                }
+                catalog.push_back({w.itemTable.ids[i], std::move(name)});
+            }
+            menu.setDebugItems(std::move(catalog));
+        }
+        menu.openDebug();
+        BeginDrawing();
+        ClearBackground(Color{30, 60, 35, 255});
+        menu.update(devices, volume, audio);
+        menu.draw(renderer.type());
+        EndDrawing();
+        TakeScreenshot((outDir + "/debug-" + size.name + ".png").c_str());
+
         menu.close();
         BeginDrawing();
         lobby.draw(renderer.type(), sides, "waiting for kickoff");
@@ -192,6 +213,6 @@ int main(int argc, char** argv) {
     }
 
     CloseWindow();
-    std::printf("wrote %d layouts to %s\n", static_cast<int>(sizes.size()) * 4, outDir.c_str());
+    std::printf("wrote %d layouts to %s\n", static_cast<int>(sizes.size()) * 5, outDir.c_str());
     return 0;
 }

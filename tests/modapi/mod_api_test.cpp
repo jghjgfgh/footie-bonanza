@@ -1440,6 +1440,12 @@ TEST_CASE("a banana lands ahead of the thrower, not under them") {
     w.humanInput[0] = frame;
     sim.tick();
     w.bus.clearFrameEvents();
+    // The banana slides from the hand to its spot now; let it land.
+    for (int i = 0; i < 24; ++i) {
+        w.humanInput[0] = InputFrame{};
+        sim.tick();
+        w.bus.clearFrameEvents();
+    }
 
     // The marker — the trap's visible half — sits a couple of metres ahead.
     bool markerAhead = false;

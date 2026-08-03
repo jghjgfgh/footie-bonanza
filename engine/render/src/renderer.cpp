@@ -505,6 +505,21 @@ void Renderer::drawEntities(const World& world, float alpha) {
                 break;
             }
 
+            case RenderKind::Hazard: {
+                // A mod projectile: a sphere in the colour the spawn declared —
+                // bombs black, orbs ice — falling back to the thrower's team
+                // colour for spawns that never said.
+                const Color body = e.auraColor != 0
+                                       ? Color{static_cast<unsigned char>(e.auraColor >> 16),
+                                               static_cast<unsigned char>(e.auraColor >> 8),
+                                               static_cast<unsigned char>(e.auraColor), 255}
+                                       : teamColor(e.team);
+                DrawSphere(toRay(e.pos), 0.28f, body);
+                DrawSphereWires(toRay(e.pos), 0.29f, 6, 8,
+                                Color{255, 255, 255, 70});
+                break;
+            }
+
             default:
                 DrawCube(toRay(e.pos), 0.6f, 0.6f, 0.6f, color);
                 break;

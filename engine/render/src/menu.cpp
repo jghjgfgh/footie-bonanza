@@ -135,6 +135,7 @@ void PauseMenu::buildRows(const Bindings& bindings, float masterVolume, bool aud
             rows_.push_back({"Resume", "", true});
             rows_.push_back({"Controls", "", true});
             rows_.push_back({"Settings", "", true});
+            rows_.push_back({"Debug", "", true});
             rows_.push_back({"Restart match", "", true});
             rows_.push_back({"Quit", "", true});
             break;
@@ -204,6 +205,17 @@ void PauseMenu::buildRows(const Bindings& bindings, float masterVolume, bool aud
             rows_.push_back({"Sound", audioEnabled ? "on" : "off", true});
             rows_.push_back({"Volume", TextFormat("%d%%", static_cast<int>(masterVolume * 100.0f)),
                              true});
+            rows_.push_back({"Back", "", true});
+            break;
+
+        case Page::Debug:
+            // Dev instruments, offline only (the host enforces that; this page
+            // just asks). Row order matters to the confirm handler below.
+            rows_.push_back({"Give to", grantToOpponents_ ? "opponents" : "you", true});
+            for (const DebugItem& item : debugItems_) {
+                rows_.push_back({"Grant " + item.name, "", true});
+            }
+            rows_.push_back({"Clear pockets", "", true});
             rows_.push_back({"Back", "", true});
             break;
     }
@@ -330,8 +342,9 @@ MenuAction PauseMenu::update(InputDevices& devices, float& masterVolume, bool& a
                 case 0: close(); return MenuAction::Resume;
                 case 1: page_ = Page::Controls; focus_ = 0; return MenuAction::None;
                 case 2: page_ = Page::Settings; focus_ = 0; return MenuAction::None;
-                case 3: close(); return MenuAction::RestartMatch;
-                case 4: return MenuAction::Quit;
+                case 3: page_ = Page::Debug; focus_ = 0; return MenuAction::None;
+                case 4: close(); return MenuAction::RestartMatch;
+                case 5: return MenuAction::Quit;
                 default: break;
             }
             break;
@@ -373,6 +386,22 @@ MenuAction PauseMenu::update(InputDevices& devices, float& masterVolume, bool& a
                 focus_ = 0;
             }
             break;
+
+        case Page::Debug: {
+            const int itemCount = static_cast<int>(debugItems_.size());
+            if (focus_ == 0) {
+                grantToOpponents_ = !grantToOpponents_;
+            } else if (focus_ >= 1 && focus_ <= itemCount) {
+                grantId_ = debugItems_[static_cast<std::size_t>(focus_ - 1)].id;
+                return MenuAction::GrantItem;
+            } else if (focus_ == itemCount + 1) {
+                return MenuAction::ClearPockets;
+            } else if (focus_ == itemCount + 2) {
+                page_ = Page::Root;
+                focus_ = 0;
+            }
+            break;
+        }
     }
     return MenuAction::None;
 }
@@ -391,6 +420,7 @@ void PauseMenu::draw(const Typography& type) const {
     const float titleSize = 62.0f * scale;
     const char* title = page_ == Page::Controls  ? "CONTROLS"
                         : page_ == Page::Settings ? "SETTINGS"
+                        : page_ == Page::Debug    ? "DEBUG"
                                                   : "PAUSED";
     type.drawCentred(TypeFace::Display, title, height * 0.135f, titleSize,
                      Color{255, 225, 140, 255});

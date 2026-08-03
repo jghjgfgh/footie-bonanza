@@ -601,10 +601,57 @@ int main(int argc, char** argv) {
         // immediately — the menu appeared for exactly zero frames and Escape looked
         // like it did nothing at all.
         if (menu.isOpen() && !openedThisFrame) {
+            // The debug page's catalogue: whatever the item table has registered
+            // right now, with the mod prefix trimmed for reading.
+            {
+                std::vector<fb::PauseMenu::DebugItem> catalog;
+                const fb::World& w = sim.world();
+                for (int i = 0; i < w.itemTable.count; ++i) {
+                    std::string name = w.contentName(w.itemTable.ids[i]);
+                    if (const auto slash = name.rfind('/'); slash != std::string::npos) {
+                        name.erase(0, slash + 1);
+                    }
+                    catalog.push_back({w.itemTable.ids[i], std::move(name)});
+                }
+                menu.setDebugItems(std::move(catalog));
+            }
+
             const fb::MenuAction action = menu.update(devices, masterVolume,
                                                       audioEnabled);
             audio.setEnabled(audioEnabled);
             audio.setMasterVolume(masterVolume);
+
+            // Debug grants apply offline only: a bomb one peer never heard
+            // about is a desync with extra steps.
+            if (action == fb::MenuAction::GrantItem || action == fb::MenuAction::ClearPockets) {
+                if (session) {
+                    fb::logInfo("debug menu: disabled during online play");
+                } else {
+                    fb::World& w = sim.world();
+                    fb::TeamId myTeam = 0;
+                    for (auto [entity, human, team] :
+                         w.registry.view<fb::CHumanControlled, fb::CTeam>().each()) {
+                        if (!human.aiDriven && team.team < 2) {
+                            myTeam = team.team;
+                            break;
+                        }
+                    }
+                    if (action == fb::MenuAction::ClearPockets) {
+                        w.teamItems = {};
+                        fb::logInfo("debug: both pockets cleared");
+                    } else {
+                        const fb::TeamId target =
+                            menu.grantToOpponents() ? static_cast<fb::TeamId>(1 - myTeam)
+                                                    : myTeam;
+                        if (w.teamItems[target].add(menu.grantItem())) {
+                            fb::logInfo("debug: '{}' granted to team {}",
+                                        w.contentName(menu.grantItem()), target);
+                        } else {
+                            fb::logInfo("debug: team {} pocket is full", target);
+                        }
+                    }
+                }
+            }
 
             if (action == fb::MenuAction::RestartMatch) {
                 menu.close();

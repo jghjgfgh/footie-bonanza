@@ -139,7 +139,14 @@ void sysItemsHazards(World& w) {
     // down here so an orphaned marker cannot outlive the thing it marked.
     {
         std::vector<entt::entity> expired;
-        for (auto [entity, marker] : w.registry.view<CModMarker>().each()) {
+        for (auto [entity, marker, transform] :
+             w.registry.view<CModMarker, CTransform>().each()) {
+            // Sliding markers close on their resting spot in equal steps.
+            if (marker.slideRemaining > 0) {
+                const float step = 1.0f / static_cast<float>(marker.slideRemaining);
+                transform.pos = transform.pos + (marker.slideTo - transform.pos) * step;
+                --marker.slideRemaining;
+            }
             if (marker.remaining == 0) continue;
             if (--marker.remaining == 0) expired.push_back(entity);
         }

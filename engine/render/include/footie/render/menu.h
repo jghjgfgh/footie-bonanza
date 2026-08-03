@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "footie/core/event_catalog.h"
 #include "footie/render/input_devices.h"
 #include "footie/render/typography.h"
 
@@ -32,6 +33,11 @@ enum class MenuAction {
     Resume,
     RestartMatch,
     Quit,
+    // Debug page requests. The menu never touches the world itself: the host
+    // applies them, and only offline — a granted bomb one peer never heard
+    // about is a desync with extra steps.
+    GrantItem,
+    ClearPockets,
 };
 
 class PauseMenu {
@@ -52,13 +58,31 @@ public:
         page_ = Page::Controls;
         focus_ = 0;
     }
+    void openDebug() {
+        open_ = true;
+        page_ = Page::Debug;
+        focus_ = 0;
+    }
 
     // True while waiting for a key or button to bind, so the host knows not to
     // treat that press as anything else.
     bool isCapturing() const { return capturing_ >= 0; }
 
+    // The debug page's catalogue: what the host's item table has registered,
+    // refreshed by the host while the menu is open. Names only — the menu has
+    // no reason to know what a bomb does.
+    struct DebugItem {
+        ContentId id = kNoContent;
+        std::string name;
+    };
+    void setDebugItems(std::vector<DebugItem> items) { debugItems_ = std::move(items); }
+
+    // Valid after update() returned GrantItem.
+    ContentId grantItem() const { return grantId_; }
+    bool grantToOpponents() const { return grantToOpponents_; }
+
 private:
-    enum class Page { Root, Controls, Settings };
+    enum class Page { Root, Controls, Settings, Debug };
 
     struct Row {
         std::string label;
@@ -72,6 +96,9 @@ private:
     Page page_ = Page::Root;
     bool open_ = false;
     int focus_ = 0;
+    std::vector<DebugItem> debugItems_;
+    ContentId grantId_ = kNoContent;
+    bool grantToOpponents_ = false;
 
     // Which action is being rebound, and for which device kind. -1 when not
     // capturing; the whole rebinding flow is these two fields.

@@ -414,6 +414,12 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         marker.radius = spec.get_or("radius", 0.35f);
         marker.remaining =
             static_cast<TickCount>(std::max(0.0, spec.get_or("lifetime_ticks", 0.0)));
+        if (sol::optional<sol::table> slideFrom = spec["slide_from"]) {
+            marker.slideTo = clampToArena(*w, readVec3(spec["pos"]));
+            marker.slideRemaining =
+                static_cast<TickCount>(std::max(1.0, spec.get_or("slide_ticks", 12.0)));
+            w->registry.get<CTransform>(entity).pos = clampToArena(*w, readVec3(*slideFrom));
+        }
         w->registry.emplace<CModMarker>(entity, marker);
         w->registry.emplace<CModOwned>(entity,
                                        CModOwned{ModHost::internContent(self->manifest.id)});
@@ -450,6 +456,13 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         projectile.radius = spec.get_or("radius", 0.4f);
         projectile.gravity = spec.get_or("gravity", true);
         projectile.source = kindId;
+        if (sol::optional<sol::table> color = spec["color"]) {
+            const auto channel = [&](const char* key) {
+                return static_cast<std::uint32_t>(
+                    std::clamp(color->get_or(key, 0.0), 0.0, 255.0));
+            };
+            projectile.color = (channel("r") << 16) | (channel("g") << 8) | channel("b");
+        }
 
         sol::optional<PlayerHandle> owner = spec["owner"];
         if (owner) {

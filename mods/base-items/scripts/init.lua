@@ -56,6 +56,9 @@ strikers.content.register_item{
             radius = 0.45,
             gravity = true,
             lifetime_ticks = 240,
+            -- A cartoon bomb is black; the team-coloured sphere it used to be
+            -- read as a lost ball.
+            color = { r = 28, g = 28, b = 34 },
         }
     end,
 
@@ -146,6 +149,7 @@ strikers.content.register_item{
             radius = 0.4,
             gravity = true,
             lifetime_ticks = 180,
+            color = { r = 140, g = 210, b = 255 },   -- ice, like the status it applies
         }
     end,
 
@@ -187,11 +191,16 @@ strikers.content.register_item{
             color = { r = 255, g = 215, b = 60 },
             radius = 0.35,
             lifetime_ticks = 1800,   -- composts with the trap
+            -- Seen leaving the hand: the marker slides from the thrower to the
+            -- landing spot instead of appearing there.
+            slide_from = info.pos,
+            slide_ticks = 20,
         }
         table.insert(strikers.state.traps, {
             x = at.x,
             z = at.z,
             team = info.team,
+            armed_tick = strikers.time.tick() + 20,     -- live once it lands
             until_tick = strikers.time.tick() + 1800,   -- thirty seconds, then compost
             marker = marker,
         })
@@ -216,6 +225,8 @@ strikers.timer.every(3, function()
         if now >= trap.until_tick then
             if trap.marker then strikers.entity.despawn(trap.marker) end
             table.remove(traps, i)
+        elseif trap.armed_tick and now < trap.armed_tick then
+            -- Still flying: a banana cannot trip anyone mid-air.
         else
             local nearby = strikers.query.players_in_radius(
                 { x = trap.x, y = 0.0, z = trap.z }, 0.9)
