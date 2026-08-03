@@ -103,6 +103,7 @@ void saveSimState(const World& world, SimSnapshotState& out) {
     archive(world.rng);
     archive(world.humanSlots);
     archive(world.pendingItemAwards);
+    archive(world.teamItems);
 
     // Match state that lives outside the registry. Missing one is a desync that
     // only shows up online: itemSpawnCooldown was absent, so a peer that rolled
@@ -235,6 +236,8 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
     archive(humanSlots);
     std::array<std::uint8_t, 2> pendingItemAwards{};
     archive(pendingItemAwards);
+    std::array<ItemPocket, 2> teamItems{};
+    archive(teamItems);
 
     std::array<TickCount, 2> itemSpawnCooldown{};
     ArenaDesc arena;
@@ -264,6 +267,7 @@ bool restoreSimState(World& world, const SimSnapshotState& state) {
     world.rng = rng;
     world.humanSlots = humanSlots;
     world.pendingItemAwards = pendingItemAwards;
+    world.teamItems = teamItems;
     world.itemSpawnCooldown = itemSpawnCooldown;
     world.arena = arena;
     world.aiDifficulty = aiDifficulty;

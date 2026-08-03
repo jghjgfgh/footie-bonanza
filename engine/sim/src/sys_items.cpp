@@ -86,13 +86,15 @@ void sysItemsHazards(World& w) {
             continue;
         }
 
-        // Full pockets walk past: the pickup stays on the pitch for whoever
-        // still has room, rather than vanishing into a hand that cannot hold it.
-        const int allowed = std::clamp(rules.maxHeldItems, 1, CItemHolder::kCapacity);
+        // Full pockets walk past: the pickup stays on the pitch for whichever
+        // team still has room, rather than vanishing into a pocket that cannot
+        // hold it. Anyone on the team collects — including AI teammates, whose
+        // job with a human around is exactly this: fetch for the pocket.
+        const int allowed = std::clamp(rules.maxHeldItems, 1, ItemPocket::kCapacity);
         collectors.clear();
-        for (auto [player, playerTransform, holder, team] :
-             w.registry.view<CTransform, CItemHolder, CTeam>().each()) {
-            if (holder.count >= allowed) continue;
+        for (auto [player, playerTransform, playerState, team] :
+             w.registry.view<CTransform, CCharState, CTeam>().each()) {
+            if (team.team >= 2 || w.teamItems[team.team].count >= allowed) continue;
             if (w.registry.all_of<CStun>(player)) continue;
             if (distance(playerTransform.pos, transform.pos) > 1.2f) continue;
             collectors.emplace_back(World::toId(player), player);
@@ -101,7 +103,7 @@ void sysItemsHazards(World& w) {
         std::sort(collectors.begin(), collectors.end());
 
         const entt::entity taker = collectors.front().second;
-        w.registry.get<CItemHolder>(taker).add(pickup.item);
+        w.teamItems[w.registry.get<CTeam>(taker).team].add(pickup.item);
         w.bus.emit(OnItemPickup{World::toId(taker), pickup.item});
         w.registry.destroy(entity);
         break;  // one collection per tick keeps the view iteration valid
@@ -113,18 +115,30 @@ void sysItemsHazards(World& w) {
     // put the two tackles on two buttons. The engine says only that an item was
     // used; what it does is the mod's, reached by the host subscribing to
     // OnItemUse.
-    for (auto [entity, holder, input] : w.registry.view<CItemHolder, CPlayerInput>().each()) {
+    for (auto [entity, input, state, team] :
+         w.registry.view<CPlayerInput, CCharState, CTeam>().each()) {
+        if (team.team >= 2) continue;
+
+        // The pocket belongs to the team, but its buttons belong to the human:
+        // while a person is on the team, AI teammates neither cycle nor spend
+        // it — what they collect waits for the player. A team with no human on
+        // it plays its own pocket, so AI matches still throw bombs.
+        const auto* human = w.registry.try_get<CHumanControlled>(entity);
+        const bool mayUse = (human != nullptr && !human->aiDriven) || !teamHasHuman(w, team.team);
+        if (!mayUse) continue;
+
+        ItemPocket& pocket = w.teamItems[team.team];
         if (input.buffer.hasBufferedPress(Button::SwitchItem)) {
             input.buffer.consume(Button::SwitchItem);
-            holder.cycle();
+            pocket.cycle();
         }
 
-        if (holder.count == 0) continue;
+        if (pocket.count == 0) continue;
         if (!input.buffer.hasBufferedPress(Button::UseItem)) continue;
         if (w.registry.all_of<CStun>(entity) || w.registry.all_of<CHitstop>(entity)) continue;
 
         input.buffer.consume(Button::UseItem);
-        w.bus.emit(OnItemUse{World::toId(entity), holder.useActive()});
+        w.bus.emit(OnItemUse{World::toId(entity), pocket.useActive()});
     }
 
     // --- projectiles ------------------------------------------------------------

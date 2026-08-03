@@ -147,9 +147,6 @@ void sysSnapshot(World& w) {
             e.charStateTicks = static_cast<std::uint8_t>(std::min<TickCount>(state->ticksInState, 255));
         }
         if (w.registry.all_of<CCaptain>(entity)) e.set(SnapshotFlag::Captain);
-        if (const auto* holder = w.registry.try_get<CItemHolder>(entity)) {
-            if (holder->count > 0) e.set(SnapshotFlag::HoldingItem);
-        }
         out.entities.push_back(e);
     }
 

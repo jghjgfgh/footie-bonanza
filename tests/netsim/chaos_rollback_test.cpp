@@ -496,8 +496,8 @@ TEST_CASE("a projectile's callbacks survive the tick being re-simulated") {
         // is a far more reliable way to get one in the air than driving the human
         // through the switching system and hoping control has not migrated to
         // somebody else's boots.
-        for (auto [entity, holder] : world.registry.view<CItemHolder>().each()) {
-            if (holder.count == 0) holder.add(bomb);
+        for (auto& pocket : world.teamItems) {
+            if (pocket.count == 0) pocket.add(bomb);
         }
         const entt::entity thrower = controlled();
         if (world.registry.valid(thrower)) {
@@ -607,8 +607,8 @@ TEST_CASE("a rejoiner inherits the projectiles already in flight") {
     // wall never existed: the bomb it followed flew from the far corner of the
     // pitch, hit the grass, and proved nothing.
     const auto step = [](Simulation& sim, ContentId bomb) {
-        for (auto [entity, holder] : sim.world().registry.view<CItemHolder>().each()) {
-            if (holder.count == 0) holder.add(bomb);
+        for (auto& pocket : sim.world().teamItems) {
+            if (pocket.count == 0) pocket.add(bomb);
         }
         sim.tick();
         sim.world().bus.clearFrameEvents();

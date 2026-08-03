@@ -85,9 +85,8 @@ entt::entity spawnCharacter(World& w, int humanSlot, Vec3 pos, TeamId team, Role
     w.registry.emplace<CPlayerInput>(e);
     w.registry.emplace<CPossession>(e);
     w.registry.emplace<CChargeMeter>(e);
-    // Every player can hold an item and carry statuses. Both are empty until a mod
-    // puts something in them, and both are plain data so they snapshot like the rest.
-    w.registry.emplace<CItemHolder>(e);
+    // Every player can carry statuses; items live in the team pocket
+    // (World::teamItems), not on the character.
     w.registry.emplace<CStatusEffects>(e);
     w.registry.emplace<CPerfectWindow>(e);
 

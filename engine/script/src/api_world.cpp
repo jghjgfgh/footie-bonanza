@@ -120,9 +120,12 @@ void installWorldApi(Mod& mod, WorldApiContext context) {
         out["is_captain"] = w->registry.all_of<CCaptain>(entity);
         out["is_keeper"] = w->registry.all_of<CKeeper>(entity);
 
-        const auto* holder = w->registry.try_get<CItemHolder>(entity);
-        out["held_item"] = holder && holder->activeItem() != kNoContent
-                               ? sol::make_object(lua, ModHost::contentName(holder->activeItem()))
+        const auto* memberTeam = w->registry.try_get<CTeam>(entity);
+        const ContentId teamItem = memberTeam && memberTeam->team < 2
+                                       ? w->teamItems[memberTeam->team].activeItem()
+                                       : kNoContent;
+        out["held_item"] = teamItem != kNoContent
+                               ? sol::make_object(lua, ModHost::contentName(teamItem))
                                : sol::object(sol::lua_nil);
 
         const auto* ball = w->registry.valid(w->ball) ? w->registry.try_get<CBall>(w->ball)

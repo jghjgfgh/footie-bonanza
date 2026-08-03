@@ -37,6 +37,50 @@ enum class AutoSwitchMode : std::uint8_t {
     Full,     // also switches to the best defender when possession is lost
 };
 
+// A team's power-up pocket (DESIGN.md 4.6). Items used to live on the character
+// who walked over them, which read as "no powerups anywhere" in real play: the
+// AI vacuumed the pickups into pockets the HUD never showed, and full
+// auto-switch moved the player off whichever character had just collected one.
+// The original keeps items at the team level, and so does this.
+struct ItemPocket {
+    static constexpr int kCapacity = 4;
+
+    std::array<ContentId, kCapacity> items{kNoContent, kNoContent, kNoContent, kNoContent};
+    std::uint8_t count = 0;
+    std::uint8_t active = 0;
+
+    ContentId activeItem() const {
+        return count == 0 ? kNoContent : items[active];
+    }
+
+    bool add(ContentId item) {
+        if (count >= kCapacity) return false;
+        items[count++] = item;
+        return true;
+    }
+
+    // Removes the active item and closes the gap, keeping pickup order. The
+    // active slot stays put — after using the second of three, you are looking
+    // at what was third — except when that would point past the end.
+    ContentId useActive() {
+        if (count == 0) return kNoContent;
+        const ContentId used = items[active];
+        for (int i = active; i + 1 < count; ++i) {
+            items[static_cast<std::size_t>(i)] = items[static_cast<std::size_t>(i) + 1];
+        }
+        --count;
+        items[count] = kNoContent;
+        if (active >= count) active = 0;
+        return used;
+    }
+
+    void cycle() {
+        if (count > 1) active = static_cast<std::uint8_t>((active + 1) % count);
+    }
+};
+
+static_assert(std::is_trivially_copyable_v<ItemPocket>);
+
 // Per-human-slot state the switching system owns.
 struct HumanSlotState {
     // Full by default, per playtest: with only passes followed, losing the ball
@@ -158,6 +202,7 @@ public:
     // owned by the item system (Phase 6), which draws from here, and the reward
     // reaches someone able to use it rather than a player lying on the floor.
     std::array<std::uint8_t, 2> pendingItemAwards{};
+    std::array<ItemPocket, 2> teamItems{};
 
     // Saturating: a team cannot bank an unbounded stack of items from being
     // repeatedly fouled or from threading pass after pass.
@@ -390,5 +435,10 @@ public:
 
     void reset(std::uint64_t seed);
 };
+
+// Whether an actual person is playing this team right now. The team pocket's
+// buttons answer to it: AI teammates collect for a human but never spend for
+// one. aiDriven humans (a dropped online peer) do not count.
+bool teamHasHuman(const World& w, TeamId team);
 
 }  // namespace fb

@@ -398,13 +398,6 @@ void Renderer::drawEntities(const World& world, float alpha) {
                                toRay(e.pos + forward * 1.2f + Vec3{0.0f, 0.05f, 0.0f}), YELLOW);
                 }
 
-                // Anyone holding an item carries a small mark, so "who has the
-                // bomb" is answerable without reading the HUD.
-                if (e.has(SnapshotFlag::HoldingItem)) {
-                    const float bob = std::sin(static_cast<float>(GetTime()) * 4.0f) * 0.06f;
-                    DrawCube(toRay(e.pos + Vec3{0.0f, (height + 0.75f) * markerLift + bob, 0.0f}),
-                             0.22f, 0.22f, 0.22f, Color{255, 255, 255, 235});
-                }
 
                 // Captains: who they are decides who can Super Strike and who
                 // gets the Perfect Pass bonus, so it has to be readable at a
@@ -711,28 +704,44 @@ void Renderer::drawMatchHud(const World& world) {
                Vector2{(width - clockSize.x) * 0.5f, scoreSize.y - size * 0.06f}, size * 0.6f,
                Color{170, 200, 230, 255});
 
-    // The pocket, on the HUD proper. The only readout used to be a line in the
-    // F3 debug overlay, which made the whole item system look absent in normal
-    // play — pickups spawned, the AI used them, and the screen never said so.
-    // One row per human, stacked up from the bottom-left corner.
+    // The team pocket, on the HUD proper. Items are team state, so this row is
+    // always present for a team a person is playing — an empty pocket shows a
+    // dash rather than nothing, because a feature whose indicator only exists
+    // while it is already working cannot be discovered by anyone. (The first
+    // version showed the *controlled character's* pocket: with auto-switch
+    // hopping control around and AI teammates collecting, it was blank all
+    // match, which is exactly how the powerups got reported missing twice.)
     {
         const float rowSize = size * 0.5f;
         const float margin = size * 0.35f;
-        for (auto [entity, human, holder, team] :
-             world.registry.view<CHumanControlled, CItemHolder, CTeam>().each()) {
-            if (human.aiDriven || holder.count == 0) continue;
-            if (human.slot < 0 || human.slot >= kMaxHumanSlots) continue;
-
-            std::string label{world.contentName(holder.activeItem())};
-            if (const auto slash = label.rfind('/'); slash != std::string::npos) {
-                label.erase(0, slash + 1);
+        int row = 0;
+        for (TeamId team = 0; team < 2; ++team) {
+            bool hasHuman = false;
+            for (auto [entity, human, memberTeam] :
+                 world.registry.view<CHumanControlled, CTeam>().each()) {
+                if (!human.aiDriven && memberTeam.team == team) {
+                    hasHuman = true;
+                    break;
+                }
             }
-            if (holder.count > 1) label += TextFormat("  +%d", holder.count - 1);
+            if (!hasHuman) continue;
+
+            const ItemPocket& pocket = world.teamItems[team];
+            std::string label;
+            if (pocket.count == 0) {
+                label = "-";
+            } else {
+                label = world.contentName(pocket.activeItem());
+                if (const auto slash = label.rfind('/'); slash != std::string::npos) {
+                    label.erase(0, slash + 1);
+                }
+                if (pocket.count > 1) label += TextFormat("  +%d", pocket.count - 1);
+            }
 
             const Vector2 extent = type_.measure(TypeFace::Display, label.c_str(), rowSize);
             const float rowHeight = extent.y + rowSize * 0.35f;
             const float y = static_cast<float>(GetScreenHeight()) - margin -
-                            (rowHeight + 6.0f) * static_cast<float>(human.slot + 1);
+                            (rowHeight + 6.0f) * static_cast<float>(row + 1);
             const float plateWidth = extent.x + rowSize * 1.2f;
 
             DrawRectangle(static_cast<int>(margin), static_cast<int>(y),
@@ -740,10 +749,11 @@ void Renderer::drawMatchHud(const World& world) {
                           Color{10, 12, 16, 210});
             DrawRectangle(static_cast<int>(margin), static_cast<int>(y),
                           static_cast<int>(rowSize * 0.16f), static_cast<int>(rowHeight),
-                          teamColor(team.team));
+                          teamColor(team));
             type_.draw(TypeFace::Display, label.c_str(),
                        Vector2{margin + rowSize * 0.55f, y + rowSize * 0.18f}, rowSize,
-                       RAYWHITE);
+                       pocket.count == 0 ? Color{200, 210, 220, 150} : RAYWHITE);
+            ++row;
         }
     }
 
@@ -851,18 +861,23 @@ void Renderer::drawDebugOverlay(const World& world, const RenderStats& stats) {
                                  : ""),
                  Color{255, 170, 120, 255});
         }
-        if (const auto* holder = world.registry.try_get<CItemHolder>(entity)) {
-            if (holder->count > 0) {
-                // The active item leads, the rest of the pocket trails in order.
-                std::string pocket = world.contentName(holder->activeItem());
-                for (int i = 1; i < holder->count; ++i) {
-                    const int slot = (holder->active + i) % holder->count;
-                    pocket += "  |  ";
-                    pocket += world.contentName(holder->items[static_cast<std::size_t>(slot)]);
+        {
+            // Both team pockets, active item first. Team state now, so the line
+            // no longer depends on which character the slot happens to control.
+            const auto pocketText = [&](TeamId team) {
+                const ItemPocket& pocket = world.teamItems[team];
+                if (pocket.count == 0) return std::string{"-"};
+                std::string text{world.contentName(pocket.activeItem())};
+                for (int i = 1; i < pocket.count; ++i) {
+                    const int slot = (pocket.active + i) % pocket.count;
+                    text += " | ";
+                    text += world.contentName(pocket.items[static_cast<std::size_t>(slot)]);
                 }
-                line(TextFormat("item %s   (E uses, T switches)", pocket.c_str()),
-                     Color{255, 230, 150, 255});
-            }
+                return text;
+            };
+            line(TextFormat("items  t0 [%s]  t1 [%s]  (E uses, T switches)",
+                            pocketText(0).c_str(), pocketText(1).c_str()),
+                 Color{255, 230, 150, 255});
         }
 
         static constexpr const char* kModeNames[] = {"off", "on-pass", "full"};

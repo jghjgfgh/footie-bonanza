@@ -14,9 +14,11 @@ return {
     half_time_ticks = 120,
     match_intro_ticks = 90,
 
-    -- How many power-ups one player can carry; the switch-item button cycles
-    -- them. Two is one in hand and one in the pocket, which is as much choice as
-    -- an arcade match has time for. The component holds four, so this can be
+    -- How many power-ups the TEAM pocket holds; the switch-item button cycles
+    -- them. Items are team state, as in the original — per-character pockets
+    -- plus auto-switch meant the player was forever walking away from their own
+    -- items. Two is one in hand and one in reserve, which is as much choice as
+    -- an arcade match has time for. The struct holds four, so this can be
     -- turned up without a rebuild.
     max_held_items = 2,
 

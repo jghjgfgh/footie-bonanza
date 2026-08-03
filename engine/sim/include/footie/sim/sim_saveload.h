@@ -51,7 +51,7 @@ using SimComponents = ComponentList<
     CTransform, CVelocity, CRenderable, CTeam, CStats, CCharState, CPlayerInput,
     CHumanControlled, CLifetime, CModOwned, CCharController, CBall, CPossession,
     CChargeMeter, CPerfectWindow, CStun, CIFrames, CHitstop, CKnockback, CTackle,
-    CChaseBrain, CKeeper, CAIBrain, CCaptain, CSuperMeter, CCharacterId, CItemHolder,
+    CChaseBrain, CKeeper, CAIBrain, CCaptain, CSuperMeter, CCharacterId,
     CItemPickup, CModProjectile, CStatusEffects>;
 
 // An opaque saved state. Copyable and cheap to hold: rollback keeps one per

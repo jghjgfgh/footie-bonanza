@@ -134,6 +134,7 @@ void World::reset(std::uint64_t seed) {
     // Match state and the per-team pools are part of a match, not of the world.
     match = MatchState{};
     pendingItemAwards = {};
+    teamItems = {};
     itemSpawnCooldown = {};
     itemTable.clear();
     roster.chosen = {};
@@ -141,6 +142,14 @@ void World::reset(std::uint64_t seed) {
     ball = entt::null;
     ballPreviousPos = Vec3{};
     humanSlots = {};
+}
+
+bool teamHasHuman(const World& w, TeamId team) {
+    for (auto [entity, human, memberTeam] :
+         w.registry.view<CHumanControlled, CTeam>().each()) {
+        if (memberTeam.team == team && !human.aiDriven) return true;
+    }
+    return false;
 }
 
 }  // namespace fb

@@ -39,7 +39,9 @@ struct Pitch {
     }
 
     World& world() { return sim.world(); }
-    CItemHolder& holder() { return world().registry.get<CItemHolder>(player); }
+    // The home team's pocket: the player is slot 0 on team 0, and items are
+    // team state now — auto-switch cannot walk the player away from them.
+    ItemPocket& holder() { return world().teamItems[0]; }
 
     void step(std::uint32_t held) {
         auto& input = world().registry.get<CPlayerInput>(player);
@@ -64,7 +66,7 @@ struct Pitch {
 
 TEST_CASE("the pocket is a queue: use fires the active item, switch cycles") {
     Pitch pitch;
-    CItemHolder& holder = pitch.holder();
+    ItemPocket& holder = pitch.holder();
 
     REQUIRE(holder.add(itemA()));
     REQUIRE(holder.add(itemB()));

@@ -433,43 +433,6 @@ struct CModOwned {
 // snapshotted every tick under rollback, so it has to be memcpy and nothing
 // else. How many of the slots a match actually allows is tuning
 // (rules.max_held_items); the array is merely the ceiling.
-struct CItemHolder {
-    static constexpr int kCapacity = 4;
-
-    std::array<ContentId, kCapacity> items{kNoContent, kNoContent, kNoContent, kNoContent};
-    std::uint8_t count = 0;
-    std::uint8_t active = 0;
-
-    ContentId activeItem() const {
-        return count == 0 ? kNoContent : items[active];
-    }
-
-    bool add(ContentId item) {
-        if (count >= kCapacity) return false;
-        items[count++] = item;
-        return true;
-    }
-
-    // Removes the active item and closes the gap, keeping pickup order. The
-    // active slot stays put — after using the second of three, you are looking
-    // at what was third — except when that would point past the end.
-    ContentId useActive() {
-        if (count == 0) return kNoContent;
-        const ContentId used = items[active];
-        for (int i = active; i + 1 < count; ++i) {
-            items[static_cast<std::size_t>(i)] = items[static_cast<std::size_t>(i) + 1];
-        }
-        --count;
-        items[count] = kNoContent;
-        if (active >= count) active = 0;
-        return used;
-    }
-
-    void cycle() {
-        if (count > 1) active = static_cast<std::uint8_t>((active + 1) % count);
-    }
-};
-
 // A pickup lying on the pitch, waiting to be run into.
 struct CItemPickup {
     ContentId item = kNoContent;
@@ -537,7 +500,6 @@ FOOTIE_ASSERT_COMPONENT(CHumanControlled);
 FOOTIE_ASSERT_COMPONENT(CLifetime);
 FOOTIE_ASSERT_COMPONENT(CModOwned);
 FOOTIE_ASSERT_COMPONENT(CCharacterId);
-FOOTIE_ASSERT_COMPONENT(CItemHolder);
 FOOTIE_ASSERT_COMPONENT(CItemPickup);
 FOOTIE_ASSERT_COMPONENT(CModProjectile);
 FOOTIE_ASSERT_COMPONENT(CStatusEffects);

@@ -793,7 +793,7 @@ TEST_CASE("using a bomb spawns a projectile that knocks an opponent down") {
         spawnCharacter(w, kNoHumanSlot, Vec3{5.0f, 0.0f, 0.0f}, 1, Role::Mid);
     spawnBall(w, Vec3{w.arena.halfExtents.x - 2.0f, w.tuning.ball.radius, 0.0f});
 
-    w.registry.get<CItemHolder>(thrower).add(ModHost::internContent("base-items/bomb"));
+    w.teamItems[0].add(ModHost::internContent("base-items/bomb"));
 
     int hits = 0;
     w.bus.subscribeSim<OnHazardHit>([&](const OnHazardHit& e) {
@@ -816,7 +816,7 @@ TEST_CASE("using a bomb spawns a projectile that knocks an opponent down") {
     CHECK(w.registry.all_of<CStun>(target));
     CHECK(w.registry.get<CStun>(target).kind == StunKind::Knockdown);
     // And the slot is empty again: one item, one use.
-    CHECK(w.registry.get<CItemHolder>(thrower).activeItem() == kNoContent);
+    CHECK(w.teamItems[0].activeItem() == kNoContent);
 
     host.unloadAll();
 }
@@ -836,7 +836,7 @@ TEST_CASE("speed boots are a status a mod applies, not an engine special case") 
     w.initPhysics();
     const entt::entity runner = spawnCharacter(w, 0, Vec3{0.0f, 0.0f, 0.0f}, 0, Role::Mid);
     spawnBall(w, Vec3{w.arena.halfExtents.x - 2.0f, w.tuning.ball.radius, 0.0f});
-    w.registry.get<CItemHolder>(runner).add(ModHost::internContent("base-items/boots"));
+    w.teamItems[0].add(ModHost::internContent("base-items/boots"));
 
     const auto topSpeed = [&](TickCount ticks, bool useItem) {
         float best = 0.0f;
@@ -880,7 +880,7 @@ TEST_CASE("unloading a mod mid-flight takes its projectile with it") {
     w.initPhysics();
     const entt::entity thrower = spawnCharacter(w, 0, Vec3{-8.0f, 0.0f, 0.0f}, 0, Role::Mid);
     spawnBall(w, Vec3{w.arena.halfExtents.x - 2.0f, w.tuning.ball.radius, 0.0f});
-    w.registry.get<CItemHolder>(thrower).add(ModHost::internContent("base-items/bomb"));
+    w.teamItems[0].add(ModHost::internContent("base-items/bomb"));
 
     for (TickCount i = 0; i < 3; ++i) {
         InputFrame frame;
