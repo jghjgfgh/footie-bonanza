@@ -5,6 +5,7 @@
 // a projectile is and what it touched — and content owns what any of it *means*.
 // So this file spawns, moves, collides and emits, and never asks what a bomb does.
 
+#include "footie/core/log.h"
 #include <algorithm>
 #include <vector>
 
@@ -103,7 +104,10 @@ void sysItemsHazards(World& w) {
         std::sort(collectors.begin(), collectors.end());
 
         const entt::entity taker = collectors.front().second;
-        w.teamItems[w.registry.get<CTeam>(taker).team].add(pickup.item);
+        const TeamId takerTeam = w.registry.get<CTeam>(taker).team;
+        w.teamItems[takerTeam].add(pickup.item);
+        logInfo("item: '{}' banked for team {} ({} in pocket)", w.contentName(pickup.item),
+                takerTeam, w.teamItems[takerTeam].count);
         w.bus.emit(OnItemPickup{World::toId(taker), pickup.item});
         w.registry.destroy(entity);
         break;  // one collection per tick keeps the view iteration valid
@@ -133,12 +137,20 @@ void sysItemsHazards(World& w) {
             pocket.cycle();
         }
 
-        if (pocket.count == 0) continue;
+        if (pocket.count == 0) {
+            if (input.buffer.hasBufferedPress(Button::UseItem)) {
+                input.buffer.consume(Button::UseItem);
+                logInfo("item: use pressed but team {} pocket is empty", team.team);
+            }
+            continue;
+        }
         if (!input.buffer.hasBufferedPress(Button::UseItem)) continue;
         if (w.registry.all_of<CStun>(entity) || w.registry.all_of<CHitstop>(entity)) continue;
 
         input.buffer.consume(Button::UseItem);
-        w.bus.emit(OnItemUse{World::toId(entity), pocket.useActive()});
+        const ContentId used = pocket.useActive();
+        logInfo("item: '{}' used by team {}", w.contentName(used), team.team);
+        w.bus.emit(OnItemUse{World::toId(entity), used});
     }
 
     // --- projectiles ------------------------------------------------------------

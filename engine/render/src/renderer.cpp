@@ -704,8 +704,8 @@ void Renderer::drawMatchHud(const World& world) {
                Vector2{(width - clockSize.x) * 0.5f, scoreSize.y - size * 0.06f}, size * 0.6f,
                Color{170, 200, 230, 255});
 
-    // The team pocket, on the HUD proper. Items are team state, so this row is
-    // always present for a team a person is playing — an empty pocket shows a
+    // Both team pockets, on the HUD proper: yours in the bottom-left corner,
+    // the opposition's bottom-right. Always drawn — an empty pocket shows a
     // dash rather than nothing, because a feature whose indicator only exists
     // while it is already working cannot be discovered by anyone. (The first
     // version showed the *controlled character's* pocket: with auto-switch
@@ -714,18 +714,20 @@ void Renderer::drawMatchHud(const World& world) {
     {
         const float rowSize = size * 0.5f;
         const float margin = size * 0.35f;
-        int row = 0;
-        for (TeamId team = 0; team < 2; ++team) {
-            bool hasHuman = false;
-            for (auto [entity, human, memberTeam] :
-                 world.registry.view<CHumanControlled, CTeam>().each()) {
-                if (!human.aiDriven && memberTeam.team == team) {
-                    hasHuman = true;
-                    break;
-                }
-            }
-            if (!hasHuman) continue;
 
+        // "Yours" is the first live human's team; a pure spectator match keeps
+        // team 0 on the left.
+        TeamId myTeam = 0;
+        for (auto [entity, human, memberTeam] :
+             world.registry.view<CHumanControlled, CTeam>().each()) {
+            if (!human.aiDriven && memberTeam.team < 2) {
+                myTeam = memberTeam.team;
+                break;
+            }
+        }
+
+        for (const bool mine : {true, false}) {
+            const TeamId team = mine ? myTeam : static_cast<TeamId>(1 - myTeam);
             const ItemPocket& pocket = world.teamItems[team];
             std::string label;
             if (pocket.count == 0) {
@@ -740,20 +742,21 @@ void Renderer::drawMatchHud(const World& world) {
 
             const Vector2 extent = type_.measure(TypeFace::Display, label.c_str(), rowSize);
             const float rowHeight = extent.y + rowSize * 0.35f;
-            const float y = static_cast<float>(GetScreenHeight()) - margin -
-                            (rowHeight + 6.0f) * static_cast<float>(row + 1);
+            const float y =
+                static_cast<float>(GetScreenHeight()) - margin - rowHeight;
             const float plateWidth = extent.x + rowSize * 1.2f;
+            const float x = mine ? margin
+                                 : static_cast<float>(GetScreenWidth()) - margin - plateWidth;
 
-            DrawRectangle(static_cast<int>(margin), static_cast<int>(y),
+            DrawRectangle(static_cast<int>(x), static_cast<int>(y),
                           static_cast<int>(plateWidth), static_cast<int>(rowHeight),
                           Color{10, 12, 16, 210});
-            DrawRectangle(static_cast<int>(margin), static_cast<int>(y),
-                          static_cast<int>(rowSize * 0.16f), static_cast<int>(rowHeight),
-                          teamColor(team));
+            DrawRectangle(static_cast<int>(mine ? x : x + plateWidth - rowSize * 0.16f),
+                          static_cast<int>(y), static_cast<int>(rowSize * 0.16f),
+                          static_cast<int>(rowHeight), teamColor(team));
             type_.draw(TypeFace::Display, label.c_str(),
-                       Vector2{margin + rowSize * 0.55f, y + rowSize * 0.18f}, rowSize,
+                       Vector2{x + rowSize * 0.55f, y + rowSize * 0.18f}, rowSize,
                        pocket.count == 0 ? Color{200, 210, 220, 150} : RAYWHITE);
-            ++row;
         }
     }
 

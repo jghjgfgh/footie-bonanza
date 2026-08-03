@@ -492,10 +492,12 @@ TEST_CASE("a projectile's callbacks survive the tick being re-simulated") {
     const ContentId bomb = ModHost::internContent("base-items/bomb");
 
     const auto pin = [&]() {
-        // Everybody always has a bomb. The AI throws them at its own cadence, which
-        // is a far more reliable way to get one in the air than driving the human
-        // through the switching system and hoping control has not migrated to
-        // somebody else's boots.
+        // Both pockets always hold a bomb. The human throws team 0's on a
+        // cadence below — with team pockets the press fires from whichever
+        // character slot 0 happens to control, so the old trick of arming
+        // every character and waiting for an AI to throw is no longer needed
+        // (and no longer works: an AI teammate keeps its hands off a pocket
+        // that belongs to a human's team).
         for (auto& pocket : world.teamItems) {
             if (pocket.count == 0) pocket.add(bomb);
         }
@@ -529,8 +531,11 @@ TEST_CASE("a projectile's callbacks survive the tick being re-simulated") {
         world.bus.clearFrameEvents();
     };
 
-    // Past the kickoff, so nothing is swallowed by the restart.
-    for (int i = 0; i < 150; ++i) step(0);
+    // Past the kickoff, so nothing is swallowed by the restart — then the
+    // human lobs a bomb every couple of seconds.
+    for (int i = 0; i < 400 && itemsUsed == 0; ++i) {
+        step(i > 150 && i % 40 == 0 ? bit(Button::UseItem) : 0u);
+    }
     REQUIRE(itemsUsed > 0);
 
     int replayed = 0;

@@ -230,7 +230,7 @@ struct RulesTuning {
     TickCount itemSpawnCooldownTicks = 300;
     // How many power-ups one player can carry. The component holds up to four;
     // this is the number a match allows.
-    int maxHeldItems = 2;
+    int maxHeldItems = 3;
     // A completed Perfect Pass pays the passing team an item: the second tap of
     // the item economy, added when playtest found the first (off-ball fouls)
     // never opens in human-vs-AI play. Rewarding the game's flagship pass keeps

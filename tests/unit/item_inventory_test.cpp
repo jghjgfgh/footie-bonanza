@@ -143,3 +143,32 @@ TEST_CASE("a full pocket walks past a pickup instead of eating it") {
     CHECK(pitch.holder().count == 2);
     CHECK(pitch.holder().items[1] == itemC());
 }
+
+TEST_CASE("the use button reaches the pocket through the whole simulation") {
+    // Not the hand-driven buffer of the tests above: real humanInput, real
+    // tick order, a real match. Notable on purpose: presses during the intro
+    // and countdown are swallowed by the frozen-input gate — only the press
+    // during live play fires. Written while chasing a report of "X did
+    // nothing", to prove which layers could not be the reason.
+    Simulation sim{0xABCULL};
+    World& w = sim.world();
+    w.initPhysics();
+    spawnMatchScene(w, 1);
+    w.teamItems[0].add(ModHost::internContent("test/probe"));
+
+    int uses = 0;
+    w.bus.subscribeSim<OnItemUse>([&](const OnItemUse&) { ++uses; });
+
+    int usesEarly = -1;
+    for (int i = 0; i < 500; ++i) {
+        InputFrame frame;
+        if (i == 60 || i == 400) frame.held = bit(Button::UseItem);
+        w.humanInput[0] = frame;
+        sim.tick();
+        w.bus.clearFrameEvents();
+        if (i == 200) usesEarly = uses;
+    }
+    MESSAGE("uses during intro/kickoff: ", usesEarly, "  total after live press: ", uses,
+            "  phase: ", static_cast<int>(w.match.phase));
+    CHECK(uses >= 1);
+}

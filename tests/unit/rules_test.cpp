@@ -312,3 +312,72 @@ TEST_CASE("resetting clears match state and the item pools") {
     CHECK(w.itemSpawnCooldown[0] == 0);
     CHECK(w.itemTable.count == 0);
 }
+
+TEST_CASE("a keeper carrying the ball cannot carry it into a goal") {
+    // The carried ball rides in front of the carrier. A keeper who caught a
+    // shot and turned to face their own net was walking the ball over the
+    // line — an own goal for doing the job. A ball in the keeper's hands is
+    // out of play, whatever side of the line the keeper's pirouette puts it.
+    Match m;
+    World& w = m.world();
+    m.runUntil(MatchPhase::InPlay);
+
+    const entt::entity keeper =
+        spawnCharacter(w, kNoHumanSlot, Vec3{-(w.arena.halfExtents.x - 0.2f), 0.0f, 0.0f}, 0,
+                       Role::Keeper);
+    w.registry.emplace<CKeeper>(keeper);
+    // Facing straight into their own net, ball in hand.
+    w.registry.get<CCharController>(keeper).yaw = yawFromDirection(Vec3{-1.0f, 0.0f, 0.0f});
+    auto& ball = w.registry.get<CBall>(w.ball);
+    ball.mode = BallMode::Carried;
+    ball.carrier = World::toId(keeper);
+
+    m.run(30);
+
+    CHECK(m.match().phase == MatchPhase::InPlay);
+    CHECK(m.match().score[0] == 0);
+    CHECK(m.match().score[1] == 0);
+    // And the dribble spot genuinely was over the line, or this test proves
+    // nothing about the crossing.
+    CHECK(w.registry.get<CTransform>(w.ball).pos.x < -w.arena.halfExtents.x);
+}
+
+TEST_CASE("a goal deadens the ball until the kickoff replaces it") {
+    // The celebration used to play out around a live ball bouncing off the
+    // net; frozen players plus rolling ball read as slow motion, not a
+    // stoppage. Now the goal kills the flight where it stands.
+    Match m;
+    m.runUntil(MatchPhase::InPlay);
+    m.shootIntoGoal(0);
+    m.runUntil(MatchPhase::GoalScored);
+
+    World& w = m.world();
+    CHECK(w.registry.get<CBall>(w.ball).mode == BallMode::Free);
+    const Vec3 rest = w.registry.get<CTransform>(w.ball).pos;
+
+    m.run(8);   // through the celebration, ball pinned where it fell
+    const Vec3 still = w.registry.get<CTransform>(w.ball).pos;
+    CHECK(length(still - rest) < 0.05f);
+
+    m.runUntil(MatchPhase::Kickoff);
+    const Vec3 spot = w.registry.get<CTransform>(w.ball).pos;
+    CHECK(std::abs(spot.x) < 0.01f);
+    CHECK(std::abs(spot.z) < 0.01f);
+}
+
+TEST_CASE("the intro opens on the marks with the ball dead on the spot") {
+    // The intro used to show the spawn scatter with the ball dropping and
+    // rolling, then snap everyone to formation when the countdown began.
+    // Now startMatch resets to formation immediately and the frozen-phase pin
+    // holds the ball on the centre spot until play is live.
+    Match m;
+    REQUIRE(m.match().phase == MatchPhase::MatchIntro);
+
+    World& w = m.world();
+    for (int i = 0; i < 3; ++i) {
+        const Vec3 spot = w.registry.get<CTransform>(w.ball).pos;
+        CHECK(std::abs(spot.x) < 0.01f);
+        CHECK(std::abs(spot.z) < 0.01f);
+        m.run(1);
+    }
+}

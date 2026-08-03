@@ -17,10 +17,9 @@ return {
     -- How many power-ups the TEAM pocket holds; the switch-item button cycles
     -- them. Items are team state, as in the original — per-character pockets
     -- plus auto-switch meant the player was forever walking away from their own
-    -- items. Two is one in hand and one in reserve, which is as much choice as
-    -- an arcade match has time for. The struct holds four, so this can be
+    -- items. Three gives a hand and a small reserve. The struct holds four, so this can be
     -- turned up without a rebuild.
-    max_held_items = 2,
+    max_held_items = 3,
 
     -- A completed Perfect Pass pays the passing team an item. The other tap of
     -- the item pool is off-ball fouls, and a solo player against a clean AI

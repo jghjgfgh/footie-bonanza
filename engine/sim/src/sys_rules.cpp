@@ -149,6 +149,11 @@ void startMatch(World& w, TeamId kickoffTeam) {
     w.match = MatchState{};
     w.match.clockRemaining = w.tuning.rules.halfLengthTicks;
     w.match.kickoffTeam = kickoffTeam;
+    // On the marks from the intro's first tick. The intro used to show the
+    // spawn scatter — players wherever the scene put them, the ball dropping
+    // and rolling — and then snap everyone to formation when the countdown
+    // began, which read as a glitch, not a ceremony.
+    resetForKickoff(w, kickoffTeam);
     enterPhase(w, MatchPhase::MatchIntro);
     w.bus.emit(OnMatchStart{kNoContent, w.rng.seed()});
     w.bus.emit(OnPeriodStart{MatchPeriod::First});
@@ -164,6 +169,22 @@ void sysRules(World& w) {
     // bus (DESIGN.md 4.7). goalPending is what that subscriber sets.
     if (match.goalPending && match.isLive()) {
         match.goalPending = false;
+        // Dead ball, immediately: whatever flight it was on ends in the net.
+        // The frozen-phase pin below holds it there through the celebration,
+        // and resetForKickoff replaces it on the spot afterwards.
+        if (w.registry.valid(w.ball)) {
+            if (auto* ball = w.registry.try_get<CBall>(w.ball)) {
+                ball->mode = BallMode::Free;
+                ball->carrier = kNoEntity;
+                ball->intendedReceiver = kNoEntity;
+                if (w.physics && ball->body != kNoBody) {
+                    if (const auto* bt = w.registry.try_get<CTransform>(w.ball)) {
+                        w.physics->teleportBody(ball->body, bt->pos, Vec3{});
+                    }
+                    w.physics->syncBallMotion(ball->body, true);
+                }
+            }
+        }
         enterPhase(w, MatchPhase::GoalScored);
     }
 
@@ -272,6 +293,18 @@ void sysRules(World& w) {
         // want to choose — wiping it left the player stuck with whoever the
         // formation happened to hand them.
         constexpr std::uint32_t kAllowed = bit(Button::Switch);
+
+        // The ball freezes with the players. It used to stay live through
+        // countdowns and celebrations — dropping, bouncing off the net,
+        // rolling from the centre spot — which read as the match happening in
+        // slow motion rather than being stopped.
+        if (w.registry.valid(w.ball)) {
+            const auto* ball = w.registry.try_get<CBall>(w.ball);
+            const auto* ballTransform = w.registry.try_get<CTransform>(w.ball);
+            if (ball && ballTransform && w.physics && ball->body != kNoBody) {
+                w.physics->teleportBody(ball->body, ballTransform->pos, Vec3{});
+            }
+        }
 
         for (auto [entity, input, controller, state] :
              w.registry.view<CPlayerInput, CCharController, CCharState>().each()) {

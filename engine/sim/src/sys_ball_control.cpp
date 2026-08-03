@@ -697,8 +697,16 @@ void sysBallTransitions(World& w) {
         transform->pos = w.physics->bodyPosition(ball->body);
     }
 
-    // Goal detection, now that the ball has actually moved this tick.
-    if (w.match.isLive()) {
+    // Goal detection, now that the ball has actually moved this tick. A ball
+    // in the keeper's hands is out of play: the carried ball rides in front of
+    // the carrier, so a keeper who caught a shot and then turned to face their
+    // own net was carrying it over the line — an own goal for doing the job.
+    bool keeperHolds = false;
+    if (ball->mode == BallMode::Carried) {
+        const entt::entity carrier = World::fromId(ball->carrier);
+        keeperHolds = w.registry.valid(carrier) && w.registry.all_of<CKeeper>(carrier);
+    }
+    if (w.match.isLive() && !keeperHolds) {
         TeamId scoringTeam = kTeamNone;
         if (checkGoalCrossing(w, scoringTeam)) {
             const float speed = w.physics && ball->body != kNoBody
