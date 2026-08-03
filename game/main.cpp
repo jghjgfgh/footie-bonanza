@@ -72,6 +72,7 @@ struct Options {
     // a normal game and indispensable the moment somebody reports "it froze".
     bool netDebug = false;
     bool inputDebug = false;
+    bool quickMatch = false;
 };
 
 Options parseArgs(int argc, char** argv) {
@@ -98,6 +99,8 @@ Options parseArgs(int argc, char** argv) {
             opts.exitAfterSeconds = std::atof(argv[++i]);
         } else if (arg == "--net-debug") {
             opts.netDebug = true;
+        } else if (arg == "--quick-match") {
+            opts.quickMatch = true;
         } else if (arg == "--input-debug") {
             opts.inputDebug = true;
         } else if (arg == "--screenshot-at" && i + 1 < argc) {
@@ -214,6 +217,19 @@ int main(int argc, char** argv) {
         sim.world().arenaTable.chosen = chosen.arena;
         fb::spawnMatchScene(sim.world(), chosen.humanSlots, chosen.slotTeams);
     };
+
+    // --quick-match: straight into a local match against the AI, skipping the
+    // setup screen. Exists for headless verification: starting from the setup
+    // screen is the one path that resets the world after mods load, and a bug
+    // that lived only on that path — the reset eating the item table — was
+    // meetable only by a human at a monitor until this flag.
+    if (opts.quickMatch) {
+        fb::MatchSetup quick;
+        quick.humanSlots = 1;
+        quick.aiDifficulty = sim.world().aiDifficulty;
+        startMatch(quick, 0x5052494b45525321ULL);
+        setup.close();
+    }
 
     fb::PauseMenu menu;
     renderer.setPauseMenu(&menu);

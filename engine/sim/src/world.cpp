@@ -132,11 +132,18 @@ void World::reset(std::uint64_t seed) {
     physics.reset();
 
     // Match state and the per-team pools are part of a match, not of the world.
+    // The item TABLE is neither: like the roster and arena tables, it is
+    // content, registered by mods at load and owned by the mod host's ledger —
+    // only the *chosen* halves reset here. This line used to clear the whole
+    // table, and since the setup screen's match start is the one path that
+    // resets the world after mods load, every real match ran with zero
+    // registered items: awards banked forever, pockets stayed empty, and the
+    // use button answered honestly that there was nothing to use. Every test
+    // loaded mods after resetting, so only a player could meet it.
     match = MatchState{};
     pendingItemAwards = {};
     teamItems = {};
     itemSpawnCooldown = {};
-    itemTable.clear();
     roster.chosen = {};
     arenaTable.chosen = kNoContent;
     ball = entt::null;

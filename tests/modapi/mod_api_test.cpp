@@ -1265,3 +1265,38 @@ TEST_CASE("nested mod state survives a rollback intact") {
     saveSimState(modded.world(), again);
     CHECK(again.bytes.size() == saved.bytes.size());
 }
+
+TEST_CASE("registered items survive the setup screen's match start") {
+    // The production path in miniature: mods load once at launch, then starting
+    // a match from the setup screen calls World::reset before spawning the
+    // scene. reset used to wipe the item table with the match state, so every
+    // real match ran with zero registered items — awards banked forever and
+    // the pocket stayed empty — while every test loaded mods after the reset
+    // and saw nothing wrong. This is the test that walks the player's order.
+    const fs::path repoMods = fs::path(FOOTIE_SOURCE_DIR) / "mods";
+    Simulation sim{0x5E7ULL};
+    ModHost host;
+    host.attach(sim.world());
+    ModHostOptions options;
+    options.modsDirectory = repoMods.string();
+    REQUIRE(host.loadAll(options) >= 1);
+
+    World& w = sim.world();
+    REQUIRE(w.itemTable.count > 0);
+
+    w.reset(0x5E7ULL);                 // the setup screen's match start
+    spawnMatchScene(w, 0);
+    CHECK(w.itemTable.count > 0);      // content is not match state
+
+    // And the award pipeline works end to end on this path: an award granted
+    // during live play lands in the pocket.
+    w.pendingItemAwards[0] = 2;
+    for (TickCount i = 0; i < 600; ++i) {
+        sim.tick();
+        w.bus.clearFrameEvents();
+        if (w.teamItems[0].count > 0) break;
+    }
+    CHECK(w.teamItems[0].count == 2);
+    CHECK(w.pendingItemAwards[0] == 0);
+    host.unloadAll();
+}
