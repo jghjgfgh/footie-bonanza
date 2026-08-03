@@ -158,6 +158,7 @@ void readCombat(lua_State* L, CombatTuning& t) {
 void readRules(lua_State* L, RulesTuning& t) {
     readTicks(L, "item_spawn_cooldown_ticks", t.itemSpawnCooldownTicks);
     readInt(L, "max_held_items", t.maxHeldItems);
+    readBool(L, "award_item_on_perfect_pass", t.awardItemOnPerfectPass);
     readTicks(L, "half_length_ticks", t.halfLengthTicks);
     readTicks(L, "kickoff_countdown_ticks", t.kickoffCountdownTicks);
     readTicks(L, "goal_celebration_ticks", t.goalCelebrationTicks);
@@ -275,6 +276,7 @@ void readDifficultyLevel(lua_State* L, AIDifficulty& t) {
     readFloat(L, "press_other", t.pressOther);
     readBool(L, "allow_tackle", t.allowTackle);
     readBool(L, "allow_sprint_steal", t.allowSprintSteal);
+    readFloat(L, "off_ball_foul_chance", t.offBallFoulChance);
     readTicks(L, "tackle_cooldown_ticks", t.tackleCooldownTicks);
     readTicks(L, "ball_action_cooldown_ticks", t.ballActionCooldownTicks);
     readFloat(L, "one_timer_chance", t.oneTimerChance);

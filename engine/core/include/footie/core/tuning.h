@@ -231,6 +231,11 @@ struct RulesTuning {
     // How many power-ups one player can carry. The component holds up to four;
     // this is the number a match allows.
     int maxHeldItems = 2;
+    // A completed Perfect Pass pays the passing team an item: the second tap of
+    // the item economy, added when playtest found the first (off-ball fouls)
+    // never opens in human-vs-AI play. Rewarding the game's flagship pass keeps
+    // the reward keyed to skill rather than to a timer.
+    bool awardItemOnPerfectPass = true;
 
     // Two halves and golden-goal overtime (DESIGN.md assumption 3).
     TickCount halfLengthTicks = 60 * 180;   // 3:00
@@ -416,6 +421,11 @@ struct AIDifficulty {
     // be rehearsed. Humans are never gated — difficulty describes opponents.
     bool allowSprintSteal = true;
     TickCount tackleCooldownTicks = 75;
+    // How readily this level commits a deliberate off-ball hit per decision
+    // window, when an opposing non-carrier is close. Fouls fund the victim's
+    // team's items, so this is the AI giving powerups away — the way the
+    // original's AI did — and the reason items exist in a solo match at all.
+    float offBallFoulChance = 0.0f;
     // How long after playing the ball before this player will play it again.
     // Separate from the tackle cooldown since the fix that split them: while the
     // two shared a field, raising one silently throttled shooting and passing

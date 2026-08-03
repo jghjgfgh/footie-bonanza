@@ -214,6 +214,7 @@ void resolveSave(World& w, entt::entity keeperEntity, CKeeper& keeper, CBall& ba
         ball.oneTimerArmedBy = kNoEntity;
         ball.trajTick = 0;
         ball.perfect = false;
+        ball.perfectByHuman = false;
         ball.captureCooldown = w.tuning.ball.possessionCooldownTicks;
         ball.lastToucher = keeperId;
         if (team) ball.lastTouchTeam = team->team;
@@ -246,6 +247,7 @@ void resolveSave(World& w, entt::entity keeperEntity, CKeeper& keeper, CBall& ba
         ball.oneTimerArmedBy = kNoEntity;
         ball.trajTick = 0;
         ball.perfect = false;
+        ball.perfectByHuman = false;
         ball.captureCooldown = w.tuning.ball.possessionCooldownTicks;
         ball.lastToucher = keeperId;
         if (w.physics && ball.body != kNoBody) {
@@ -423,6 +425,7 @@ void sysKeeper(World& w) {
                     ball->oneTimerArmedBy = kNoEntity;
                     ball->trajTick = 0;
                     ball->perfect = false;
+                    ball->perfectByHuman = false;
                     ball->lastToucher = keeperId;
                     ball->lastTouchTeam = team.team;
                     ball->captureCooldown = w.tuning.ball.possessionCooldownTicks;

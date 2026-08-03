@@ -200,6 +200,10 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
         ball.trajTick = 0;
         ball.intendedReceiver = target;
         ball.perfect = perfect;
+        {
+            const auto* passerHuman = w.registry.try_get<CHumanControlled>(carrierEntity);
+            ball.perfectByHuman = perfect && passerHuman && !passerHuman->aiDriven;
+        }
         ball.perfectDecay = 0;
         ball.carrier = kNoEntity;
         ball.lastToucher = World::toId(carrierEntity);
@@ -295,6 +299,7 @@ void handleCarrierActions(World& w, CBall& ball, CTransform& ballTransform) {
         w.bus.emit(OnShot{World::toId(carrierEntity), kind, chargeAmount, aimPos, ball.perfect});
 
         ball.perfect = false;
+        ball.perfectByHuman = false;
     }
 }
 
@@ -367,6 +372,7 @@ void strikeOneTimer(World& w, CBall& ball, CTransform& ballTransform, entt::enti
 
     const Vec3 origin = ballTransform.pos;
     const bool wasPerfect = ball.perfect;
+    const bool wasPerfectByHuman = ball.perfectByHuman;
     const EntityId passer = ball.lastToucher;
 
     if (lofted) {
@@ -383,6 +389,7 @@ void strikeOneTimer(World& w, CBall& ball, CTransform& ballTransform, entt::enti
     ball.lastTouchTeam = team->team;
     ball.captureCooldown = t.possessionCooldownTicks;
     ball.perfect = false;
+    ball.perfectByHuman = false;
     setBallMode(w, ball, BallMode::ShotInFlight);
 
     state->state = lofted ? CharState::Lob : CharState::Shoot;
@@ -394,6 +401,9 @@ void strikeOneTimer(World& w, CBall& ball, CTransform& ballTransform, entt::enti
     // The pass reached its man, even though he never controlled it.
     if (passer != kNoEntity && passer != World::toId(shooter)) {
         w.bus.emit(OnPassComplete{passer, World::toId(shooter), true});
+        if (wasPerfect && wasPerfectByHuman && w.tuning.rules.awardItemOnPerfectPass) {
+            w.awardItem(team->team);
+        }
     }
     w.bus.emit(OnBallTouch{World::toId(shooter), passer, BallMode::ShotInFlight});
     w.bus.emit(OnShot{World::toId(shooter), ShotKind::OneTimer, 0.0f, aimPos, wasPerfect});
@@ -561,10 +571,25 @@ void tryCapture(World& w, CBall& ball, const CTransform& ballTransform, Vec3 bal
                                     : wasPassInFlight   ? PossessionReason::Steal
                                                         : PossessionReason::Loose;
     const EntityId passer = ball.lastToucher;
+    const bool wasPerfectFlight = ball.perfect;   // giveToCarrier starts the carry decay
+    const bool byHuman = ball.perfectByHuman;
     giveToCarrier(w, ball, winner.id, reason);
 
     if (wasIntendedReceiver) {
         w.bus.emit(OnPassComplete{passer, winner.id, false});
+        // A completed Perfect Pass pays an item (rules.lua) — when a human
+        // played it, which the ball itself remembers: by landing, auto-switch
+        // has already handed the passer's control to the receiver, so asking
+        // the passer entity "are you human" here says no for every human pass.
+        // The AI threads windows all match long, and paying its routine
+        // passing buried the pitch in pickups (34 a match, measured); the
+        // award is for the player's read, the same line allow_sprint_steal
+        // draws. AI opponents fund items by fouling instead.
+        if (wasPerfectFlight && byHuman && w.tuning.rules.awardItemOnPerfectPass) {
+            if (const auto* winnerTeam = w.registry.try_get<CTeam>(World::fromId(winner.id))) {
+                w.awardItem(winnerTeam->team);
+            }
+        }
     } else if (wasPassInFlight) {
         w.bus.emit(OnPassIntercepted{passer, winner.id});
     }
@@ -741,6 +766,7 @@ void sysBallControl(World& w) {
             // status after a moment, so the bonus rewards the quick finish.
             if (ball->perfect && ++ball->perfectDecay >= t.perfectCarryDecayTicks) {
                 ball->perfect = false;
+                ball->perfectByHuman = false;
             }
 
             handleCarrierActions(w, *ball, *transform);

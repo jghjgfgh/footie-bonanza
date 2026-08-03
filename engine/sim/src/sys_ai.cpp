@@ -153,7 +153,8 @@ float jitterFor(World& w, const AIDifficulty& diff) {
 // choice was made stays readable, which matters a lot when the AI does something
 // baffling and needs diagnosing.
 void scoreActions(World& w, entt::entity self, const CTeam& team, Vec3 pos, const CBall& ball,
-                  Vec3 ballPos, std::vector<Decision>& options) {
+                  Vec3 ballPos, AIAction currentAction, EntityId currentTarget,
+                  std::vector<Decision>& options) {
     options.clear();
     const float halfX = w.arena.halfExtents.x;
     const float goalX = attackingGoalX(w, team.team);
@@ -269,6 +270,43 @@ void scoreActions(World& w, entt::entity self, const CTeam& team, Vec3 pos, cons
                     score *= 0.75f + threat * 0.5f;
 
                     options.push_back({AIAction::Tackle, World::toId(carrier), score * jitter()});
+
+                    // The deliberate off-ball hit. Fouls are the item economy's
+                    // tap — flattening a non-carrier hands the victim's team a
+                    // pickup — and in human-vs-AI play nobody ever opened it:
+                    // the AI pressed the carrier, the human tackled the
+                    // carrier, and items existed only on paper. So harder
+                    // levels foul, occasionally and deliberately, giving the
+                    // powerup away like the original's AI did. Chance-gated
+                    // per decision window; once adopted the option keeps being
+                    // offered, so the approach can actually finish rather than
+                    // dissolving at the next reconsideration. Scored below a
+                    // committed press: the nearest defender keeps pressing,
+                    // and it is the cover man who does the dirty work.
+                    if (diff.allowTackle && diff.offBallFoulChance > 0.0f) {
+                        entt::entity mark = entt::null;
+                        float nearest = 3.5f * 3.5f;
+                        for (auto [other, otherTransform, otherTeam, otherState] :
+                             w.registry.view<CTransform, CTeam, CCharState>().each()) {
+                            if (otherTeam.team == team.team || other == carrier) continue;
+                            if (otherTeam.role == Role::Keeper) continue;
+                            if (w.registry.any_of<CStun, CIFrames>(other)) continue;
+                            const float gapSq = lengthSq(otherTransform.pos - pos);
+                            if (gapSq < nearest) {
+                                nearest = gapSq;
+                                mark = other;
+                            }
+                        }
+                        if (mark != entt::null) {
+                            const EntityId markId = World::toId(mark);
+                            const bool committed = currentAction == AIAction::Tackle &&
+                                                   currentTarget == markId;
+                            if (committed ||
+                                rng.rangeFloat(0.0f, 1.0f) < diff.offBallFoulChance) {
+                                options.push_back({AIAction::Tackle, markId, 0.55f * jitter()});
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -376,7 +414,8 @@ void sysAI(World& w) {
 
         if (dueToDecide) {
             static thread_local std::vector<Decision> options;
-            scoreActions(w, entity, team, transform.pos, *ball, ballPos, options);
+            scoreActions(w, entity, team, transform.pos, *ball, ballPos, brain.action,
+                         brain.actionTarget, options);
 
             if (!options.empty()) {
                 const Decision& best = options.front();

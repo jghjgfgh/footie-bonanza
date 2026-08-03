@@ -66,6 +66,9 @@ return {
             chase_nearest = 1.1, chase_second = 0.35, chase_other = 0.05,
             press_nearest = 0.64, press_second = 0.17, press_other = 0.02,
             tackle_cooldown_ticks = 250,
+            -- Occasionally flattens an open player, handing the victim's team
+            -- an item — the AI funding your powerups, per the foul rule.
+            off_ball_foul_chance = 0.01,
             keeper_smother_scale = 0.8,
             one_timer_chance = 0.07,
             -- Lower than hard's, and chosen by outcome rather than by intent: a
@@ -83,6 +86,9 @@ return {
             chase_nearest = 1.35, chase_second = 0.55, chase_other = 0.10,
             press_nearest = 0.65, press_second = 0.18, press_other = 0.03,
             tackle_cooldown_ticks = 180,
+            -- Fouls more than normal does: a hard match should have items in
+            -- it, and this level is dirty enough to supply them.
+            off_ball_foul_chance = 0.02,
             keeper_smother_scale = 1.0,
             one_timer_chance = 0.12,
             -- Always goes for it, and still lands about one Super Strike every

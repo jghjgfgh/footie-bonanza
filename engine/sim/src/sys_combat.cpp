@@ -54,6 +54,7 @@ void dispossess(World& w, entt::entity tackler, bool steal) {
 
     ball->oneTimerArmedBy = kNoEntity;
     ball->perfect = false;
+    ball->perfectByHuman = false;
 
     if (steal) {
         ball->carrier = World::toId(tackler);
@@ -276,10 +277,7 @@ void sysCombat(World& w) {
             if (!ballLoose || t.awardItemWhenBallLoose) {
                 const auto* victimTeam = w.registry.try_get<CTeam>(hit.victim);
                 if (victimTeam && victimTeam->team < 2) {
-                    auto& awarded = w.pendingItemAwards[static_cast<std::size_t>(victimTeam->team)];
-                    // Saturate rather than wrap: a team cannot bank an unbounded
-                    // stack of items from being repeatedly fouled.
-                    if (awarded < 9) ++awarded;
+                    w.awardItem(victimTeam->team);
                     w.bus.emit(OnOffBallTackle{hit.tacklerId, hit.victimId, victimTeam->team});
                 }
             }
@@ -361,6 +359,7 @@ void sysCombat(World& w) {
                 ball->oneTimerArmedBy = kNoEntity;
                 ball->trajTick = 0;
                 ball->perfect = false;
+                ball->perfectByHuman = false;
                 ball->lastToucher = World::toId(stealer);
                 if (const auto* stealerTeam = w.registry.try_get<CTeam>(stealer)) {
                     ball->lastTouchTeam = stealerTeam->team;

@@ -159,6 +159,12 @@ public:
     // reaches someone able to use it rather than a player lying on the floor.
     std::array<std::uint8_t, 2> pendingItemAwards{};
 
+    // Saturating: a team cannot bank an unbounded stack of items from being
+    // repeatedly fouled or from threading pass after pass.
+    void awardItem(TeamId team) {
+        if (team < 2 && pendingItemAwards[team] < 9) ++pendingItemAwards[team];
+    }
+
     // Ticks before each team's next pickup may appear, so a run of off-ball fouls
     // pays out as a stream rather than a pile.
     std::array<TickCount, 2> itemSpawnCooldown{};

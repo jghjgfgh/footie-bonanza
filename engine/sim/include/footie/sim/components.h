@@ -214,6 +214,11 @@ struct CBall {
     // Set by a Perfect Pass and carried into the finish, so a one-timer off it
     // is treated as a Perfect Shot (DESIGN.md 4.5).
     bool perfect = false;
+    // Whether the perfect pass came off a human's boot, recorded at the kick:
+    // auto-switch hands the passer's CHumanControlled to the receiver the
+    // moment the ball leaves, so by landing the passer no longer looks human.
+    // The item award reads this instead (rewards describe players).
+    bool perfectByHuman = false;
     TickCount perfectDecay = 0;
 
     // What kind of shot is in flight, for the keeper's save model. Recorded on

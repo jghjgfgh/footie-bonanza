@@ -934,3 +934,58 @@ TEST_CASE("a pass can be cut out, and a Perfect Pass cannot") {
     CHECK(cutOut(1.0f) == 1);
     CHECK(cutOut(1.35f) == 0);
 }
+
+TEST_CASE("a completed perfect pass pays the passing team an item") {
+    // The second tap of the item economy (rules.lua award_item_on_perfect_pass):
+    // threading the window funds a powerup. The window is opened by hand on
+    // every teammate rather than waiting for the geometry to do it, so the test
+    // pins the award, not the window heuristics.
+    for (const bool enabled : {true, false}) {
+        Harness h;
+        h.world().tuning.rules.awardItemOnPerfectPass = enabled;
+        REQUIRE(h.giveBallToPlayer());
+
+        for (auto [entity, team] : h.world().registry.view<CTeam>().each()) {
+            if (team.team != 0 || entity == h.scene.player) continue;
+            auto& window = h.world().registry.get_or_emplace<CPerfectWindow>(entity);
+            window.active = true;
+            window.expiresTick = h.world().tick + 600;
+        }
+
+        EventCounter<OnPassComplete> completes(h.world());
+        h.setInput(Vec2{0.9f, -0.3f}, bit(Button::Pass));
+        h.run(2);
+        h.setInput(Vec2{});
+        h.run(120);   // flight and trap
+
+        REQUIRE(completes.count >= 1);   // the pass genuinely arrived
+        CHECK(h.world().pendingItemAwards[0] == (enabled ? 1 : 0));
+        CHECK(h.world().pendingItemAwards[1] == 0);
+    }
+}
+
+TEST_CASE("the ball remembers whether a human threw the perfect pass") {
+    // Auto-switch hands the passer's CHumanControlled to the receiver the
+    // moment the pass leaves the boot, so the passer entity cannot be asked
+    // "were you human" at landing — the first version of the item award did
+    // exactly that and paid nobody, ever. The recording happens at the kick;
+    // this pins it there. (The AI side — its passes must NOT pay — is one
+    // branch of the same line, and is watched through the measured item
+    // economy: ~10 items a match from fouls alone, 34 when AI passes paid.)
+    Harness h;
+    REQUIRE(h.giveBallToPlayer());
+    for (auto [entity, team] : h.world().registry.view<CTeam>().each()) {
+        if (team.team != 0 || entity == h.scene.player) continue;
+        auto& window = h.world().registry.get_or_emplace<CPerfectWindow>(entity);
+        window.active = true;
+        window.expiresTick = h.world().tick + 600;
+    }
+
+    EventCounter<OnPass> passes(h.world());
+    h.setInput(Vec2{0.9f, -0.3f}, bit(Button::Pass));
+    h.run(2);
+
+    REQUIRE(passes.count == 1);
+    REQUIRE(passes.last.perfect);
+    CHECK(h.ball().perfectByHuman);
+}

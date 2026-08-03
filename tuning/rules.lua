@@ -20,6 +20,12 @@ return {
     -- turned up without a rebuild.
     max_held_items = 2,
 
+    -- A completed Perfect Pass pays the passing team an item. The other tap of
+    -- the item pool is off-ball fouls, and a solo player against a clean AI
+    -- would otherwise never see a powerup; this one rewards the pass the game
+    -- is built around instead of a timer.
+    award_item_on_perfect_pass = true,
+
     -- Goal dimensions are arena geometry, not rules tuning: collision, goal
     -- detection and rendering all read them from the arena so they cannot
     -- disagree. Phase 7 sources them from arena content.
